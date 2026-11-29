@@ -15,6 +15,7 @@
     wordWrapExtension,
   } from './markdownEditor'
   import { noteLineEndings, noteText } from './noteLineEndings'
+  import { documentCounts, editorCursor } from './documentInfo'
   import type { EditorPreferences, EditorStatus, FlatOutlineHeading, PageWidthPreset, SurfaceMode } from './sharedTypes'
 
   const markdownParser = new Marked()
@@ -23,6 +24,8 @@
     const className = codeEl?.getAttribute('class') ?? ''
     return className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? ''
   }
+
+  import type { DocumentInfo } from './sharedTypes'
 
   let {
     workspaceId,
@@ -46,6 +49,7 @@
     onRename,
     onOpenFile,
     onStatusChange,
+    onDocumentInfo,
     onOutlineChange,
   }: {
     workspaceId: string
@@ -69,12 +73,14 @@
     onRename?: () => void
     onOpenFile: (path: string, fragment?: string, options?: { newTab?: boolean }) => void | Promise<void>
     onStatusChange: (key: string, status: EditorStatus) => void
+    onDocumentInfo: (key: string, info: DocumentInfo) => void
     onOutlineChange?: (key: string, headings: FlatOutlineHeading[]) => void
   } = $props()
 
   let host: HTMLDivElement
   let panel: HTMLElement
   let view: EditorView
+  let cursor = $state<DocumentInfo['cursor']>(null)
   const editableCompartment = new Compartment()
   const readOnlyCompartment = new Compartment()
   const lineNumbersCompartment = new Compartment()
@@ -123,6 +129,14 @@
     const key = tabKey
     const headings = outline
     if (outlineReady) untrack(() => onOutlineChange?.(key, headings))
+  })
+
+  let counts = $derived(documentCounts(session.text))
+
+  $effect(() => {
+    if (!session.path) return
+    const info: DocumentInfo = { ...counts, encoding: session.hasBom ? 'UTF-8 BOM' : 'UTF-8', language: 'Markdown', cursor: mode === 'source' ? cursor : null }
+    untrack(() => onDocumentInfo(tabKey, info))
   })
 
   $effect(() => {
@@ -341,6 +355,7 @@
       editableCompartment.of(EditorView.editable.of(!session.prompt && !freezeEditors)),
       readOnlyCompartment.of(EditorState.readOnly.of(session.prompt || freezeEditors)),
       EditorView.updateListener.of((update) => {
+        if (update.docChanged || update.selectionSet) cursor = editorCursor(update.state)
         if (update.docChanged) {
           session.onEditorTextChange(noteText(update.state))
         }
@@ -351,6 +366,7 @@
   onMount(() => {
     void window.pywebview?.api?.media_url?.(workspaceId).then((url) => { mediaUrl = url }).catch(console.error)
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
+    cursor = editorCursor(view.state)
     session.start()
     return () => {
       session.dispose()

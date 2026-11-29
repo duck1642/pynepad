@@ -126,10 +126,8 @@ const net = require('node:net');
     assert.equal(await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).isDisabled(), true);
     await page.keyboard.press('Escape');
 
-    // 2. Open beta.md in new tab and split it into right pane.
-    await page.getByRole('button', { name: 'beta.md', exact: true }).click({ modifiers: ['Control'] });
-    await page.locator('.note-panel[data-note-path="beta.md"]:not(.inactive)').waitFor();
-    await page.locator('.document-tab-select', { hasText: 'beta.md' }).click({ button: 'right' });
+    // 2. Open a file directly in the other pane from the file tree.
+    await page.getByRole('button', { name: 'beta.md', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
 
     const separator = page.getByRole('separator', { name: 'Resize split view' });
@@ -147,8 +145,11 @@ const net = require('node:net');
 
     // 4. Contents panel follows the focused pane, and clicking between panes updates Back/Forward history!
     await page.locator('.note-outline').getByText('Beta Heading').waitFor();
+    await page.locator('.status-bar').getByText('beta.md', { exact: true }).waitFor();
+    await page.locator('.status-details').getByText('Markdown', { exact: true }).waitFor();
     await page.locator('.pane-editor-slot[data-pane="left"] .cm-content').click();
     await page.locator('.note-outline').getByText('Alpha Heading').waitFor();
+    await page.locator('.status-bar').getByText('alpha.md', { exact: true }).waitFor();
     // Clicking Back after focusing Alpha editor should return to Beta (right pane), and Forward back to Alpha!
     await page.locator('.pane-editor-slot[data-pane="left"] button[aria-label="Navigate back"]').click();
     await page.locator('.note-outline').getByText('Beta Heading').waitFor();
@@ -174,6 +175,8 @@ const net = require('node:net');
     // 5. Opening a file from the file tree opens in the focused (right) pane; clicking already-open alpha.md focuses left pane without duplicating.
     await page.getByRole('button', { name: 'helper.py', exact: true }).click({ modifiers: ['Control'] });
     await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'helper.py' }).waitFor();
+    await page.locator('.status-details').getByText('Python', { exact: true }).waitFor();
+    assert.equal(await page.locator('.text-editor-lang').count(), 0);
     assert.equal(await page.locator('.document-tab-select', { hasText: 'helper.py' }).count(), 1);
 
     await page.getByRole('button', { name: 'alpha.md', exact: true }).click();

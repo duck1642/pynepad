@@ -40,6 +40,15 @@ export type EditorStatus = {
   conflict: boolean
 }
 
+export type DocumentInfo = {
+  characters: number
+  lines: number
+  lineEnding: 'LF' | 'CRLF' | 'CR' | 'Mixed' | null
+  encoding: 'UTF-8' | 'UTF-8 BOM'
+  language: string
+  cursor: { line: number; column: number; selected: number } | null
+}
+
 export type DocumentKind = 'markdown' | 'text'
 
 export type EditorViewSettings = {

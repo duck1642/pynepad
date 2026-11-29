@@ -18,7 +18,10 @@
   } from './editorCore'
   import { FileSession } from './fileSession.svelte'
   import { noteLineEndings, noteText } from './noteLineEndings'
+  import { documentCounts, editorCursor } from './documentInfo'
   import type { EditorPreferences, EditorStatus, LoadedFileSnapshot } from './sharedTypes'
+
+  import type { DocumentInfo } from './sharedTypes'
 
   let {
     workspaceId,
@@ -37,6 +40,7 @@
     onNavigateForward,
     onRename,
     onStatusChange,
+    onDocumentInfo,
   }: {
     workspaceId: string
     workspaceName?: string
@@ -54,10 +58,12 @@
     onNavigateForward?: () => void
     onRename?: () => void
     onStatusChange: (key: string, status: EditorStatus) => void
+    onDocumentInfo: (key: string, info: DocumentInfo) => void
   } = $props()
 
   let host: HTMLDivElement
   let view: EditorView
+  let cursor = $state<DocumentInfo['cursor']>(null)
   let moreMenuOpen = $state(false)
   const editableCompartment = new Compartment()
   const readOnlyCompartment = new Compartment()
@@ -117,6 +123,14 @@
     untrack(() => onStatusChange(key, status))
   })
 
+  let counts = $derived(documentCounts(session.text))
+
+  $effect(() => {
+    if (!session.path) return
+    const info: DocumentInfo = { ...counts, encoding: session.hasBom ? 'UTF-8 BOM' : 'UTF-8', language: languageLabel, cursor: cursor }
+    untrack(() => onDocumentInfo(tabKey, info))
+  })
+
   $effect(() => {
     session.syncAutosave()
   })
@@ -168,6 +182,7 @@
 
   function setDocument(content: string, reason: DocumentLoadReason) {
     replaceEditorDocument(view, content, extensions(content), reason)
+    if (view) cursor = editorCursor(view.state)
   }
 
   function extensions(content = '') {
@@ -180,6 +195,7 @@
       editableCompartment.of(EditorView.editable.of(!session.prompt && !freezeEditors)),
       readOnlyCompartment.of(EditorState.readOnly.of(session.prompt || freezeEditors)),
       EditorView.updateListener.of((update) => {
+        if (update.docChanged || update.selectionSet) cursor = editorCursor(update.state)
         if (update.docChanged) {
           session.onEditorTextChange(noteText(update.state))
         }
@@ -202,6 +218,7 @@
 
   onMount(() => {
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
+    cursor = editorCursor(view.state)
     session.start()
     syncLanguage(languageDesc)
     return () => {
@@ -234,7 +251,6 @@
       {#if breadcrumb.prefix}<span class="note-breadcrumb-dir">{breadcrumb.prefix}</span>{/if}{#if breadcrumb.file}<span class="note-breadcrumb-file">{breadcrumb.file}</span>{/if}
     </div>
     {#if session.path}
-      <span class="text-editor-lang">{languageLabel}</span>
       <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" /></button>
       <details class="note-more-menu" bind:open={moreMenuOpen}>
         <summary aria-label="More file actions" title="More file actions"><Icon name="ellipsis" /></summary>

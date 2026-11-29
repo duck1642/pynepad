@@ -7,6 +7,7 @@
     AppearanceView,
     DeletionMode,
     DocumentKind,
+    DocumentInfo,
     EditorPreferences,
     EditorStatus,
     EditorViewSettings,
@@ -233,6 +234,8 @@
   let focusedPane = $derived(splitLayout.focusedPane)
   let settingsTabOpen = $state(false)
   let tabStatuses = $state<Record<string, EditorStatus>>({})
+  let documentInfo = $state<Record<string, DocumentInfo>>({})
+  let activeDocumentInfo = $derived(activeTabKey ? documentInfo[activeTabKey] : undefined)
   let editors: Record<string, DocumentEditorHandle | undefined> = {}
   const pendingInitialSnapshots = new Map<string, LoadedFileSnapshot>()
   function takeInitialSnapshot(key: string): LoadedFileSnapshot | undefined {
@@ -555,6 +558,10 @@
     editors[activeMarkdownKey]?.jumpToHeading?.(id)
   }
 
+  function updateDocumentInfo(key: string, info: DocumentInfo) {
+    documentInfo = { ...documentInfo, [key]: info }
+  }
+
   function updateTabStatus(key: string, status: EditorStatus) {
     tabStatuses = { ...tabStatuses, [key]: status }
   }
@@ -682,6 +689,7 @@
         if (canReplace && currentTab) {
           pendingInitialSnapshots.delete(currentTab.key)
           const nextStatuses = { ...tabStatuses }
+          delete documentInfo[currentTab.key]
           delete nextStatuses[currentTab.key]
           tabStatuses = nextStatuses
           const nextOutlines = { ...tabOutlines }
@@ -887,6 +895,7 @@
       const nextStatuses = { ...tabStatuses }
       const nextOutlines = { ...tabOutlines }
       for (const key of targetKeys) {
+        delete documentInfo[key]
         delete nextStatuses[key]
         delete nextOutlines[key]
       }
@@ -973,6 +982,7 @@
         if (!(await updateOpenNotes(next))) { instance.resumeAfterFailedClose(); return }
         noteTabs = next
         const nextStatuses = { ...tabStatuses }
+        delete documentInfo[key]
         delete nextStatuses[key]
         tabStatuses = nextStatuses
         const nextOutlines = { ...tabOutlines }
@@ -1076,6 +1086,39 @@
     }
     void openFile(path, undefined, { newTab: true })
   }
+  async function openFileInSplitFromMenu(path: string) {
+    if (!isMarkdownPath(path) && isKnownExternalFile(path)) {
+      openFileInNewTabFromMenu(path)
+      return
+    }
+    const originalWorkspace = workspaceId
+    const sourcePane = focusedPane
+    if (!splitLayout.panes[sourcePane].tabKeys.length) {
+      setWorkspaceMessage('Open a tab before using split view.', 'warning')
+      return
+    }
+    await openFile(path, undefined, { newTab: true })
+    await serializeTabAction(async () => {
+      if (!originalWorkspace || workspaceId !== originalWorkspace || moving || tabsLocked) return
+      const tab = noteTabs.find((item) => notePathKey(item.path) === notePathKey(path))
+      if (!tab) return
+      const targetPane = sourcePane === 'left' ? 'right' : 'left'
+      const currentPane = findTabPane(splitLayout, tab.key)
+      if (splitLayout.splitOpen && currentPane === targetPane) {
+        splitLayout = activateTab(splitLayout, tab.key)
+      } else {
+        const result = splitLayout.splitOpen
+          ? moveTabToPane(splitLayout, tab.key, targetPane)
+          : openTabInSplit(splitLayout, tab.key)
+        if (!result.ok) {
+          setWorkspaceMessage(result.reason, 'warning')
+          return
+        }
+        splitLayout = result.state
+      }
+      recordFocusedTabNavigation()
+    })
+  }
   function closeContextMenu(restoreFocus = false) {
     const trigger = contextMenu?.trigger
     contextMenu = null
@@ -1101,6 +1144,7 @@
     return [
       { kind: 'action', id: 'open', label: 'Open', disabled: tabsLocked, onSelect: () => void openFile(path) },
       { kind: 'action', id: 'open-new-tab', label: 'Open in new tab', disabled: tabsLocked, onSelect: () => openFileInNewTabFromMenu(path) },
+      { kind: 'action', id: 'open-in-split', label: 'Open in split view', disabled: tabsLocked || moving, onSelect: () => void openFileInSplitFromMenu(path) },
       { kind: 'action', id: 'open-default', label: 'Open with default app', onSelect: () => void openTreeFile(path) },
       { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', onSelect: () => void revealTreeEntry(path) },
       { kind: 'divider' },
@@ -1712,6 +1756,7 @@
           const remainingTabs = noteTabs.filter((tab) => !removedKeys.has(tab.key))
           noteTabs = remainingTabs
           for (const key of removedKeys) {
+            delete documentInfo[key]
             delete tabStatuses[key]
             delete tabOutlines[key]
           }
@@ -1999,6 +2044,7 @@
                   onRename={() => void renameEntry(tab.path, false)}
                   onOpenFile={openFile}
                   onStatusChange={updateTabStatus}
+                  onDocumentInfo={updateDocumentInfo}
                   onOutlineChange={updateTabOutline}
                 />
               {:else}
@@ -2020,6 +2066,7 @@
                   onNavigateForward={navigateForward}
                   onRename={() => void renameEntry(tab.path, false)}
                   onStatusChange={updateTabStatus}
+                  onDocumentInfo={updateDocumentInfo}
                 />
               {/if}
             </div>
@@ -2111,8 +2158,18 @@
     />
   </div>
   <footer class="status-bar">
-    <span>{selectedWorkspace ?? 'No workspace selected'}</span>
-    <span>{selectedNote ?? 'No note open'} · {appearance.theme === 'warm-paper' ? 'Warm Paper' : 'Warm Charcoal'}</span>
+    <span class="status-path" title={selectedNote ?? selectedWorkspace ?? ''}>{selectedNote ?? selectedWorkspace ?? 'No workspace selected'}</span>
+    {#if activeDocumentInfo && activeTab}
+      <div class="status-details" aria-label="Active document information">
+        <span title="Unicode code points, including line endings">{activeDocumentInfo.characters.toLocaleString()} chars · {activeDocumentInfo.lines.toLocaleString()} lines</span>
+        {#if activeDocumentInfo.cursor}
+          <span>Ln {activeDocumentInfo.cursor.line}, Col {activeDocumentInfo.cursor.column}{#if activeDocumentInfo.cursor.selected} · Sel: {activeDocumentInfo.cursor.selected} chars{/if}</span>
+        {/if}
+        <span>{activeDocumentInfo.encoding}</span>
+        {#if activeDocumentInfo.lineEnding}<span>{activeDocumentInfo.lineEnding}</span>{/if}
+        <span>{activeDocumentInfo.language}</span>
+      </div>
+    {/if}
   </footer>
   {#if bulkClose}
     <div class="bulk-close-backdrop">

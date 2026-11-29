@@ -12,12 +12,13 @@ import {
   removeTabs,
 } from '../src/splitLayout.ts'
 
-// 1. Single-tab split request fails cleanly without mutating state.
+// 1. A single tab can move right while leaving an empty left pane.
 let layout = createSplitLayout()
 layout = openTabInFocusedPane(layout, 'tab-1')
-const singleFail = openTabInSplit(layout, 'tab-1')
-assert.equal(singleFail.ok, false)
-assert.equal(singleFail.state, layout)
+const singleSplit = openTabInSplit(layout, 'tab-1')
+assert.equal(singleSplit.ok, true)
+assert.deepEqual(singleSplit.state.panes.left, { tabKeys: [], activeKey: null })
+assert.deepEqual(singleSplit.state.panes.right.tabKeys, ['tab-1'])
 assert.equal(layout.splitOpen, false)
 assert.deepEqual(layout.panes.left.tabKeys, ['tab-1'])
 
@@ -55,13 +56,14 @@ layout = openTabInFocusedPane(layout, 'tab-3')
 assert.deepEqual(layout.panes.right.tabKeys, ['tab-2', 'tab-3'])
 assert.equal(layout.panes.right.activeKey, 'tab-3')
 
-// 7. Moving the last tab out of left pane promotes right pane to single pane.
+// 7. Moving the last tab leaves the source pane empty.
 const moveLeftOut = moveTabToPane(layout, 'tab-1', 'right')
 assert.equal(moveLeftOut.ok, true)
-assert.equal(moveLeftOut.state.splitOpen, false)
-assert.equal(moveLeftOut.state.focusedPane, 'left')
-assert.deepEqual(moveLeftOut.state.panes.left.tabKeys, ['tab-2', 'tab-3', 'tab-1'])
-assert.equal(moveLeftOut.state.panes.left.activeKey, 'tab-1')
+assert.equal(moveLeftOut.state.splitOpen, true)
+assert.equal(moveLeftOut.state.focusedPane, 'right')
+assert.deepEqual(moveLeftOut.state.panes.left.tabKeys, [])
+assert.deepEqual(moveLeftOut.state.panes.right.tabKeys, ['tab-2', 'tab-3', 'tab-1'])
+assert.equal(moveLeftOut.state.panes.right.activeKey, 'tab-1')
 
 // 8. Collapsing split merges tabs in order and preserves focused pane's active tab.
 const collapsed = collapseSplit(layout)

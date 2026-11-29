@@ -117,16 +117,17 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'test', exact: true }).click();
     await page.getByRole('button', { name: 'alpha.md', exact: true }).waitFor();
 
-    // 1. Single tab: Open in split view is disabled.
+    // 1. Opening from an empty workspace leaves the left pane empty.
+    const menu = page.locator('.context-menu');
+    await page.getByRole('button', { name: 'beta.md', exact: true }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
+    await page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="beta.md"]').waitFor();
+    await page.locator('.pane-editor-slot[data-pane="left"]').getByText('No file open').waitFor();
+    await page.locator('.pane-editor-slot[data-pane="left"]').click();
     await page.getByRole('button', { name: 'alpha.md', exact: true }).click();
     await page.locator('.note-panel[data-note-path="alpha.md"]:not(.inactive)').waitFor();
-    await page.locator('.document-tab-select', { hasText: 'alpha.md' }).click({ button: 'right' });
-    const menu = page.locator('.context-menu');
-    await menu.waitFor();
-    assert.equal(await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).isDisabled(), true);
-    await page.keyboard.press('Escape');
 
-    // 2. Open a file directly in the other pane from the file tree.
+    // 2. Opening an already open file in the other pane does not duplicate it.
     await page.getByRole('button', { name: 'beta.md', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
 

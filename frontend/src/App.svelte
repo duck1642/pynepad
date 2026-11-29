@@ -1093,10 +1093,6 @@
     }
     const originalWorkspace = workspaceId
     const sourcePane = focusedPane
-    if (!splitLayout.panes[sourcePane].tabKeys.length) {
-      setWorkspaceMessage('Open a tab before using split view.', 'warning')
-      return
-    }
     await openFile(path, undefined, { newTab: true })
     await serializeTabAction(async () => {
       if (!originalWorkspace || workspaceId !== originalWorkspace || moving || tabsLocked) return
@@ -1192,7 +1188,7 @@
         kind: 'action',
         id: 'open-split',
         label: 'Open in split view',
-        disabled: tabsLocked || moving || totalTabs <= 1,
+        disabled: tabsLocked || moving,
         onSelect: () => openSplitForTab(key),
       })
     } else {
@@ -2006,6 +2002,15 @@
               onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
             />
           {/if}
+          {#each (splitOpen ? ['left', 'right'] : ['left']) as paneId}
+            {@const pane = paneId as PaneId}
+            {#if !splitLayout.panes[pane].activeKey}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="pane-editor-slot empty-state" class:pane-left={pane === 'left'} class:pane-right={pane === 'right'} data-pane={pane} onpointerdown={() => handleFocusPane(pane)}>
+                <h2>No file open</h2><p>Choose a file from the workspace tree.</p>
+              </div>
+            {/if}
+          {/each}
           {#each noteTabs as tab (tab.key)}
             {@const pane = findTabPane(splitLayout, tab.key) ?? 'left'}
             {@const visible = isTabVisible(tab.key)}

@@ -141,10 +141,6 @@ export function openTabInSplit(state: SplitLayoutState, key: string): TransferRe
     }
     return moveTabToPane(state, key, 'right')
   }
-  if (state.panes.left.tabKeys.length <= 1) {
-    return { ok: false, reason: 'Open another tab to use split view.', state }
-  }
-
   const leftPrev = state.panes.left
   const nextLeftKeys = leftPrev.tabKeys.filter((item) => item !== key)
   const nextLeftActive = pickNextActiveKey(nextLeftKeys, leftPrev.tabKeys, leftPrev.activeKey)
@@ -194,7 +190,7 @@ export function moveTabToPane(
       [targetPane]: { tabKeys: nextTargetKeys, activeKey: key },
     },
   }
-  return { ok: true, state: normalizeSplitCollapse(moved) }
+  return { ok: true, state: moved }
 }
 
 export function collapseSplit(state: SplitLayoutState): TransferResult {

@@ -300,7 +300,7 @@ a:focus-visible {
   overflow: hidden;
 }
 .document-host-grid.split-open {
-  grid-template-columns: minmax(min(180px, calc(50% - 3px)), var(--split-left, 50fr)) 6px minmax(min(180px, calc(50% - 3px)), var(--split-right, 50fr));
+  grid-template-columns: minmax(min(180px, calc(50% - 0.5px)), var(--split-left, 50fr)) 1px minmax(min(180px, calc(50% - 0.5px)), var(--split-right, 50fr));
 }
 .document-tabs { grid-row: 1; height: 36px; min-width: 0; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
 .document-tabs.pane-left { grid-column: 1; }
@@ -310,18 +310,20 @@ a:focus-visible {
   grid-column: 2;
   grid-row: 1 / -1;
   position: relative;
+  z-index: 1;
   cursor: col-resize;
   background: var(--border);
-  transition: background-color 120ms ease;
 }
 .split-resize-handle::before {
   content: '';
   position: absolute;
-  inset: 0 -2px;
+  inset: 0 -4px;
 }
 .split-resize-handle:hover,
 .split-resize-handle:focus-visible {
   background: var(--accent);
+}
+.split-resize-handle:focus-visible {
   outline: none;
 }
 .pane-editor-slot {

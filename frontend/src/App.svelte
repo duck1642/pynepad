@@ -248,6 +248,8 @@
   let indexRevision = $state(0)
   let indexStatus = $state<IndexStatus>({ state: 'scanning', processed: 0, total: null, error: null })
   let backlinks = $state<LinkResult[]>([])
+  let backlinksForPath: string | null = null
+  let backlinksLoading = $state(false)
   let backlinksError = $state('')
   let backlinkRequestToken = 0
   let workspacePicker: HTMLDetailsElement | undefined = $state()
@@ -592,12 +594,19 @@
     const _revision = indexRevision
     const token = ++backlinkRequestToken
     const api = window.pywebview?.api
+    if (notePath !== backlinksForPath) {
+      backlinks = []
+      backlinksForPath = null
+    }
     if (!id || !api?.get_index_status) {
       indexStatus = { state: 'ready', processed: 0, total: 0, error: null }
       backlinks = []
+      backlinksForPath = null
+      backlinksLoading = false
       backlinksError = ''
       return
     }
+    backlinksLoading = Boolean(notePath && backlinksForPath !== notePath)
     void (async () => {
       try {
         const status = await api.get_index_status!(id)
@@ -608,12 +617,17 @@
           const items = await api.get_backlinks(id, notePath)
           if (token !== backlinkRequestToken || id !== workspaceId || notePath !== activeMarkdownPath) return
           backlinks = items
+          backlinksForPath = notePath
         } else {
           backlinks = []
+          backlinksForPath = null
         }
+        backlinksLoading = false
       } catch (error) {
         if (token !== backlinkRequestToken || id !== workspaceId) return
         backlinks = []
+        backlinksForPath = null
+        backlinksLoading = false
         backlinksError = 'Could not load backlinks.'
         console.error(error)
       }
@@ -1353,6 +1367,8 @@
       indexRevision = 0
       indexStatus = { state: 'scanning', processed: 0, total: null, error: null }
       backlinks = []
+      backlinksForPath = null
+      backlinksLoading = false
       backlinksError = ''
       navHistory = []
       navIndex = -1
@@ -2264,6 +2280,7 @@
       headings={activeOutline}
       {indexStatus}
       {backlinks}
+      {backlinksLoading}
       {backlinksError}
       width={panelWidths.contents}
       onResize={(width) => resizePanel('right', width)}

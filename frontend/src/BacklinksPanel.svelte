@@ -5,6 +5,7 @@
     notePath,
     status,
     links,
+    loading = false,
     error,
     onOpenBacklink,
     onRebuildIndex,
@@ -12,6 +13,7 @@
     notePath: string | null
     status: IndexStatus
     links: LinkResult[]
+    loading?: boolean
     error: string
     onOpenBacklink: (link: LinkResult, newTab: boolean) => void | Promise<void>
     onRebuildIndex: () => void | Promise<void>
@@ -23,7 +25,12 @@
 </script>
 
 <div class="backlinks-panel">
-  {#if status.state === 'scanning'}
+  {#if status.state === 'error' || error}
+    <div class="backlinks-error" role="alert">
+      <p>{status.error || error}</p>
+      <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
+    </div>
+  {:else if status.state === 'scanning'}
     <div class="backlinks-status" role="status" aria-live="polite">
       {#if status.total !== null}
         <p class="outline-empty">Indexing notes ({status.processed} / {status.total})...</p>
@@ -34,11 +41,8 @@
         <p class="outline-empty">Indexing notes...</p>
       {/if}
     </div>
-  {:else if status.state === 'error' || error}
-    <div class="backlinks-error" role="alert">
-      <p>{status.error || error}</p>
-      <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
-    </div>
+  {:else if loading}
+    <p class="outline-empty" role="status">Loading backlinks...</p>
   {:else if !notePath || links.length === 0}
     <p class="outline-empty">No backlinks to this note.</p>
   {:else}

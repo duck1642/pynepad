@@ -16,6 +16,7 @@
     headings,
     indexStatus = defaultIndexStatus,
     backlinks = [],
+    backlinksLoading = false,
     backlinksError = '',
     width,
     onResize,
@@ -29,6 +30,7 @@
     headings: FlatOutlineHeading[] | undefined
     indexStatus?: IndexStatus
     backlinks?: LinkResult[]
+    backlinksLoading?: boolean
     backlinksError?: string
     width: number
     onResize: (width: number) => void
@@ -133,9 +135,9 @@
         onclick={() => { activeTab = 'backlinks' }}
       >
         <span>Backlinks</span>
-        {#if indexStatus.state === 'scanning'}
+        {#if !backlinksError && indexStatus.state === 'scanning'}
           <span class="outline-tab-dot" title="Indexing notes" aria-hidden="true"></span>
-        {:else if indexStatus.state === 'ready' && backlinks.length > 0}
+        {:else if !backlinksError && !backlinksLoading && indexStatus.state === 'ready' && backlinks.length > 0}
           <span class="outline-tab-count">{backlinks.length}</span>
         {/if}
       </button>
@@ -174,6 +176,7 @@
         {notePath}
         status={indexStatus}
         links={backlinks}
+        loading={backlinksLoading}
         error={backlinksError}
         onOpenBacklink={(link, newTab) => onOpenBacklink?.(link, newTab)}
         onRebuildIndex={() => onRebuildIndex?.()}

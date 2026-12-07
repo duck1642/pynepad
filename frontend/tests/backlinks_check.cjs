@@ -1,8 +1,16 @@
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+
+async function maybeScreenshot(page, filename) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, filename) });
+}
 
 (async () => {
   const server = net.createServer();
@@ -56,7 +64,12 @@ const net = require('node:net');
       };
 
       let indexStatus = { state: 'scanning', processed: 1, total: 3, error: null };
+      let failStatusNext = false;
+      let backlinkDelayMs = 0;
       window.rebuildCount = 0;
+      window.backlinkCallPaths = [];
+      window.failNextStatusRequest = () => { failStatusNext = true; };
+      window.setBacklinkDelay = (ms) => { backlinkDelayMs = ms; };
       window.setIndexState = (next) => {
         indexStatus = next;
         state.dispatchEvent(new CustomEvent('change', { detail: { key: 'index_revision' } }));
@@ -89,8 +102,18 @@ const net = require('node:net');
           refresh_tree: async () => treeSnapshot,
           set_open_files: async () => {},
           read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
-          get_index_status: async () => indexStatus,
+          get_index_status: async () => {
+            if (failStatusNext) {
+              failStatusNext = false;
+              throw new Error('status RPC failed');
+            }
+            return indexStatus;
+          },
           get_backlinks: async (_id, p) => {
+            window.backlinkCallPaths.push(p);
+            if (backlinkDelayMs > 0) {
+              await new Promise((resolve) => setTimeout(resolve, backlinkDelayMs));
+            }
             if (p === 'target.md') {
               return [{
                 source: 'source.md',
@@ -127,22 +150,42 @@ const net = require('node:net');
     await page.getByText('Indexing notes (1 / 3)...').waitFor();
     await page.evaluate(() => window.setIndexState({ state: 'scanning', processed: 2, total: 3, error: null }));
     await page.getByText('Indexing notes (2 / 3)...').waitFor();
-    await page.screenshot({ path: 'C:/Users/Bilgisayar/.gemini/antigravity/brain/db26dcd9-e147-47e1-a6e7-689fc6845e5b/backlinks_scanning.png' });
+    await maybeScreenshot(page, 'backlinks_scanning.png');
 
-    // 2. Ready state with backlink -> click opens source.md at exact line and column.
-    await page.evaluate(() => window.setIndexState({ state: 'ready', processed: 3, total: 3, error: null }));
+    // 1b. If get_index_status fails while status is still 'scanning', error state wins over scanning!
+    await page.evaluate(() => {
+      window.failNextStatusRequest();
+      window.setIndexState({ state: 'scanning', processed: 2, total: 3, error: null });
+    });
+    await page.locator('.backlinks-error').getByText('Could not load backlinks.').waitFor();
+    await page.getByRole('button', { name: 'Rebuild index', exact: true }).waitFor();
+
+    // 2. Ready state with backlink -> switching to lonely.md with delayed response clears stale backlinks immediately!
+    await page.evaluate(() => {
+      window.backlinkCallPaths = [];
+      window.setIndexState({ state: 'ready', processed: 3, total: 3, error: null });
+    });
     await page.locator('.backlink-item', { hasText: 'source.md' }).waitFor();
-    await page.screenshot({ path: 'C:/Users/Bilgisayar/.gemini/antigravity/brain/db26dcd9-e147-47e1-a6e7-689fc6845e5b/backlinks_ready.png' });
+    await page.waitForTimeout(100);
+    assert.deepEqual(await page.evaluate(() => window.backlinkCallPaths), ['target.md']);
+    await maybeScreenshot(page, 'backlinks_ready.png');
+
+    await page.evaluate(() => window.setBacklinkDelay(350));
+    await page.getByRole('button', { name: 'lonely.md', exact: true }).click();
+    await page.locator('.note-panel[data-note-path="lonely.md"]:not(.inactive)').waitFor();
+    assert.equal(await page.locator('.backlink-item', { hasText: 'source.md' }).count(), 0);
+    await page.getByText('Loading backlinks...').waitFor();
+    await page.getByText('No backlinks to this note.').waitFor();
+    await page.evaluate(() => window.setBacklinkDelay(0));
+
+    // 2b. Click backlink on target.md -> opens source.md at exact line and column.
+    await page.getByRole('button', { name: 'target.md', exact: true }).click();
+    await page.locator('.backlink-item', { hasText: 'source.md' }).waitFor();
     await page.locator('.backlink-item', { hasText: 'source.md' }).click();
     await page.locator('.note-panel[data-note-path="source.md"]:not(.inactive)').waitFor();
     await page.locator('.status-details').getByText('Ln 3, Col 5').waitFor();
 
-    // 3. Empty state on lonely.md.
-    await page.getByRole('button', { name: 'lonely.md', exact: true }).click();
-    await page.locator('.note-panel[data-note-path="lonely.md"]:not(.inactive)').waitFor();
-    await page.getByText('No backlinks to this note.').waitFor();
-
-    // 4. Error state and Rebuild index recovery.
+    // 3. Error state and Rebuild index recovery.
     await page.evaluate(() => window.setIndexState({ state: 'error', processed: 0, total: null, error: 'SQLite index is corrupt' }));
     await page.locator('.backlinks-error').getByText('SQLite index is corrupt').waitFor();
     await page.getByRole('button', { name: 'Rebuild index', exact: true }).click();

@@ -221,7 +221,7 @@
     const id = workspaceId
     const mode = searchMode
     const activeCaseMode = caseMode
-    const query = treeQuery.trim()
+    const query = mode === 'content' ? treeQuery : treeQuery.trim()
     searchResults = []
     contentResults = []
     searchError = false
@@ -281,7 +281,7 @@
 
   function toggleCaseMode() {
     caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
-    if (searchMode === 'content' && treeQuery.trim()) {
+    if (searchMode === 'content' && treeQuery.length > 0) {
       searchFiles()
     }
   }
@@ -452,7 +452,7 @@
           >Aa</button>
         {/if}
       </div>
-      {#if treeQuery.trim()}
+      {#if searchMode === 'content' ? treeQuery.length > 0 : treeQuery.trim()}
         <div class="tree-viewport search-results">
           {#if searchStatus}
             <p class={searchError ? 'tree-alert' : 'tree-status-message'} role={searchError ? 'alert' : 'status'}>{searchStatus}</p>

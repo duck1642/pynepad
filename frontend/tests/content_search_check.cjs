@@ -1,8 +1,16 @@
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+
+async function maybeScreenshot(page, filename) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, filename) });
+}
 
 (async () => {
   const server = net.createServer();
@@ -200,11 +208,15 @@ const net = require('node:net');
     // 6. Case sensitivity toggle updates results and passes case_mode.
     await contentInput.fill('camelcasevalue');
     await page.locator('.search-content-result', { hasText: 'helper.py' }).waitFor();
-    await page.screenshot({ path: 'C:/Users/Bilgisayar/.gemini/antigravity/brain/db26dcd9-e147-47e1-a6e7-689fc6845e5b/content_search.png' });
+    await maybeScreenshot(page, 'content_search.png');
     await page.getByRole('button', { name: 'Match case', exact: true }).click();
     await page.getByText('No matches.', { exact: true }).waitFor();
     const caseCalls = await page.evaluate(() => window.contentSearchCalls.filter((c) => c.query === 'camelcasevalue').map((c) => c.caseMode));
     assert.deepEqual(caseCalls, ['ignore_case', 'match_case']);
+
+    // 7. Leading and trailing whitespace is preserved verbatim in Content mode.
+    await contentInput.fill('  CamelCaseValue ');
+    await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === '  CamelCaseValue '));
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless content search checks passed');

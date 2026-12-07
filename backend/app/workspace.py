@@ -17,11 +17,12 @@ def default_workspace_settings() -> dict[str, object]:
         "deletion_mode": "recycle_bin",
         "trash_bin_folder": None,
         "automatic_link_update": True,
-        "separate_excluded_from_index": True,
-        "excluded_files": None,
-        "excluded_folders": None,
-        "not_indexed_files": None,
-        "not_indexed_folders": None,
+        # Retired exclusion settings. Workspace hiding will use .acornwikiignore.
+        # "separate_excluded_from_index": True,
+        # "excluded_files": None,
+        # "excluded_folders": None,
+        # "not_indexed_files": None,
+        # "not_indexed_folders": None,
         "homepage": None,
         "last_opened": None,
         "startup_view": "empty",
@@ -126,25 +127,16 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
     if settings["startup_view"] not in ("empty", "homepage", "last_opened"):
         raise ValueError("Unknown startup view")
 
-    for key in ("automatic_link_update", "separate_excluded_from_index"):
-        if not isinstance(settings[key], bool):
-            raise ValueError(f"{key} must be a boolean")
+    if not isinstance(settings["automatic_link_update"], bool):
+        raise ValueError("automatic_link_update must be a boolean")
 
-    for key in (
-        "excluded_files",
-        "excluded_folders",
-        "not_indexed_files",
-        "not_indexed_folders",
-        "last_opened",
-    ):
-        paths = settings[key]
-        if paths is None:
-            continue
-        path_items = _object_list(paths)
+    last_opened = settings["last_opened"]
+    if last_opened is not None:
+        path_items = _object_list(last_opened)
         if path_items is None or any(
             not isinstance(path, str) or not path for path in path_items
         ):
-            raise ValueError(f"{key} must be a list of paths or null")
+            raise ValueError("last_opened must be a list of paths or null")
 
 
 def validate_workspace_appearance(appearance: dict[str, object]) -> None:
@@ -273,6 +265,15 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
     settings = _object_with_string_keys(json.loads(content))
     if settings is None:
         raise ValueError("Workspace settings must be a JSON object")
+    # Accept earlier settings files without carrying forward unused exclusions.
+    for key in (
+        "separate_excluded_from_index",
+        "excluded_files",
+        "excluded_folders",
+        "not_indexed_files",
+        "not_indexed_folders",
+    ):
+        settings.pop(key, None)
     appearance = _object_with_string_keys(settings.get("appearance"))
     if appearance is not None and "font_weights" not in appearance:
         appearance["font_weights"] = {"ui": 400, "body": 400, "monospace": 400}

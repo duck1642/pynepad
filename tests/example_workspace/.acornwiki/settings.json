@@ -1,28 +1,41 @@
 {
-    "theme": "dark",
-    "colors": {},
-    "ui_font": [
-        "system-ui"
-    ],
-    "serif_font": [
-        "serif"
-    ],
-    "monospace_font": [
-        "monospace"
-    ],
-    "ui_font_size": 14,
-    "serif_font_size": 14,
-    "monospace_font_size": 14,
+    "appearance": {
+        "theme": "warm-charcoal",
+        "surface_mode": "seamless",
+        "page_width": "96ch",
+        "fonts": {
+            "ui": [
+                "system-ui"
+            ],
+            "body": [
+                "serif"
+            ],
+            "monospace": [
+                "monospace"
+            ]
+        },
+        "font_sizes": {
+            "ui": 14,
+            "body": 16,
+            "monospace": 14
+        },
+        "font_weights": {
+            "ui": 400,
+            "body": 400,
+            "monospace": 400
+        },
+        "theme_overrides": {},
+        "custom_themes": {},
+        "file_icons": {
+            "set": "minimal",
+            "extensions": {}
+        }
+    },
     "attachment_folder": ".attachments",
     "new_notes_folder": ".",
     "deletion_mode": "recycle_bin",
     "trash_bin_folder": null,
     "automatic_link_update": true,
-    "separate_excluded_from_index": true,
-    "excluded_files": null,
-    "excluded_folders": null,
-    "not_indexed_files": null,
-    "not_indexed_folders": null,
     "homepage": null,
     "last_opened": null,
     "startup_view": "empty"

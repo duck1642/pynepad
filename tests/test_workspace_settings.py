@@ -42,6 +42,32 @@ class WorkspaceSettingsTests(unittest.TestCase):
         self.assertEqual(appearance["page_width"], "96ch")
         self.assertEqual(appearance["file_icons"], {"set": "minimal", "extensions": {}})
 
+    def test_retired_exclusions_are_ignored_when_loading_settings(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        create_workspace_settings(root)
+        path = root / ".acornwiki" / "settings.json"
+        retired = {
+            "separate_excluded_from_index": True,
+            "excluded_files": ["draft.md"],
+            "excluded_folders": ["archive"],
+            "not_indexed_files": ["reference.md"],
+            "not_indexed_folders": ["logs"],
+        }
+        defaults = default_workspace_settings()
+        self.assertTrue(defaults.keys().isdisjoint(retired))
+        created = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(created.keys().isdisjoint(retired))
+        current = {**defaults, "attachment_folder": "assets"}
+        legacy = json.dumps({**current, **retired})
+        path.write_text(legacy, encoding="utf-8")
+
+        loaded = load_workspace_settings(root)
+        self.assertEqual(loaded, current)
+        self.assertEqual(path.read_text(encoding="utf-8"), legacy)
+        save_workspace_settings(root, loaded)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), current)
+
     def test_unknown_theme_and_icon_set_ids_are_preserved(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)

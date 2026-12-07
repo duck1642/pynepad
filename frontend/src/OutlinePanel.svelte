@@ -1,28 +1,43 @@
 <script lang="ts">
+  import BacklinksPanel from './BacklinksPanel.svelte'
   import Icon from './Icon.svelte'
   import PanelResizeHandle from './PanelResizeHandle.svelte'
-  import type { FlatOutlineHeading } from './sharedTypes'
+  import type { FlatOutlineHeading, IndexStatus, LinkResult } from './sharedTypes'
 
   type OutlineHeading = FlatOutlineHeading & { children: OutlineHeading[] }
 
   const loadingIndicatorDelay = 400
+  const defaultIndexStatus: IndexStatus = { state: 'scanning', processed: 0, total: null, error: null }
 
   let {
     open,
     noteKey,
+    notePath = null,
     headings,
+    indexStatus = defaultIndexStatus,
+    backlinks = [],
+    backlinksError = '',
     width,
     onResize,
     onJump,
+    onOpenBacklink,
+    onRebuildIndex,
   }: {
     open: boolean
     noteKey: string | null
+    notePath?: string | null
     headings: FlatOutlineHeading[] | undefined
+    indexStatus?: IndexStatus
+    backlinks?: LinkResult[]
+    backlinksError?: string
     width: number
     onResize: (width: number) => void
     onJump: (id: string) => void
+    onOpenBacklink?: (link: LinkResult, newTab: boolean) => void | Promise<void>
+    onRebuildIndex?: () => void | Promise<void>
   } = $props()
 
+  let activeTab = $state<'contents' | 'backlinks'>('contents')
   let filter = $state('')
   let expandedIds = $state<string[]>([])
   let lastSignature = ''
@@ -100,32 +115,69 @@
 </script>
 
 {#if open}
-  <aside class="note-outline" aria-label="Contents">
+  <aside class="note-outline" aria-label={activeTab === 'contents' ? 'Contents' : 'Backlinks'}>
     <PanelResizeHandle side="right" {width} onresize={onResize} />
-    <div class="outline-heading">
-      <h2 class="outline-title">Contents</h2>
+    <div class="outline-tabs" role="tablist" aria-label="Right sidebar sections">
       <button
-        class="outline-collapse-all"
-        aria-label={filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}
-        title={filterIsActive ? 'Clear the filter to change heading expansion' : allExpanded ? 'Collapse all headings' : 'Expand all headings'}
-        aria-expanded={filterIsActive || allExpanded}
-        disabled={expandableIds.length === 0 || filterIsActive}
-        onclick={toggleAll}
-      ><Icon name={filterIsActive || allExpanded ? 'collapse' : 'expand'} size={16} /></button>
+        type="button"
+        role="tab"
+        class="outline-tab"
+        aria-selected={activeTab === 'contents'}
+        onclick={() => { activeTab = 'contents' }}
+      >Contents</button>
+      <button
+        type="button"
+        role="tab"
+        class="outline-tab"
+        aria-selected={activeTab === 'backlinks'}
+        onclick={() => { activeTab = 'backlinks' }}
+      >
+        <span>Backlinks</span>
+        {#if indexStatus.state === 'scanning'}
+          <span class="outline-tab-dot" title="Indexing notes" aria-hidden="true"></span>
+        {:else if indexStatus.state === 'ready' && backlinks.length > 0}
+          <span class="outline-tab-count">{backlinks.length}</span>
+        {/if}
+      </button>
     </div>
-    <input class="outline-filter" type="search" aria-label="Filter headings" placeholder="Filter headings..." bind:value={filter} />
-    {#if loading}
-      {#if showLoading}<p class="outline-empty" role="status">Loading headings...</p>{/if}
-    {:else if items.length === 0}
-      <p class="outline-empty">No headings in this note.</p>
-    {:else if filtered.length === 0}
-      <p class="outline-empty">No headings match this filter.</p>
+    {#if activeTab === 'contents'}
+      <div class="outline-heading">
+        <h2 class="outline-title">Contents</h2>
+        <button
+          class="outline-collapse-all"
+          aria-label={filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}
+          title={filterIsActive ? 'Clear the filter to change heading expansion' : allExpanded ? 'Collapse all headings' : 'Expand all headings'}
+          aria-expanded={filterIsActive || allExpanded}
+          disabled={expandableIds.length === 0 || filterIsActive}
+          onclick={toggleAll}
+        ><Icon name={filterIsActive || allExpanded ? 'collapse' : 'expand'} size={16} /></button>
+      </div>
+      <input class="outline-filter" type="search" aria-label="Filter headings" placeholder="Filter headings..." bind:value={filter} />
+      {#if loading}
+        {#if showLoading}<p class="outline-empty" role="status">Loading headings...</p>{/if}
+      {:else if items.length === 0}
+        <p class="outline-empty">No headings in this note.</p>
+      {:else if filtered.length === 0}
+        <p class="outline-empty">No headings match this filter.</p>
+      {:else}
+        <nav class="outline-nav" aria-label="Note headings">
+          <ul>
+            {@render renderHeadings(filtered, 0, filterIsActive)}
+          </ul>
+        </nav>
+      {/if}
     {:else}
-      <nav class="outline-nav" aria-label="Note headings">
-        <ul>
-          {@render renderHeadings(filtered, 0, filterIsActive)}
-        </ul>
-      </nav>
+      <div class="outline-heading">
+        <h2 class="outline-title">Backlinks</h2>
+      </div>
+      <BacklinksPanel
+        {notePath}
+        status={indexStatus}
+        links={backlinks}
+        error={backlinksError}
+        onOpenBacklink={(link, newTab) => onOpenBacklink?.(link, newTab)}
+        onRebuildIndex={() => onRebuildIndex?.()}
+      />
     {/if}
   </aside>
 {/if}

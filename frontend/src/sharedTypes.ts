@@ -111,3 +111,22 @@ export type EditorLocation = {
   line: number
   column: number
 }
+
+export type IndexStatus = {
+  state: 'scanning' | 'ready' | 'error'
+  processed: number
+  total: number | null
+  error: string | null
+}
+
+export type LinkResult = {
+  source: string
+  target: string
+  fragment: string
+  destination: string
+  line: number
+  column: number
+  byte_start: number
+  byte_end: number
+  resolved: boolean
+}

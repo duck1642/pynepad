@@ -15,6 +15,8 @@
     EditorStatus,
     EditorViewSettings,
     FlatOutlineHeading,
+    IndexStatus,
+    LinkResult,
     LoadedFileSnapshot,
     PageWidthPreset,
     SearchSnapshot,
@@ -85,6 +87,9 @@
       snapshots?: SearchSnapshot[],
     ) => Promise<ContentSearchResponse>
     cancel_workspace_content_search?: (id: string) => Promise<void>
+    get_index_status?: (id: string) => Promise<IndexStatus>
+    rebuild_backlink_index?: (id: string) => Promise<void>
+    get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
     set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
     open_workspace: (path: string) => Promise<TreeSnapshot>
     get_tree: (id: string) => Promise<TreeSnapshot>
@@ -240,6 +245,11 @@
   let filePanelOpen = $state(true)
   let outlineOpen = $state(true)
   let tabOutlines = $state<Record<string, FlatOutlineHeading[]>>({})
+  let indexRevision = $state(0)
+  let indexStatus = $state<IndexStatus>({ state: 'scanning', processed: 0, total: null, error: null })
+  let backlinks = $state<LinkResult[]>([])
+  let backlinksError = $state('')
+  let backlinkRequestToken = 0
   let workspacePicker: HTMLDetailsElement | undefined = $state()
   let noteTabs = $state<DocumentTab[]>([])
   let splitLayout = $state<SplitLayoutState>(createSplitLayout())
@@ -314,6 +324,7 @@
   let leftPaneTabs = $derived(paneEntries('left'))
   let rightPaneTabs = $derived(splitOpen ? paneEntries('right') : [])
   let activeMarkdownKey = $derived(activeTab?.kind === 'markdown' ? activeTab.key : null)
+  let activeMarkdownPath = $derived(activeTab?.kind === 'markdown' ? activeTab.path : null)
   let activeOutline = $derived(activeMarkdownKey ? tabOutlines[activeMarkdownKey] : undefined)
   let showRightPanel = $derived(activeTab?.kind === 'markdown' && outlineOpen)
   let filesWidth = $state(264)
@@ -402,6 +413,7 @@
       const detail = (event as CustomEvent<{ key: string }>).detail
       if (detail?.key === 'file_tree_revision') { void syncTree(); scheduleNoteChecks() }
       if (detail?.key === 'note_revision') scheduleNoteChecks()
+      if (detail?.key === 'index_revision') indexRevision += 1
       if (detail?.key === 'close_request') void closeWindow()
     }
     async function closeWindow() {
@@ -572,6 +584,54 @@
   function jumpToHeading(id: string) {
     if (!activeMarkdownKey) return
     editors[activeMarkdownKey]?.jumpToHeading?.(id)
+  }
+
+  $effect(() => {
+    const id = workspaceId
+    const notePath = activeMarkdownPath
+    const _revision = indexRevision
+    const token = ++backlinkRequestToken
+    const api = window.pywebview?.api
+    if (!id || !api?.get_index_status) {
+      indexStatus = { state: 'ready', processed: 0, total: 0, error: null }
+      backlinks = []
+      backlinksError = ''
+      return
+    }
+    void (async () => {
+      try {
+        const status = await api.get_index_status!(id)
+        if (token !== backlinkRequestToken || id !== workspaceId) return
+        indexStatus = status
+        backlinksError = ''
+        if (status.state === 'ready' && notePath && api.get_backlinks) {
+          const items = await api.get_backlinks(id, notePath)
+          if (token !== backlinkRequestToken || id !== workspaceId || notePath !== activeMarkdownPath) return
+          backlinks = items
+        } else {
+          backlinks = []
+        }
+      } catch (error) {
+        if (token !== backlinkRequestToken || id !== workspaceId) return
+        backlinks = []
+        backlinksError = 'Could not load backlinks.'
+        console.error(error)
+      }
+    })()
+  })
+
+  async function rebuildBacklinkIndex() {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api?.rebuild_backlink_index || !id) return
+    backlinksError = ''
+    try {
+      await api.rebuild_backlink_index(id)
+      indexRevision += 1
+    } catch (error) {
+      if (id === workspaceId) backlinksError = 'Could not rebuild backlink index.'
+      console.error(error)
+    }
   }
 
   function updateDocumentInfo(key: string, info: DocumentInfo) {
@@ -1290,6 +1350,10 @@
       folderSettingsMessage = ''
       selectedWorkspace = null
       workspaceId = null
+      indexRevision = 0
+      indexStatus = { state: 'scanning', processed: 0, total: null, error: null }
+      backlinks = []
+      backlinksError = ''
       navHistory = []
       navIndex = -1
       appearance = { ...defaultAppearance, file_icons: { set: 'minimal', extensions: {} } }
@@ -2196,10 +2260,16 @@
     <OutlinePanel
       open={showRightPanel}
       noteKey={activeMarkdownKey}
+      notePath={activeMarkdownPath}
       headings={activeOutline}
+      {indexStatus}
+      {backlinks}
+      {backlinksError}
       width={panelWidths.contents}
       onResize={(width) => resizePanel('right', width)}
       onJump={jumpToHeading}
+      onOpenBacklink={(link, newTab) => openFile(link.source, undefined, { newTab, location: { line: link.line, column: link.column } })}
+      onRebuildIndex={rebuildBacklinkIndex}
     />
   </div>
   <footer class="status-bar">

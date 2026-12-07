@@ -2,8 +2,6 @@
 
 `acornwiki` is a planned Windows desktop workspace for organizing personal information as a flexible database, with linked pages and backlinks.
 
-> **Early scaffold:** the application is not yet usable. The repository currently contains a minimal frontend starter; backend behavior, data model, and persistence are not implemented.
-
 ## Current Direction
 
 - Frontend: TypeScript, Svelte, and Vite.
@@ -21,8 +19,32 @@ python -m venv .venv
 python -m pip install -r requirements-dev.txt
 
 cd frontend
-npm install
-npm run dev
+npm ci
+cd ..
+python start.py
 ```
 
-The Vite development server currently runs the frontend starter by itself; it is not yet connected to the Python application.
+Development content search uses `rg` on `PATH`. To build the backlink parser locally,
+install the Rust toolchain, activate `.venv`, and run the following from the project root:
+
+```powershell
+Push-Location rust/markdown_links
+maturin develop --release --locked
+Pop-Location
+```
+
+## Windows Package
+
+Use native 64-bit Python and the corresponding Rust toolchain on Windows. Build the
+frontend assets, then package the app and its backend binaries:
+
+```powershell
+python -m pip install maturin pyinstaller
+Push-Location frontend
+npm run build
+Pop-Location
+python scripts/package_windows.py
+```
+
+The portable package is written to `tmp/windows-package/dist/acornwiki`. It includes
+the Rust extension and a checksum-verified ripgrep release.

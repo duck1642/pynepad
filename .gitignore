@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 /CONTEXT.md
 /CONTEXT_ARCHIVE.md
+/backend/services/_markdown_links*.pyd
+/backend/services/_markdown_links*.so
+/rust/markdown_links/target/

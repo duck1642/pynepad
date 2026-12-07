@@ -1,4 +1,4 @@
-"""Start the development frontend and open the desktop window."""
+"""Open the bundled desktop app or start the frontend development server."""
 
 import socket
 import subprocess
@@ -38,8 +38,35 @@ def wait_for_vite(process: subprocess.Popen[bytes], address: str) -> None:
     raise TimeoutError("Vite did not become ready within 30 seconds")
 
 
+def run_window(address: str, *, serve_files: bool = False) -> None:
+    """Start PyWebView for the given local frontend."""
+    bridge = Bridge()
+    media = MediaServer(bridge._resolve_media)
+    bridge._media_url = media.url
+    try:
+        # PyWebView's create_window signature has incomplete type information.
+        window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
+            "acornwiki", address, js_api=bridge
+        )
+        if window is None:
+            raise RuntimeError("PyWebView window could not be created")
+        # PyWebView types Window.state as a property rather than its state object.
+        bridge._attach_window(window)  # pyright: ignore[reportArgumentType]
+        window.events.closing += bridge._request_close
+        webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
+        debug = bridge.get_settings()["debug"]
+        webview.start(debug=debug is True, http_server=serve_files)
+    finally:
+        media.close()
+        bridge._close()
+
+
 def main() -> None:
     frontend_dir = Path(__file__).resolve().parent / "frontend"
+    if getattr(sys, "frozen", False):
+        run_window(str(frontend_dir / "index.html"), serve_files=True)
+        return
+
     vite_script = frontend_dir / "node_modules" / "vite" / "bin" / "vite.js"
     if not vite_script.is_file():
         raise FileNotFoundError("Vite is missing; install the frontend dependencies")
@@ -60,27 +87,11 @@ def main() -> None:
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
 
-    bridge = Bridge()
-    media = MediaServer(bridge._resolve_media)
-    bridge._media_url = media.url
     try:
         wait_for_vite(process, address)
         print(f"Vite is ready: {address}")
-        # PyWebView's create_window signature has incomplete type information.
-        window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
-            "acornwiki", address, js_api=bridge
-        )
-        if window is None:
-            raise RuntimeError("PyWebView window could not be created")
-        # PyWebView types Window.state as a property rather than its state object.
-        bridge._attach_window(window)  # pyright: ignore[reportArgumentType]
-        window.events.closing += bridge._request_close
-        webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-        debug = bridge.get_settings()["debug"]
-        webview.start(debug=debug is True)
+        run_window(address)
     finally:
-        media.close()
-        bridge._close()
         if process.poll() is None:
             process.terminate()
             try:

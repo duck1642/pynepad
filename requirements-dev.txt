@@ -2,3 +2,4 @@
 
 pyright==1.1.414
 ruff==0.17.3
+maturin>=1.8,<2.0

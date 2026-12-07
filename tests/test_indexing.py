@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.modules.notes import UTF8_BOM
 from backend.services.indexing import IndexStatus, WorkspaceIndex
@@ -40,6 +41,29 @@ class WorkspaceIndexTests(unittest.TestCase):
     def _start(self) -> None:
         self.index.start()
         self.assertTrue(self.index.wait_until_ready())
+
+    def test_unreadable_note_does_not_disable_backlinks(self) -> None:
+        (self.root / "target.md").touch()
+        for name in ("good.md", "busy.md"):
+            (self.root / name).write_text("[Target](target.md)", encoding="utf-8")
+        read_bytes = Path.read_bytes
+
+        def read_note(path: Path) -> bytes:
+            if path.name == "busy.md":
+                raise PermissionError("File is busy")
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", read_note):
+            self._start()
+            self.index.recheck_path("busy.md")
+            self.assertTrue(self.index.wait_until_ready())
+            self.assertEqual(
+                [link["source"] for link in self.index.backlinks("target.md")],
+                ["good.md"],
+            )
+        self.index.recheck_path("busy.md")
+        self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual(len(self.index.backlinks("target.md")), 2)
 
     def test_extracts_note_links_with_ranges_and_resolves_once(self) -> None:
         (self.root / "Team Plan.md").write_text("Target", encoding="utf-8")

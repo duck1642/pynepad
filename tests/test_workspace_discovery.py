@@ -6,9 +6,13 @@ import time
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from unittest.mock import patch
+
+from watchdog.events import FileModifiedEvent, FileSystemEvent
 
 from backend.app.bridge import Bridge
 from backend.modules.notes import NoteConflictError
+from backend.services.filesystem import ChangeHandler, FileTree
 
 
 class WorkspaceDiscoveryTests(unittest.TestCase):
@@ -107,6 +111,67 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         self.bridge.rebuild_backlink_index(workspace)
         self._wait_for_index(workspace)
         self.assertEqual(len(self.bridge.get_backlinks(workspace, "calendar.md")), 1)
+
+    def test_invalid_search_keeps_previous_search_active(self) -> None:
+        workspace = self.bridge.open_workspace(str(self.root))["workspace_id"]
+        self.bridge.search_workspace_content(workspace, "previous query")
+        previous = self.bridge._content_search_cancel
+        with self.assertRaises(ValueError):
+            self.bridge.search_workspace_content(
+                workspace, "query", snapshots=[{"path": "../outside.md", "content": ""}]
+            )
+        self.assertFalse(previous.is_set())
+
+    def test_failed_index_start_closes_tree(self) -> None:
+        with (
+            patch("backend.app.bridge.WorkspaceIndex.start", side_effect=RuntimeError),
+            patch.object(
+                FileTree, "close", autospec=True, side_effect=FileTree.close
+            ) as close,
+            self.assertRaises(RuntimeError),
+        ):
+            self.bridge.open_workspace(str(self.root))
+        close.assert_called_once()
+        self.assertIsNone(self.bridge._tree)
+
+    def test_app_ignore_changes_and_overflow_reconcile_without_watcher(self) -> None:
+        if find_spec("backend.services._markdown_links") is None:
+            self.skipTest("The development Rust parser has not been built")
+        (self.root / "target.md").touch()
+        source = self.root / "source.md"
+        source.write_text("[Target](target.md)", encoding="utf-8")
+        ignore = self.root / ".acornwikiignore"
+        ignore.touch()
+        with patch("backend.services.filesystem.Observer"):
+            workspace = self.bridge.open_workspace(str(self.root))["workspace_id"]
+        self._wait_for_backlink_count(workspace, 1)
+
+        snapshot = self.bridge.read_text_file(workspace, ignore.name)
+        assert snapshot["ok"] is True
+        self.bridge.save_text_file(
+            workspace, ignore.name, "source.md\n", snapshot["version"]
+        )
+        self._wait_for_backlink_count(workspace, 0)
+        self.bridge.commit_move(workspace, ignore.name, "rules.txt", None, [])
+        self._wait_for_backlink_count(workspace, 1)
+        self.bridge.commit_move(workspace, "rules.txt", ignore.name, None, [])
+        self._wait_for_backlink_count(workspace, 0)
+        self.bridge.set_deletion_mode(workspace, "permanent")
+        self.bridge.delete_entry(workspace, ignore.name, "permanent")
+        self._wait_for_backlink_count(workspace, 1)
+
+        tree = self.bridge._require_tree(workspace)
+        handler = ChangeHandler(tree)
+        with patch.object(tree, "_note_changed") as notify_editor:
+            handler.on_any_event(FileModifiedEvent(str(ignore)))
+            notify_editor.assert_called_once_with(ignore)
+        self._wait_for_backlink_count(workspace, 1)
+
+        source.write_text("Link removed", encoding="utf-8")
+        overflow = FileSystemEvent(str(self.root))
+        overflow.event_type = "overflow"
+        handler.on_any_event(overflow)
+        self._wait_for_backlink_count(workspace, 0)
 
     def test_external_changes_and_ignore_rules_refresh_backlinks(self) -> None:
         if find_spec("backend.services._markdown_links") is None:

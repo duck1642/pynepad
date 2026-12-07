@@ -154,6 +154,10 @@ class ChangeHandler(FileSystemEventHandler):
             for path in changed_paths
         ):
             self.tree.ignore_file_changed(changed_paths)
+            if not event.is_directory:
+                for path in changed_paths:
+                    if path is not None:
+                        self.tree._note_changed(path)
             self.tree._filesystem_changed(
                 source, destination, event.is_directory, event.event_type
             )
@@ -545,6 +549,7 @@ class FileTree:
             self._watcher_error = error
         self.ignore.invalidate()
         self._clear_tree_after_rule_change()
+        self._filesystem_changed(self.root, None, True, "overflow")
 
     def path_changed(self, path: Path, invalidate_descendants: bool = False) -> None:
         try:

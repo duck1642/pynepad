@@ -107,6 +107,8 @@ class Bridge:
         self._media_url = ""
         self._search_generation = 0
         self._content_search_cancel = threading.Event()
+        self._content_search_generation = 0
+        self._active_content_search_generation = 0
         self._notifier = threading.Thread(target=self._notify_loop, daemon=True)
         self._notifier.start()
 
@@ -357,8 +359,7 @@ class Bridge:
                 )
 
             is_directory = tree.delete_entry(path, mode)
-            if is_directory or path.lower().endswith(".md"):
-                self._recheck_index(path)
+            self._recheck_index(path, is_directory=is_directory)
 
             def matches_deleted(candidate: str) -> bool:
                 norm_candidate = os.path.normcase(candidate).replace("\\", "/")
@@ -481,8 +482,22 @@ class Bridge:
         """Search disk text and optional in-memory editor snapshots."""
         with self._lock:
             tree = self._require_tree(workspace_id)
-            self._content_search_cancel.set()
-            cancelled = self._content_search_cancel = threading.Event()
+            self._content_search_generation += 1
+            generation = self._content_search_generation
+        cancelled = threading.Event()
+
+        def activate_search() -> None:
+            with self._lock:
+                if (
+                    tree is not self._tree
+                    or generation <= self._active_content_search_generation
+                ):
+                    cancelled.set()
+                else:
+                    self._content_search_cancel.set()
+                    self._content_search_cancel = cancelled
+                    self._active_content_search_generation = generation
+
         return search_content(
             tree.root,
             query,
@@ -493,12 +508,14 @@ class Bridge:
             cancelled=cancelled,
             snapshots=() if snapshots is None else snapshots,
             ignore=tree.ignore,
+            on_validated=activate_search,
         )
 
     def cancel_workspace_content_search(self, workspace_id: str) -> None:
         with self._lock:
             self._require_tree(workspace_id)
             self._content_search_cancel.set()
+            self._active_content_search_generation = self._content_search_generation
 
     def open_workspace(self, workspace_root: str) -> TreeSnapshot:
         if not isinstance(workspace_root, str) or not workspace_root.strip():
@@ -518,33 +535,41 @@ class Bridge:
                     relative = path.relative_to(tree.root).as_posix()
                     if tree.ignore.is_internal_path(relative):
                         continue
-                    if tree.ignore.is_ignore_file(path):
+                    if relative == "." or tree.ignore.is_ignore_file(path):
                         index.reconcile()
-                    elif relative != "." and (
-                        is_directory or path.suffix.lower() == ".md"
-                    ):
+                    elif is_directory or path.suffix.lower() == ".md":
                         index.recheck_path(relative)
 
             tree = FileTree(
                 Path(workspace_root), self._tree_changed, self._note_changed,
                 notify_change=on_change,
             )
-            directory = self._index_directory or SETTINGS_PATH.parent / "indexes"
-            key = hashlib.sha256(os.fsencode(os.path.normcase(tree.root))).hexdigest()
-            workspace_index = WorkspaceIndex(
-                tree.root,
-                directory / f"{key}.sqlite3",
-                lambda path, is_directory: tree.ignore.is_excluded(
-                    path, is_directory=is_directory
-                ),
-                self._index_changed,
-            )
-            workspace_index.start()
-            index = workspace_index
+            workspace_index: WorkspaceIndex | None = None
+            try:
+                directory = self._index_directory or SETTINGS_PATH.parent / "indexes"
+                key = hashlib.sha256(os.fsencode(os.path.normcase(tree.root))).hexdigest()
+                workspace_index = WorkspaceIndex(
+                    tree.root,
+                    directory / f"{key}.sqlite3",
+                    lambda path, is_directory: tree.ignore.is_excluded(
+                        path, is_directory=is_directory
+                    ),
+                    self._index_changed,
+                )
+                workspace_index.start()
+                index = workspace_index
+                tree.set_visible("", True)
+                snapshot = tree.snapshot()
+            except Exception:
+                try:
+                    tree.close()
+                finally:
+                    if workspace_index is not None:
+                        workspace_index.close()
+                raise
             self._tree = tree
             self._index = index
-            tree.set_visible("", True)
-            return tree.snapshot()
+            return snapshot
 
     def _require_tree(self, workspace_id: str) -> FileTree:
         if not isinstance(workspace_id, str):
@@ -565,9 +590,17 @@ class Bridge:
             raise RuntimeError("No backlink index is active")
         return self._index
 
-    def _recheck_index(self, path: str) -> None:
-        if self._index is not None:
-            self._index.recheck_path(Path(path).as_posix())
+    def _recheck_index(self, path: str, *, is_directory: bool = False) -> None:
+        index, tree = self._index, self._tree
+        if index is None or tree is None:
+            return
+        relative = Path(path).as_posix()
+        if tree.ignore.is_internal_path(relative):
+            return
+        if tree.ignore.is_ignore_file(Path(relative)):
+            index.reconcile()
+        elif is_directory or relative.lower().endswith(".md"):
+            index.recheck_path(relative)
 
     def get_index_status(self, workspace_id: str) -> IndexStatus:
         with self._lock:
@@ -579,17 +612,20 @@ class Bridge:
 
     def get_backlinks(self, workspace_id: str, path: str) -> list[LinkResult]:
         with self._lock:
-            return self._require_index(workspace_id).backlinks(path)
+            index = self._require_index(workspace_id)
+        return index.backlinks(path)
 
     def get_outgoing_links(self, workspace_id: str, path: str) -> list[LinkResult]:
         with self._lock:
-            return self._require_index(workspace_id).outgoing(path)
+            index = self._require_index(workspace_id)
+        return index.outgoing(path)
 
     def get_unresolved_links(
         self, workspace_id: str, path: str | None = None
     ) -> list[LinkResult]:
         with self._lock:
-            return self._require_index(workspace_id).unresolved(path)
+            index = self._require_index(workspace_id)
+        return index.unresolved(path)
 
     def read_note(self, workspace_id: str, path: str) -> NoteSnapshot:
         with self._lock:
@@ -778,9 +814,8 @@ class Bridge:
                 else:
                     result["updated"].append(path)
                     self._recheck_index(path)
-            if is_directory or source.lower().endswith(".md"):
-                self._recheck_index(source)
-                self._recheck_index(destination)
+            self._recheck_index(source, is_directory=is_directory)
+            self._recheck_index(destination, is_directory=is_directory)
             if moved_active_note is not None:
                 self._note_changed(moved_active_note)
             for moved_path in moved_open_files:
@@ -930,13 +965,18 @@ class Bridge:
         has_bom: bool = False,
     ) -> TextFileSnapshot:
         with self._lock:
-            return save_text_file(
-                self._require_tree(workspace_id).root,
+            tree = self._require_tree(workspace_id)
+            snapshot = save_text_file(
+                tree.root,
                 path,
                 content,
                 version,
                 has_bom,
             )
+            if tree.ignore.is_ignore_file(Path(path)):
+                tree.ignore_file_changed((tree.root / path, None))
+                self._recheck_index(path)
+            return snapshot
 
     def set_directory_visible(
         self, workspace_id: str, path: str, visible: bool

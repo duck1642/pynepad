@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import BinaryIO, Literal, TypedDict
@@ -145,6 +145,7 @@ def search_content(
     cancelled: threading.Event | None = None,
     snapshots: Sequence[SearchSnapshot] = (),
     ignore: WorkspaceIgnore | None = None,
+    on_validated: Callable[[], None] | None = None,
 ) -> SearchResponse:
     """Search literal text in the workspace and optional unsaved editor snapshots.
 
@@ -194,12 +195,6 @@ def search_content(
         response["cancelled"] = True
         return response
 
-    try:
-        rg = _find_ripgrep()
-    except FileNotFoundError as error:
-        response["error"] = str(error)
-        return response
-
     state = _SearchState(root, workspace_ignore, ignore_revision, limit)
     superseded: set[str] = set()
     seen_snapshot_paths: set[str] = set()
@@ -231,6 +226,17 @@ def search_content(
             ) from error
         superseded.add(key)
         snapshot_values[key] = (relative, content)
+
+    if on_validated is not None:
+        on_validated()
+    if cancel_event.is_set():
+        response["cancelled"] = True
+        return response
+    try:
+        rg = _find_ripgrep()
+    except FileNotFoundError as error:
+        response["error"] = str(error)
+        return response
 
     for key in sorted(snapshot_values):
         if cancel_event.is_set():

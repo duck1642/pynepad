@@ -1,11 +1,13 @@
 """Index saved Markdown links for one workspace."""
 
 import hashlib
+import logging
 import os
 import queue
 import sqlite3
 import stat
 import threading
+import time
 from bisect import bisect_right
 from contextlib import closing
 from dataclasses import dataclass
@@ -13,6 +15,9 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Literal, TypedDict
 
 from backend.modules.notes import resolve_note_link
+
+LOGGER = logging.getLogger(__name__)
+PROGRESS_INTERVAL = 0.1
 
 
 class IndexStatus(TypedDict):
@@ -149,7 +154,7 @@ class WorkspaceIndex:
             self._condition.notify_all()
             thread = self._thread
         self._queue.put(None)
-        if thread is not None:
+        if thread is not None and thread.ident is not None:
             thread.join(timeout=3)
 
     def status(self) -> IndexStatus:
@@ -209,11 +214,12 @@ class WorkspaceIndex:
             ).fetchall()
         if not self._ready():
             return []
-        return [
+        results = [
             self._result_from_row(row, resolved=self._note_exists(row["target"]))
             for row in rows
             if not self._hidden(row["target"], is_directory=False)
         ]
+        return results if self._ready() else []
 
     def backlinks(self, target: str) -> list[LinkResult]:
         """Return visible incoming links for an existing note."""
@@ -242,12 +248,13 @@ class WorkspaceIndex:
             or not self._note_exists(target_path)
         ):
             return []
-        return [
+        results = [
             self._result_from_row(row, resolved=True)
             for row in rows
             if not self._hidden(row["source"], is_directory=False)
             and self._note_exists(row["source"])
         ]
+        return results if self._ready() else []
 
     def unresolved(self, source: str | None = None) -> list[LinkResult]:
         """Return visible links whose Markdown note targets are currently missing."""
@@ -277,18 +284,26 @@ class WorkspaceIndex:
         if not self._ready():
             return []
         unresolved_rows: list[LinkResult] = []
+        visible_paths: dict[str, bool] = {}
+        existing_paths: dict[str, bool] = {}
+
+        def is_visible(path: str) -> bool:
+            if path not in visible_paths:
+                visible_paths[path] = not self._hidden(path, is_directory=False)
+            return visible_paths[path]
+
+        def exists(path: str) -> bool:
+            if path not in existing_paths:
+                existing_paths[path] = self._note_exists(path)
+            return existing_paths[path]
+
         for row in rows:
             target_path = row["target"]
-            if self._hidden(row["source"], is_directory=False):
-                continue
-            if not self._note_exists(row["source"]):
-                continue
-            if self._hidden(target_path, is_directory=False):
-                continue
-            if self._note_exists(target_path):
-                continue
-            unresolved_rows.append(self._result_from_row(row, resolved=False))
-        return unresolved_rows
+            source_path = row["source"]
+            if is_visible(source_path) and is_visible(target_path):
+                if exists(source_path) and not exists(target_path):
+                    unresolved_rows.append(self._result_from_row(row, resolved=False))
+        return unresolved_rows if self._ready() else []
 
     def _enqueue(self, task: _Task) -> None:
         with self._condition:
@@ -365,7 +380,7 @@ class WorkspaceIndex:
             self._condition.notify_all()
         self._publish_status()
 
-    def _set_progress(self, processed: int, total: int | None) -> None:
+    def _set_progress(self, processed: int, total: int) -> None:
         with self._condition:
             self._status = {
                 "state": "scanning",
@@ -388,12 +403,13 @@ class WorkspaceIndex:
 
     def _ready(self) -> bool:
         with self._condition:
-            return self._status["state"] == "ready"
+            return not self._closed and self._status["state"] == "ready"
 
     def _reconcile_all(self, rebuild: bool) -> None:
         self._initialize_database()
         paths = self._collect_notes(self.root)
         self._set_progress(0, len(paths))
+        next_progress = time.monotonic() + PROGRESS_INTERVAL
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -407,7 +423,10 @@ class WorkspaceIndex:
                     return
                 self._index_note(connection, relative, path)
                 seen.add(self._path_key(relative))
-                self._set_progress(index, len(paths))
+                now = time.monotonic()
+                if index == len(paths) or now >= next_progress:
+                    self._set_progress(index, len(paths))
+                    next_progress = now + PROGRESS_INTERVAL
             existing = connection.execute("SELECT path_key FROM notes").fetchall()
             for row in existing:
                 if row["path_key"] not in seen:
@@ -420,26 +439,28 @@ class WorkspaceIndex:
             connection.close()
 
     def _reconcile_path(self, relative: str) -> None:
-        path = self._absolute_path(relative)
-        is_directory = path.is_dir()
-        if path.exists() and self._hidden(relative, is_directory=is_directory):
-            paths: list[tuple[str, Path]] = []
-        else:
-            paths = self._collect_notes(path) if is_directory else []
-            if not is_directory and path.is_file() and self._is_markdown(relative):
-                if not self._hidden(relative, is_directory=False):
-                    paths.append((relative, path))
+        try:
+            path = self._absolute_path(relative)
+            is_directory = path.is_dir()
+            exists = path.exists()
+            paths = (
+                self._collect_notes(path)
+                if exists and not self._hidden(relative, is_directory=is_directory)
+                else []
+            )
+        except (OSError, ValueError) as error:
+            LOGGER.warning("Skipping index path %s: %s", relative, error)
+            is_directory = exists = False
+            paths = []
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
             if relative == ".":
                 connection.execute("DELETE FROM links")
                 connection.execute("DELETE FROM notes")
-            elif is_directory or not path.exists():
+            elif is_directory or not exists:
                 self._delete_subtree(connection, relative)
-            elif not self._is_markdown(relative) or self._hidden(
-                relative, is_directory=False
-            ):
+            elif not paths:
                 self._delete_note(connection, self._path_key(relative))
             for indexed_path, note_path in paths:
                 if self._is_closed():
@@ -467,22 +488,25 @@ class WorkspaceIndex:
         if not start.is_dir():
             return []
 
-        def raise_scan_error(error: OSError) -> None:
-            if isinstance(error, (FileNotFoundError, NotADirectoryError)):
-                return
-            raise error
+        def on_scan_error(error: OSError) -> None:
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                if error.filename is not None and Path(error.filename) == self.root:
+                    raise error
+                LOGGER.warning("Skipping unreadable index directory: %s", error)
 
         paths: list[tuple[str, Path]] = []
         for folder, directories, filenames in os.walk(
-            start, onerror=raise_scan_error, followlinks=False
+            start, onerror=on_scan_error, followlinks=False
         ):
             directory = Path(folder)
-            if directory.is_symlink() or directory.is_junction():
-                directories.clear()
-                continue
             try:
-                inside_root = directory.resolve().is_relative_to(self.root)
-            except (FileNotFoundError, NotADirectoryError):
+                inside_root = (
+                    not directory.is_symlink()
+                    and not directory.is_junction()
+                    and directory.resolve().is_relative_to(self.root)
+                )
+            except OSError as error:
+                on_scan_error(error)
                 inside_root = False
             if not inside_root:
                 directories.clear()
@@ -494,10 +518,15 @@ class WorkspaceIndex:
                 child = directory / name
                 relative_child = child.relative_to(self.root).as_posix()
                 try:
-                    child_inside_root = child.resolve().is_relative_to(self.root)
-                except (FileNotFoundError, NotADirectoryError):
+                    child_inside_root = (
+                        not child.is_symlink()
+                        and not child.is_junction()
+                        and child.resolve().is_relative_to(self.root)
+                    )
+                except OSError as error:
+                    on_scan_error(error)
                     child_inside_root = False
-                if child.is_symlink() or child.is_junction() or not child_inside_root:
+                if not child_inside_root:
                     continue
                 if self._hidden(relative_child, is_directory=True):
                     continue
@@ -507,14 +536,13 @@ class WorkspaceIndex:
                 if not self._is_markdown(name):
                     continue
                 path = directory / name
-                if path.is_symlink() or path.is_junction():
-                    continue
                 relative = path.relative_to(self.root).as_posix()
                 if self._hidden(relative, is_directory=False):
                     continue
                 try:
-                    info = path.stat()
-                except (FileNotFoundError, NotADirectoryError):
+                    info = path.stat(follow_symlinks=False)
+                except OSError as error:
+                    on_scan_error(error)
                     continue
                 if stat.S_ISREG(info.st_mode):
                     paths.append((relative, path))
@@ -524,22 +552,20 @@ class WorkspaceIndex:
     def _index_note(
         self, connection: sqlite3.Connection, relative: str, path: Path
     ) -> None:
+        path_key = self._path_key(relative)
         try:
             path = self._absolute_path(relative)
             info = path.stat()
-        except (FileNotFoundError, NotADirectoryError, ValueError):
-            self._delete_note(connection, self._path_key(relative))
-            return
-        if not stat.S_ISREG(info.st_mode):
-            self._delete_note(connection, self._path_key(relative))
-            return
-        try:
+            if not stat.S_ISREG(info.st_mode):
+                self._delete_note(connection, path_key)
+                return
             raw = path.read_bytes()
-        except (FileNotFoundError, NotADirectoryError):
-            self._delete_note(connection, self._path_key(relative))
+        except (OSError, ValueError) as error:
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                LOGGER.warning("Skipping index note %s: %s", relative, error)
+            self._delete_note(connection, path_key)
             return
         version = hashlib.sha256(raw).hexdigest()
-        path_key = self._path_key(relative)
         existing = connection.execute(
             "SELECT path, version FROM notes WHERE path_key = ?", (path_key,)
         ).fetchone()
@@ -583,7 +609,7 @@ class WorkspaceIndex:
                 target_path, fragment = resolve_note_link(
                     self.root, relative, destination
                 )
-            except (UnicodeDecodeError, ValueError):
+            except (OSError, ValueError):
                 continue
             if not self._is_markdown(target_path):
                 continue

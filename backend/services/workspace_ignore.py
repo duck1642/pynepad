@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -11,6 +13,41 @@ from pathspec.patterns.gitignore import GitIgnorePatternError
 
 IGNORE_FILENAME = ".acornwikiignore"
 _ALWAYS_HIDDEN = frozenset({".git", ".acornwiki"})
+
+
+def _read_rules(path: Path) -> str:
+    if sys.platform != "win32":
+        return path.read_text(encoding="utf-8-sig", errors="replace")
+
+    import msvcrt
+
+    import pywintypes
+    import win32con
+    import win32file
+
+    # Let Windows writers replace or remove a rule file while we read it.
+    try:
+        handle = win32file.CreateFile(
+            str(path),
+            win32con.GENERIC_READ,
+            win32con.FILE_SHARE_READ
+            | win32con.FILE_SHARE_WRITE
+            | win32con.FILE_SHARE_DELETE,
+            None,
+            win32con.OPEN_EXISTING,
+            win32con.FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    except pywintypes.error as error:
+        raise OSError(None, error.strerror, path, error.winerror) from error
+    try:
+        fd = msvcrt.open_osfhandle(int(handle), os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        handle.Close()
+        raise
+    handle.Detach()
+    with os.fdopen(fd, encoding="utf-8-sig", errors="replace") as stream:
+        return stream.read()
 
 
 def _compile_rules(content: str) -> GitIgnoreSpec:
@@ -116,9 +153,7 @@ class WorkspaceIgnore:
                         stat_result.st_ctime_ns,
                         stat_result.st_ino,
                     )
-                    content = ignore_path.read_text(
-                        encoding="utf-8-sig", errors="replace"
-                    )
+                    content = _read_rules(ignore_path)
                     after = ignore_path.stat()
                     after_signature = (
                         after.st_mtime_ns,

@@ -5,15 +5,19 @@
     AppearanceFontWeights,
     AppearancePatch,
     AppearanceView,
+    ContentSearchCaseMode,
+    ContentSearchResponse,
     DeletionMode,
     DocumentKind,
     DocumentInfo,
+    EditorLocation,
     EditorPreferences,
     EditorStatus,
     EditorViewSettings,
     FlatOutlineHeading,
     LoadedFileSnapshot,
     PageWidthPreset,
+    SearchSnapshot,
     SupportedDeletionMode,
     SurfaceMode,
     TextFileReadResult,
@@ -36,12 +40,14 @@
     scheduleExternalCheck: () => void
     checkExternalNow: () => Promise<void>
     hasUnsavedWork: () => boolean
+    getDirtySnapshot?: () => SearchSnapshot | null
     closeStatus: () => EditorStatus
     discardForClose: () => Promise<void>
     relocatePath: (newPath: string) => void
     reloadAfterMove: (expectedContent?: string) => Promise<void>
     jumpToHeading?: (id: string) => void
     navigateToFragment?: (fragment: string) => Promise<void>
+    navigateToLocation?: (line: number, column: number) => Promise<void>
   }
   type WorkspaceAppearance = {
     theme: string
@@ -69,6 +75,16 @@
     set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
     delete_entry?: (id: string, path: string, expectedMode: SupportedDeletionMode) => Promise<{ path: string; is_directory: boolean; mode: string; warning: string | null }>
     search_workspace: (id: string, query: string) => Promise<{ items: { path: string; is_directory: boolean }[]; truncated: boolean; error: string | null }>
+    search_workspace_content?: (
+      id: string,
+      query: string,
+      caseMode?: ContentSearchCaseMode,
+      pathFilter?: string | null,
+      extensions?: string[] | null,
+      limit?: number,
+      snapshots?: SearchSnapshot[],
+    ) => Promise<ContentSearchResponse>
+    cancel_workspace_content_search?: (id: string) => Promise<void>
     set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
     open_workspace: (path: string) => Promise<TreeSnapshot>
     get_tree: (id: string) => Promise<TreeSnapshot>
@@ -603,9 +619,24 @@
     navIndex = collapsed.length ? Math.max(0, Math.min(nextIndex, collapsed.length - 1)) : -1
   }
 
-  async function openFile(path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number }) {
+  function collectDirtySnapshots(): SearchSnapshot[] {
+    const snapshots: SearchSnapshot[] = []
+    const seen = new Set<string>()
+    for (const tab of noteTabs) {
+      const snapshot = editors[tab.key]?.getDirtySnapshot?.()
+      if (!snapshot) continue
+      const key = notePathKey(snapshot.path)
+      if (seen.has(key)) continue
+      seen.add(key)
+      snapshots.push(snapshot)
+    }
+    return snapshots
+  }
+
+  async function openFile(path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation }) {
     const requestedWorkspaceId = workspaceId
     const newTab = Boolean(options?.newTab)
+    const location = options?.location
     return serializeTabAction(async () => {
       if (!requestedWorkspaceId || requestedWorkspaceId !== workspaceId || tabsLocked) return
       const historyIndex = options?.historyDelta === undefined ? undefined : navIndex + options.historyDelta
@@ -628,7 +659,10 @@
         splitLayout = activateTab(splitLayout, existing.key)
         if (historyIndex === undefined) recordNavigation(existing.path)
         else navIndex = historyIndex
-        if (fragment && existing.kind === 'markdown') {
+        if (location) {
+          await tick()
+          await editors[existing.key]?.navigateToLocation?.(location.line, location.column)
+        } else if (fragment && existing.kind === 'markdown') {
           await tick()
           await editors[existing.key]?.navigateToFragment?.(fragment)
         }
@@ -703,7 +737,12 @@
         else navIndex = historyIndex
       } finally { tabsLocked = false }
       await checkRegisteredNotes()
-      if (fragment && kind === 'markdown') await editors[key]?.navigateToFragment?.(fragment)
+      if (location) {
+        await tick()
+        await editors[key]?.navigateToLocation?.(location.line, location.column)
+      } else if (fragment && kind === 'markdown') {
+        await editors[key]?.navigateToFragment?.(fragment)
+      }
     })
   }
 
@@ -1925,8 +1964,9 @@
       {moving}
       {fileIconFor}
       normalizePathKey={notePathKey}
+      getDirtySnapshots={collectDirtySnapshots}
       onResize={(width) => resizePanel('left', width)}
-      onOpenFile={(path, newTab) => openFile(path, undefined, { newTab })}
+      onOpenFile={(path, newTab, location) => openFile(path, undefined, { newTab, location })}
       onToggleFolder={toggleFolder}
       onRevealFolder={revealFolder}
       onChangeSort={changeSortMode}

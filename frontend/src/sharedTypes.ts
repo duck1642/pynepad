@@ -85,3 +85,29 @@ export type FlatOutlineHeading = {
   label: string
   level: number
 }
+
+export type ContentSearchCaseMode = 'ignore_case' | 'match_case'
+
+export type SearchSnapshot = {
+  path: string
+  content: string
+}
+
+export type ContentSearchHit = {
+  path: string
+  line: number
+  column: number
+  excerpt: string
+}
+
+export type ContentSearchResponse = {
+  results: ContentSearchHit[]
+  truncated: boolean
+  cancelled: boolean
+  error: string | null
+}
+
+export type EditorLocation = {
+  line: number
+  column: number
+}

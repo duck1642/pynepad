@@ -19,9 +19,13 @@
   import { FileSession } from './fileSession.svelte'
   import { noteLineEndings, noteText } from './noteLineEndings'
   import { documentCounts, editorCursor } from './documentInfo'
-  import type { EditorPreferences, EditorStatus, LoadedFileSnapshot } from './sharedTypes'
-
-  import type { DocumentInfo } from './sharedTypes'
+  import type {
+    DocumentInfo,
+    EditorPreferences,
+    EditorStatus,
+    LoadedFileSnapshot,
+    SearchSnapshot,
+  } from './sharedTypes'
 
   let {
     workspaceId,
@@ -234,7 +238,23 @@
   export function save(expected?: string): Promise<boolean> { return session.save(expected) }
   export function scheduleExternalCheck() { session.scheduleExternalCheck() }
   export function checkExternalNow(): Promise<void> { return session.checkExternalNow() }
+  export async function navigateToLocation(line: number, column: number) {
+    await session.waitForLoad()
+    if (session.isDisposed || !view) return
+    const clampedLine = Math.max(1, Math.min(view.state.doc.lines, Math.trunc(line) || 1))
+    const docLine = view.state.doc.line(clampedLine)
+    const offset = Math.max(0, Math.min(docLine.length, (Math.trunc(column) || 1) - 1))
+    const pos = docLine.from + offset
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+    })
+    view.focus()
+  }
   export function hasUnsavedWork(): boolean { return session.hasUnsavedWork() }
+  export function getDirtySnapshot(): SearchSnapshot | null {
+    return session.dirty && session.path ? { path: session.path, content: session.text } : null
+  }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
   export function discardForClose(): Promise<void> { return session.discardForClose() }
   export function relocatePath(newPath: string) { session.relocate(newPath) }

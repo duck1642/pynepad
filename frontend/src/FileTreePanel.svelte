@@ -22,6 +22,7 @@
   import PanelResizeHandle from './PanelResizeHandle.svelte'
   import { isKnownExternalFile, isMarkdownPath } from './fileActions'
   import type { FileIconId } from './fileIcons'
+  import type { ContentSearchCaseMode, ContentSearchHit, EditorLocation, SearchSnapshot } from './sharedTypes'
 
   type TreeRow =
     | { kind: 'item'; path: string; item: FileTreeItem; depth: number }
@@ -56,6 +57,7 @@
     moving,
     fileIconFor,
     normalizePathKey,
+    getDirtySnapshots,
     onResize,
     onOpenFile,
     onToggleFolder,
@@ -80,8 +82,9 @@
     moving: boolean
     fileIconFor: (name: string) => FileIconId
     normalizePathKey: (path: string) => string
+    getDirtySnapshots?: () => SearchSnapshot[]
     onResize: (width: number) => void
-    onOpenFile: (path: string, newTab: boolean) => void | Promise<void>
+    onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
     onToggleFolder: (path: string) => void | Promise<void>
     onRevealFolder: (path: string) => Promise<boolean>
     onChangeSort: (mode: SortMode) => void | Promise<void>
@@ -98,8 +101,12 @@
 
   let sortMenuOpen = $state(false)
   let treeQuery = $state('')
+  let searchMode = $state<'name' | 'content'>('name')
+  let caseMode = $state<ContentSearchCaseMode>('ignore_case')
   let searchResults = $state<{ path: string; is_directory: boolean }[]>([])
+  let contentResults = $state<ContentSearchHit[]>([])
   let searchStatus = $state('')
+  let searchError = $state(false)
   let searchToken = 0
   let searchTimer: ReturnType<typeof setTimeout> | undefined
   let scrollTop = $state(0)
@@ -124,6 +131,10 @@
 
   onDestroy(() => {
     clearTimeout(searchTimer)
+    searchToken += 1
+    if (workspaceId) {
+      void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
+    }
     clearRefreshTimers()
   })
 
@@ -132,13 +143,19 @@
   $effect(() => {
     const nextWorkspaceId = workspaceId
     if (nextWorkspaceId === lastWorkspaceId) return
+    const previousId = lastWorkspaceId
     lastWorkspaceId = nextWorkspaceId
     untrack(() => {
       clearTimeout(searchTimer)
       searchToken += 1
+      if (previousId) {
+        void window.pywebview?.api?.cancel_workspace_content_search?.(previousId)?.catch(() => {})
+      }
       treeQuery = ''
       searchResults = []
+      contentResults = []
       searchStatus = ''
+      searchError = false
       sortMenuOpen = false
       scrollTop = 0
       if (viewport) viewport.scrollTop = 0
@@ -202,30 +219,76 @@
     clearTimeout(searchTimer)
     const token = ++searchToken
     const id = workspaceId
+    const mode = searchMode
+    const activeCaseMode = caseMode
     const query = treeQuery.trim()
     searchResults = []
+    contentResults = []
+    searchError = false
+    if (id && (!query || mode !== 'content')) {
+      void window.pywebview?.api?.cancel_workspace_content_search?.(id)?.catch(() => {})
+    }
     searchStatus = query ? 'Searching...' : ''
     if (!id || !query) return
     searchTimer = setTimeout(async () => {
       try {
-        const result = await window.pywebview?.api?.search_workspace(id, query)
-        if (!result || token !== searchToken || id !== workspaceId) return
-        searchResults = result.items
-        searchStatus = result.error
-          ? 'Some folders could not be searched.'
-          : result.truncated
-            ? 'Showing the first 500 results.'
-            : result.items.length ? '' : 'No matches.'
+        if (mode === 'name') {
+          const result = await window.pywebview?.api?.search_workspace(id, query)
+          if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'name') return
+          searchResults = result.items
+          searchStatus = result.error
+            ? 'Some folders could not be searched.'
+            : result.truncated
+              ? 'Showing the first 500 results.'
+              : result.items.length ? '' : 'No matches.'
+          return
+        }
+        const searchContentApi = window.pywebview?.api?.search_workspace_content
+        if (!searchContentApi) {
+          if (token === searchToken && id === workspaceId) {
+            searchError = true
+            searchStatus = 'Content search is unavailable.'
+          }
+          return
+        }
+        const snapshots = getDirtySnapshots?.() ?? []
+        const result = await searchContentApi(id, query, activeCaseMode, null, null, 500, snapshots)
+        if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'content' || result.cancelled) return
+        contentResults = result.results
+        if (result.error) {
+          searchError = true
+          searchStatus = result.error
+        } else if (result.truncated) {
+          searchStatus = 'Showing the first 500 matches.'
+        } else {
+          searchStatus = result.results.length ? '' : 'No matches.'
+        }
       } catch (error) {
-        if (token === searchToken && id === workspaceId) searchStatus = 'Search failed.'
+        if (token === searchToken && id === workspaceId) {
+          searchError = true
+          searchStatus = 'Search failed.'
+        }
         console.error(error)
       }
     }, 250)
   }
 
-  async function openSearchResult(path: string, isDirectory: boolean, newTab = false) {
+  function setSearchMode(nextMode: 'name' | 'content') {
+    if (searchMode === nextMode) return
+    searchMode = nextMode
+    searchFiles()
+  }
+
+  function toggleCaseMode() {
+    caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
+    if (searchMode === 'content' && treeQuery.trim()) {
+      searchFiles()
+    }
+  }
+
+  async function openSearchResult(path: string, isDirectory: boolean, newTab = false, location?: EditorLocation) {
     if (!isDirectory) {
-      await onOpenFile(path, newTab)
+      await onOpenFile(path, newTab, location)
       return
     }
     const id = workspaceId
@@ -355,21 +418,77 @@
       </div>
     </div>
     {#if workspaceId}
-      <input class="file-search" type="search" aria-label="Search files" placeholder="Search files..." bind:value={treeQuery} oninput={(event) => { treeQuery = event.currentTarget.value; searchFiles() }} />
+      <input
+        class="file-search"
+        type="search"
+        aria-label={searchMode === 'content' ? 'Search file content' : 'Search files'}
+        placeholder={searchMode === 'content' ? 'Search in files...' : 'Search files...'}
+        bind:value={treeQuery}
+        oninput={(event) => { treeQuery = event.currentTarget.value; searchFiles() }}
+      />
+      <div class="search-controls" role="group" aria-label="Search options">
+        <div class="search-mode-group" role="group" aria-label="Search scope">
+          <button
+            type="button"
+            class="search-mode-button"
+            aria-pressed={searchMode === 'name'}
+            onclick={() => setSearchMode('name')}
+          >Name</button>
+          <button
+            type="button"
+            class="search-mode-button"
+            aria-pressed={searchMode === 'content'}
+            onclick={() => setSearchMode('content')}
+          >Content</button>
+        </div>
+        {#if searchMode === 'content'}
+          <button
+            type="button"
+            class="search-case-button"
+            aria-label="Match case"
+            title="Match case"
+            aria-pressed={caseMode === 'match_case'}
+            onclick={toggleCaseMode}
+          >Aa</button>
+        {/if}
+      </div>
       {#if treeQuery.trim()}
         <div class="tree-viewport search-results">
-          {#if searchStatus}<p class="tree-status-message" role="status">{searchStatus}</p>{/if}
-          {#each searchResults as result (result.path)}
-            <button
-              class="search-result"
-              title={result.path}
-              onclick={(event) => openSearchResult(result.path, result.is_directory, event.ctrlKey || event.metaKey)}
-              onmousedown={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) event.preventDefault() }}
-              onauxclick={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) { event.preventDefault(); void onOpenFile(result.path, true) } }}
-              oncontextmenu={(event) => openMouseContext(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
-              onkeydown={(event) => handleEntryShortcut(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
-            ><Icon name={result.is_directory ? 'chevron-right' : fileIconFor(result.path)} class={result.is_directory ? '' : `file-icon-${fileIconFor(result.path)}`} /><span>{result.path}</span></button>
-          {/each}
+          {#if searchStatus}
+            <p class={searchError ? 'tree-alert' : 'tree-status-message'} role={searchError ? 'alert' : 'status'}>{searchStatus}</p>
+          {/if}
+          {#if searchMode === 'name'}
+            {#each searchResults as result (result.path)}
+              <button
+                class="search-result"
+                title={result.path}
+                onclick={(event) => openSearchResult(result.path, result.is_directory, event.ctrlKey || event.metaKey)}
+                onmousedown={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) event.preventDefault() }}
+                onauxclick={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) { event.preventDefault(); void onOpenFile(result.path, true) } }}
+                oncontextmenu={(event) => openMouseContext(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
+                onkeydown={(event) => handleEntryShortcut(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
+              ><Icon name={result.is_directory ? 'chevron-right' : fileIconFor(result.path)} class={result.is_directory ? '' : `file-icon-${fileIconFor(result.path)}`} /><span>{result.path}</span></button>
+            {/each}
+          {:else}
+            {#each contentResults as hit (`${hit.path}:${hit.line}:${hit.column}`)}
+              <button
+                class="search-result search-content-result"
+                title={`${hit.path}:${hit.line}:${hit.column}`}
+                onclick={(event) => openSearchResult(hit.path, false, event.ctrlKey || event.metaKey, { line: hit.line, column: hit.column })}
+                onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) event.preventDefault() }}
+                onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) { event.preventDefault(); void onOpenFile(hit.path, true, { line: hit.line, column: hit.column }) } }}
+                oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: hit.path })}
+                onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: hit.path })}
+              >
+                <span class="search-result-header">
+                  <Icon name={fileIconFor(hit.path)} class={`file-icon-${fileIconFor(hit.path)}`} />
+                  <span class="search-result-path">{hit.path}</span>
+                  <span class="search-result-line">:{hit.line}</span>
+                </span>
+                <span class="search-result-excerpt">{hit.excerpt}</span>
+              </button>
+            {/each}
+          {/if}
         </div>
       {:else}
         {#if watcherError}<p class="tree-alert" role="alert">File watcher: {watcherError}. Refresh manually.</p>{/if}

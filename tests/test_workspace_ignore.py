@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Callable
 from unittest.mock import patch
@@ -145,12 +146,12 @@ class FileTreeIgnoreTests(unittest.TestCase):
             self.assertEqual(names, {".acornwikiignore", "visible.md"})
 
     def test_rule_file_watcher_invalidates_cached_tree_visibility(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with ExitStack() as cleanup:
+            root = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
             (root / "visible.md").touch()
             (root / "hidden.md").touch()
             tree = FileTree(root, lambda: None)
-            self.addCleanup(tree.close)
+            cleanup.callback(tree.close)
             tree.set_visible("", True)
             wait_until(lambda: directory(tree, "")["items"] is not None)
             self.assertIn(
@@ -175,8 +176,8 @@ class WatcherCallbackOrderTests(unittest.TestCase):
     def test_ignore_rules_are_invalidated_before_database_callback(self) -> None:
         from watchdog.events import FileModifiedEvent
 
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with ExitStack() as cleanup:
+            root = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
             ignore_path = root / ".acornwikiignore"
             ignore_path.write_text("secret.md\n", encoding="utf-8")
             callback_revisions: list[int] = []
@@ -196,7 +197,7 @@ class WatcherCallbackOrderTests(unittest.TestCase):
                 notify_change=record_callback,
             )
             tree_reference.append(tree)
-            self.addCleanup(tree.close)
+            cleanup.callback(tree.close)
             handler = ChangeHandler(tree)
             handler.on_any_event(FileModifiedEvent(str(root / ".acornwikiignore")))
 

@@ -36,6 +36,7 @@
     "deletion_mode": "recycle_bin",
     "trash_bin_folder": null,
     "automatic_link_update": true,
+    "link_update_scope": "skip_hidden",
     "homepage": null,
     "last_opened": null,
     "startup_view": "empty"

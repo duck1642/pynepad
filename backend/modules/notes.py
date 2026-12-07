@@ -5,6 +5,7 @@ import ntpath
 import os
 import stat
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 from urllib.parse import unquote, urlsplit
@@ -59,7 +60,9 @@ class NoteVersion(TypedDict):
     version: str
 
 
-def list_markdown_notes(root: Path) -> list[str]:
+def list_markdown_notes(
+    root: Path, *, is_excluded: Callable[[str, bool], bool] | None = None
+) -> list[str]:
     """List workspace Markdown files without following links or hiding scan errors."""
     def raise_scan_error(error: OSError) -> None:
         raise error
@@ -67,6 +70,15 @@ def list_markdown_notes(root: Path) -> list[str]:
     paths: list[str] = []
     for folder, directories, files in os.walk(root, onerror=raise_scan_error):
         parent = Path(folder)
+        if is_excluded is not None:
+            directories[:] = [
+                name for name in directories
+                if not is_excluded((parent / name).relative_to(root).as_posix(), True)
+            ]
+            files = [
+                name for name in files
+                if not is_excluded((parent / name).relative_to(root).as_posix(), False)
+            ]
         # Linked directories and files need a deliberate policy before planning moves.
         for name in directories + files:
             path = parent / name
@@ -145,7 +157,12 @@ def validate_note_rewrites(
             raise NoteConflictError(f"Note changed on disk: {rewrite['path']}")
 
 
-def validate_note_scan(root: Path, snapshots: list[NoteVersion]) -> dict[str, str]:
+def validate_note_scan(
+    root: Path,
+    snapshots: list[NoteVersion],
+    *,
+    is_excluded: Callable[[str, bool], bool] | None = None,
+) -> dict[str, str]:
     """Reject a plan if any scanned note changed or the set of notes differs."""
     if not isinstance(snapshots, list):
         raise TypeError("Note versions must be a list")
@@ -155,7 +172,10 @@ def validate_note_scan(root: Path, snapshots: list[NoteVersion]) -> dict[str, st
             isinstance(snapshot.get(key), str) for key in ("path", "version")
         ):
             raise ValueError("Invalid note version")
-        path = note_path(root, snapshot["path"])
+        relative = snapshot["path"]
+        if is_excluded is not None and is_excluded(relative, False):
+            raise NoteConflictError("The workspace note list changed")
+        path = note_path(root, relative)
         key = os.path.normcase(str(path))
         if key in seen:
             raise ValueError("A note cannot appear twice in the scan")
@@ -170,7 +190,7 @@ def validate_note_scan(root: Path, snapshots: list[NoteVersion]) -> dict[str, st
             raise NoteConflictError(f"Note changed on disk: {snapshot['path']}")
     current_paths = {
         os.path.normcase(str(note_path(root, path)))
-        for path in list_markdown_notes(root)
+        for path in list_markdown_notes(root, is_excluded=is_excluded)
     }
     if seen != current_paths:
         raise NoteConflictError("The workspace note list changed")

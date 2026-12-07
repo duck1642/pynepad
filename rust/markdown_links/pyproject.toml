@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.8,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "acornwiki-markdown-links"
+version = "0.1.0"
+requires-python = ">=3.13"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "backend.services._markdown_links"
+python-source = "../.."

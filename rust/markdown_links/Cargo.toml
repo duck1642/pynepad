@@ -1,0 +1,12 @@
+[package]
+name = "acornwiki-markdown-links"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "_markdown_links"
+crate-type = ["cdylib"]
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+pyo3 = { version = "0.23", features = ["extension-module"] }

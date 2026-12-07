@@ -1,1 +1,728 @@
-"""Manage content indexing independently from file-tree visibility."""
+"""Index saved Markdown links for one workspace."""
+
+import hashlib
+import os
+import queue
+import sqlite3
+import stat
+import threading
+from bisect import bisect_right
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Callable, Literal, TypedDict
+
+from backend.modules.notes import resolve_note_link
+
+
+class IndexStatus(TypedDict):
+    state: Literal["scanning", "ready", "error"]
+    processed: int
+    total: int | None
+    error: str | None
+
+
+class LinkResult(TypedDict):
+    """Offsets are BOM-free UTF-8 bytes [start, end); line and columns are one-based."""
+
+    source: str
+    target: str
+    fragment: str
+    destination: str
+    line: int
+    column: int
+    byte_start: int
+    byte_end: int
+    resolved: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Task:
+    kind: Literal["reconcile", "path"]
+    path: str | None = None
+    rebuild: bool = False
+
+
+class WorkspaceIndex:
+    """Keep a rebuildable SQLite index of saved Markdown links."""
+
+    def __init__(
+        self,
+        root: Path,
+        database_path: Path,
+        is_hidden: Callable[[str, bool], bool],
+        on_status: Callable[[IndexStatus], None] | None = None,
+    ) -> None:
+        self.root = root.resolve(strict=True)
+        if not self.root.is_dir():
+            raise NotADirectoryError(str(self.root))
+        self.database_path = database_path
+        self._is_hidden_callback = is_hidden
+        self._on_status = on_status
+        self._condition = threading.Condition()
+        self._queue: queue.Queue[_Task | None] = queue.Queue()
+        self._queued_paths: set[str] = set()
+        self._queued_reconciles: set[bool] = set()
+        self._thread: threading.Thread | None = None
+        self._started = False
+        self._closed = False
+        self._pending = 0
+        self._last_error: str | None = None
+        self._status: IndexStatus = {
+            "state": "scanning",
+            "processed": 0,
+            "total": None,
+            "error": None,
+        }
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=5.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 5000")
+        return connection
+
+    def _initialize_database(self) -> None:
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS notes (
+                    path_key TEXT PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    modified_ns INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS links (
+                    source_key TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    target_key TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    fragment TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    line INTEGER NOT NULL,
+                    column_number INTEGER NOT NULL,
+                    byte_start INTEGER NOT NULL,
+                    byte_end INTEGER NOT NULL,
+                    PRIMARY KEY (source_key, byte_start)
+                );
+                CREATE INDEX IF NOT EXISTS links_by_target
+                    ON links (target_key, source_key, line, column_number);
+                CREATE INDEX IF NOT EXISTS links_by_source
+                    ON links (source_key, line, column_number);
+                """
+            )
+
+    def start(self) -> None:
+        """Start background reconciliation of the persisted index and workspace."""
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The workspace index is closed")
+            if self._started:
+                return
+            self._started = True
+            self._pending = 1
+            self._status = {
+                "state": "scanning",
+                "processed": 0,
+                "total": None,
+                "error": None,
+            }
+            thread = threading.Thread(
+                target=self._work,
+                name="workspace-link-index",
+                daemon=True,
+            )
+            self._thread = thread
+            self._queued_reconciles.add(False)
+            self._queue.put(_Task("reconcile"))
+        self._publish_status()
+        thread.start()
+
+    def close(self) -> None:
+        """Stop the background worker and discard queued work for this workspace."""
+        with self._condition:
+            if self._closed:
+                return
+            self._closed = True
+            self._condition.notify_all()
+            thread = self._thread
+        self._queue.put(None)
+        if thread is not None:
+            thread.join(timeout=3)
+
+    def status(self) -> IndexStatus:
+        """Return a copy of the current scan status."""
+        with self._condition:
+            return {
+                "state": self._status["state"],
+                "processed": self._status["processed"],
+                "total": self._status["total"],
+                "error": self._status["error"],
+            }
+
+    def wait_until_ready(self, timeout: float = 30.0) -> bool:
+        """Wait for background work to finish; return whether the index is ready."""
+        with self._condition:
+            self._condition.wait_for(
+                lambda: self._status["state"] != "scanning" and self._pending == 0,
+                timeout=timeout,
+            )
+            return self._status["state"] == "ready" and self._pending == 0
+
+    def reconcile(self, *, rebuild: bool = False) -> None:
+        """Schedule a full scan after ignore rules or workspace contents change."""
+        if not isinstance(rebuild, bool):
+            raise TypeError("rebuild must be a boolean")
+        self._enqueue(_Task("reconcile", rebuild=rebuild))
+
+    def rebuild(self) -> None:
+        """Schedule a full index rebuild from Markdown files on disk."""
+        self.reconcile(rebuild=True)
+
+    def recheck_path(self, relative_path: str) -> None:
+        """Reindex one changed note or reconcile a changed directory subtree."""
+        relative = self._validated_relative_path(
+            relative_path, allow_root=True, require_markdown=False
+        )
+        self._enqueue(_Task("path", path=relative))
+
+    def outgoing(self, source: str) -> list[LinkResult]:
+        """Return visible Markdown note links from one saved note."""
+        source_path = self._validated_relative_path(source)
+        if not self._ready() or self._hidden(source_path, is_directory=False):
+            return []
+        if not self._note_exists(source_path):
+            return []
+        source_key = self._path_key(source_path)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT source, target, fragment, destination, line,
+                       column_number, byte_start, byte_end
+                FROM links
+                WHERE source_key = ?
+                ORDER BY line, column_number, byte_start
+                """,
+                (source_key,),
+            ).fetchall()
+        if not self._ready():
+            return []
+        return [
+            self._result_from_row(row, resolved=self._note_exists(row["target"]))
+            for row in rows
+            if not self._hidden(row["target"], is_directory=False)
+        ]
+
+    def backlinks(self, target: str) -> list[LinkResult]:
+        """Return visible incoming links for an existing note."""
+        target_path = self._validated_relative_path(target)
+        if (
+            not self._ready()
+            or self._hidden(target_path, is_directory=False)
+            or not self._note_exists(target_path)
+        ):
+            return []
+        target_key = self._path_key(target_path)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT source, target, fragment, destination, line,
+                       column_number, byte_start, byte_end
+                FROM links
+                WHERE target_key = ?
+                ORDER BY source COLLATE NOCASE, line, column_number, byte_start
+                """,
+                (target_key,),
+            ).fetchall()
+        if (
+            not self._ready()
+            or self._hidden(target_path, is_directory=False)
+            or not self._note_exists(target_path)
+        ):
+            return []
+        return [
+            self._result_from_row(row, resolved=True)
+            for row in rows
+            if not self._hidden(row["source"], is_directory=False)
+            and self._note_exists(row["source"])
+        ]
+
+    def unresolved(self, source: str | None = None) -> list[LinkResult]:
+        """Return visible links whose Markdown note targets are currently missing."""
+        if not self._ready():
+            return []
+        if source is None:
+            sql = """
+                SELECT source, target, fragment, destination, line,
+                       column_number, byte_start, byte_end
+                FROM links ORDER BY source COLLATE NOCASE, line, column_number,
+                    byte_start
+            """
+            parameters: tuple[str, ...] = ()
+        else:
+            source_path = self._validated_relative_path(source)
+            if self._hidden(source_path, is_directory=False):
+                return []
+            sql = """
+                SELECT source, target, fragment, destination, line,
+                       column_number, byte_start, byte_end
+                FROM links WHERE source_key = ?
+                ORDER BY line, column_number, byte_start
+            """
+            parameters = (self._path_key(source_path),)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(sql, parameters).fetchall()
+        if not self._ready():
+            return []
+        unresolved_rows: list[LinkResult] = []
+        for row in rows:
+            target_path = row["target"]
+            if self._hidden(row["source"], is_directory=False):
+                continue
+            if not self._note_exists(row["source"]):
+                continue
+            if self._hidden(target_path, is_directory=False):
+                continue
+            if self._note_exists(target_path):
+                continue
+            unresolved_rows.append(self._result_from_row(row, resolved=False))
+        return unresolved_rows
+
+    def _enqueue(self, task: _Task) -> None:
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The workspace index is closed")
+            if not self._started:
+                raise RuntimeError("The workspace index has not been started")
+            if task.kind == "path" and task.path is not None:
+                path_key = self._path_key(task.path)
+                if path_key in self._queued_paths:
+                    return
+                self._queued_paths.add(path_key)
+            elif task.kind == "reconcile":
+                if task.rebuild in self._queued_reconciles:
+                    return
+                self._queued_reconciles.add(task.rebuild)
+            self._pending += 1
+            if task.kind == "reconcile":
+                self._status = {
+                    "state": "scanning",
+                    "processed": 0,
+                    "total": None,
+                    "error": self._last_error,
+                }
+            self._queue.put(task)
+        if task.kind == "reconcile":
+            self._publish_status()
+
+    def _work(self) -> None:
+        while True:
+            task = self._queue.get()
+            if task is None:
+                return
+            with self._condition:
+                if self._closed:
+                    return
+                if task.kind == "path" and task.path is not None:
+                    self._queued_paths.discard(self._path_key(task.path))
+                elif task.kind == "reconcile":
+                    self._queued_reconciles.discard(task.rebuild)
+            error: str | None = None
+            try:
+                if task.kind == "reconcile":
+                    self._reconcile_all(task.rebuild)
+                elif task.path is not None:
+                    self._reconcile_path(task.path)
+            except Exception as exception:
+                error = str(exception) or exception.__class__.__name__
+            self._finish_task(task, error)
+
+    def _finish_task(self, task: _Task, error: str | None) -> None:
+        with self._condition:
+            self._pending = max(0, self._pending - 1)
+            if error is not None:
+                self._last_error = error
+            elif task.kind == "reconcile":
+                self._last_error = None
+            if self._pending:
+                state: Literal["scanning", "ready", "error"] = (
+                    "error"
+                    if self._last_error
+                    else (
+                        "scanning" if self._status["state"] == "scanning" else "ready"
+                    )
+                )
+            else:
+                state = "error" if self._last_error else "ready"
+            self._status = {
+                "state": state,
+                "processed": self._status["processed"],
+                "total": self._status["total"],
+                "error": self._last_error,
+            }
+            self._condition.notify_all()
+        self._publish_status()
+
+    def _set_progress(self, processed: int, total: int | None) -> None:
+        with self._condition:
+            self._status = {
+                "state": "scanning",
+                "processed": processed,
+                "total": total,
+                "error": self._last_error,
+            }
+            self._condition.notify_all()
+        self._publish_status()
+
+    def _publish_status(self) -> None:
+        callback = self._on_status
+        if callback is None:
+            return
+        try:
+            callback(self.status())
+        except Exception:
+            # Notifications are wake-ups. The current status remains queryable.
+            pass
+
+    def _ready(self) -> bool:
+        with self._condition:
+            return self._status["state"] == "ready"
+
+    def _reconcile_all(self, rebuild: bool) -> None:
+        self._initialize_database()
+        paths = self._collect_notes(self.root)
+        self._set_progress(0, len(paths))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if rebuild:
+                connection.execute("DELETE FROM links")
+                connection.execute("DELETE FROM notes")
+            seen: set[str] = set()
+            for index, (relative, path) in enumerate(paths, start=1):
+                if self._is_closed():
+                    connection.rollback()
+                    return
+                self._index_note(connection, relative, path)
+                seen.add(self._path_key(relative))
+                self._set_progress(index, len(paths))
+            existing = connection.execute("SELECT path_key FROM notes").fetchall()
+            for row in existing:
+                if row["path_key"] not in seen:
+                    self._delete_note(connection, row["path_key"])
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _reconcile_path(self, relative: str) -> None:
+        path = self._absolute_path(relative)
+        is_directory = path.is_dir()
+        if path.exists() and self._hidden(relative, is_directory=is_directory):
+            paths: list[tuple[str, Path]] = []
+        else:
+            paths = self._collect_notes(path) if is_directory else []
+            if not is_directory and path.is_file() and self._is_markdown(relative):
+                if not self._hidden(relative, is_directory=False):
+                    paths.append((relative, path))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if relative == ".":
+                connection.execute("DELETE FROM links")
+                connection.execute("DELETE FROM notes")
+            elif is_directory or not path.exists():
+                self._delete_subtree(connection, relative)
+            elif not self._is_markdown(relative) or self._hidden(
+                relative, is_directory=False
+            ):
+                self._delete_note(connection, self._path_key(relative))
+            for indexed_path, note_path in paths:
+                if self._is_closed():
+                    connection.rollback()
+                    return
+                self._index_note(connection, indexed_path, note_path)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _collect_notes(self, start: Path) -> list[tuple[str, Path]]:
+        if start.is_file():
+            relative = start.relative_to(self.root).as_posix()
+            if (
+                self._is_markdown(relative)
+                and not start.is_symlink()
+                and not start.is_junction()
+                and not self._hidden(relative, is_directory=False)
+            ):
+                return [(relative, start)]
+            return []
+        if not start.is_dir():
+            return []
+
+        def raise_scan_error(error: OSError) -> None:
+            if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        paths: list[tuple[str, Path]] = []
+        for folder, directories, filenames in os.walk(
+            start, onerror=raise_scan_error, followlinks=False
+        ):
+            directory = Path(folder)
+            if directory.is_symlink() or directory.is_junction():
+                directories.clear()
+                continue
+            try:
+                inside_root = directory.resolve().is_relative_to(self.root)
+            except (FileNotFoundError, NotADirectoryError):
+                inside_root = False
+            if not inside_root:
+                directories.clear()
+                continue
+            kept_directories: list[str] = []
+            for name in directories:
+                if name.casefold() in (".git", ".acornwiki"):
+                    continue
+                child = directory / name
+                relative_child = child.relative_to(self.root).as_posix()
+                try:
+                    child_inside_root = child.resolve().is_relative_to(self.root)
+                except (FileNotFoundError, NotADirectoryError):
+                    child_inside_root = False
+                if child.is_symlink() or child.is_junction() or not child_inside_root:
+                    continue
+                if self._hidden(relative_child, is_directory=True):
+                    continue
+                kept_directories.append(name)
+            directories[:] = kept_directories
+            for name in filenames:
+                if not self._is_markdown(name):
+                    continue
+                path = directory / name
+                if path.is_symlink() or path.is_junction():
+                    continue
+                relative = path.relative_to(self.root).as_posix()
+                if self._hidden(relative, is_directory=False):
+                    continue
+                try:
+                    info = path.stat()
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    paths.append((relative, path))
+        paths.sort(key=lambda item: (self._path_key(item[0]), item[0]))
+        return paths
+
+    def _index_note(
+        self, connection: sqlite3.Connection, relative: str, path: Path
+    ) -> None:
+        try:
+            path = self._absolute_path(relative)
+            info = path.stat()
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            self._delete_note(connection, self._path_key(relative))
+            return
+        if not stat.S_ISREG(info.st_mode):
+            self._delete_note(connection, self._path_key(relative))
+            return
+        try:
+            raw = path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            self._delete_note(connection, self._path_key(relative))
+            return
+        version = hashlib.sha256(raw).hexdigest()
+        path_key = self._path_key(relative)
+        existing = connection.execute(
+            "SELECT path, version FROM notes WHERE path_key = ?", (path_key,)
+        ).fetchone()
+        if (
+            existing is not None
+            and existing["version"] == version
+            and existing["path"] == relative
+        ):
+            connection.execute(
+                """
+                UPDATE notes SET path = ?, size_bytes = ?, modified_ns = ?
+                WHERE path_key = ?
+                """,
+                (relative, len(raw), info.st_mtime_ns, path_key),
+            )
+            connection.execute(
+                "UPDATE links SET source = ? WHERE source_key = ?",
+                (relative, path_key),
+            )
+            return
+
+        self._delete_note(connection, path_key)
+        connection.execute(
+            """
+            INSERT INTO notes (path_key, path, version, size_bytes, modified_ns)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (path_key, relative, version, len(raw), info.st_mtime_ns),
+        )
+        try:
+            content = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return
+        links = self._extract_links(content)
+        if not links:
+            return
+        content_bytes = content.encode("utf-8")
+        line_starts = self._line_starts(content_bytes)
+        for destination, start, end in links:
+            try:
+                target_path, fragment = resolve_note_link(
+                    self.root, relative, destination
+                )
+            except (UnicodeDecodeError, ValueError):
+                continue
+            if not self._is_markdown(target_path):
+                continue
+            line, column = self._line_column(content_bytes, line_starts, start)
+            connection.execute(
+                """
+                INSERT INTO links (
+                    source_key, source, target_key, target, fragment, destination,
+                    line, column_number, byte_start, byte_end
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    path_key,
+                    relative,
+                    self._path_key(target_path),
+                    target_path,
+                    fragment,
+                    destination,
+                    line,
+                    column,
+                    start,
+                    end,
+                ),
+            )
+
+    @staticmethod
+    def _extract_links(markdown: str) -> list[tuple[str, int, int]]:
+        """Return normalized link destinations and source byte ranges."""
+        try:
+            from backend.services._markdown_links import extract_links
+        except ImportError as error:
+            raise RuntimeError(
+                "The Markdown link extension is not built; "
+                "build it with maturin before starting indexing."
+            ) from error
+        return extract_links(markdown)
+
+    @staticmethod
+    def _line_starts(source: bytes) -> list[int]:
+        line_starts = [0]
+        line_starts.extend(
+            index + 1 for index, byte in enumerate(source) if byte == ord("\n")
+        )
+        return line_starts
+
+    @staticmethod
+    def _line_column(
+        source: bytes, line_starts: list[int], byte_offset: int
+    ) -> tuple[int, int]:
+        line_index = bisect_right(line_starts, byte_offset) - 1
+        line_start = line_starts[line_index]
+        prefix = source[line_start:byte_offset].decode("utf-8", errors="replace")
+        utf16_units = len(prefix.encode("utf-16-le")) // 2
+        return line_index + 1, utf16_units + 1
+
+    def _delete_note(self, connection: sqlite3.Connection, path_key: str) -> None:
+        connection.execute("DELETE FROM links WHERE source_key = ?", (path_key,))
+        connection.execute("DELETE FROM notes WHERE path_key = ?", (path_key,))
+
+    def _delete_subtree(self, connection: sqlite3.Connection, relative: str) -> None:
+        path_key = self._path_key(relative)
+        rows = connection.execute(
+            """
+            SELECT path_key FROM notes
+            WHERE path_key = ? OR substr(path_key, 1, length(?) + 1) = ? || '/'
+            """,
+            (path_key, path_key, path_key),
+        ).fetchall()
+        for row in rows:
+            self._delete_note(connection, row["path_key"])
+
+    def _note_exists(self, relative: str) -> bool:
+        try:
+            return self._absolute_path(relative).is_file()
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def _hidden(self, relative: str, *, is_directory: bool) -> bool:
+        return self._is_hidden_callback(relative, is_directory)
+
+    def _absolute_path(self, relative: str) -> Path:
+        if relative == ".":
+            return self.root
+        current = self.root
+        for part in relative.split("/"):
+            current /= part
+            if current.is_symlink() or current.is_junction():
+                raise ValueError("Cannot index through a link or junction")
+            if not current.resolve().is_relative_to(self.root):
+                raise ValueError("Indexed paths must stay inside the workspace")
+        return current
+
+    @staticmethod
+    def _path_key(relative: str) -> str:
+        return os.path.normcase(relative).replace("\\", "/")
+
+    @staticmethod
+    def _is_markdown(path: str) -> bool:
+        return path.lower().endswith(".md")
+
+    def _validated_relative_path(
+        self,
+        relative: str,
+        *,
+        allow_root: bool = False,
+        require_markdown: bool = True,
+    ) -> str:
+        if not isinstance(relative, str) or not relative or "\\" in relative:
+            raise ValueError("Expected a workspace-relative POSIX path")
+        if relative == "." and allow_root:
+            return relative
+        path = PurePosixPath(relative)
+        if (
+            path.is_absolute()
+            or not path.parts
+            or any(part in ("", ".", "..") for part in path.parts)
+            or path.as_posix() != relative
+            or ":" in relative
+        ):
+            raise ValueError("Expected a canonical workspace-relative path")
+        if require_markdown and not self._is_markdown(relative):
+            raise ValueError("Expected a Markdown note path")
+        return relative
+
+    def _is_closed(self) -> bool:
+        with self._condition:
+            return self._closed
+
+    @staticmethod
+    def _result_from_row(row: sqlite3.Row, *, resolved: bool) -> LinkResult:
+        target = row["target"]
+        return {
+            "source": row["source"],
+            "target": target,
+            "fragment": row["fragment"],
+            "destination": row["destination"],
+            "line": int(row["line"]),
+            "column": int(row["column_number"]),
+            "byte_start": int(row["byte_start"]),
+            "byte_end": int(row["byte_end"]),
+            "resolved": resolved,
+        }

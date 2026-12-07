@@ -17,6 +17,7 @@ def default_workspace_settings() -> dict[str, object]:
         "deletion_mode": "recycle_bin",
         "trash_bin_folder": None,
         "automatic_link_update": True,
+        "link_update_scope": "skip_hidden",
         # Retired exclusion settings. Workspace hiding will use .acornwikiignore.
         # "separate_excluded_from_index": True,
         # "excluded_files": None,
@@ -129,6 +130,8 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
 
     if not isinstance(settings["automatic_link_update"], bool):
         raise ValueError("automatic_link_update must be a boolean")
+    if settings["link_update_scope"] not in ("skip_hidden", "include_hidden"):
+        raise ValueError("Unknown link update scope")
 
     last_opened = settings["last_opened"]
     if last_opened is not None:
@@ -265,6 +268,7 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
     settings = _object_with_string_keys(json.loads(content))
     if settings is None:
         raise ValueError("Workspace settings must be a JSON object")
+    settings.setdefault("link_update_scope", "skip_hidden")
     # Accept earlier settings files without carrying forward unused exclusions.
     for key in (
         "separate_excluded_from_index",

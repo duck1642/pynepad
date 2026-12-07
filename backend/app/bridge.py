@@ -1,12 +1,14 @@
 """Translate PyWebView API calls into backend operations."""
 
+import hashlib
 import os
 import subprocess
 import sys
 import threading
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, Sequence, TypedDict
+from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app.settings import SETTINGS_PATH, load_settings, save_settings
@@ -36,7 +38,14 @@ from backend.modules.notes import (
     validate_note_scan,
     workspace_file_path,
 )
+from backend.services.content_search import (
+    SearchResponse,
+    SearchSnapshot,
+    search_content,
+)
+from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
+from backend.services.indexing import IndexStatus, LinkResult, WorkspaceIndex
 
 
 class SharedState(Protocol):
@@ -74,40 +83,20 @@ class DeleteResult(TypedDict):
     warning: str | None
 
 
-_KNOWN_EXTERNAL_EXTENSIONS: frozenset[str] = frozenset({
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".jxl", ".bmp", ".ico", ".tif", ".tiff", ".avif", ".heic", ".heif", ".psd",
-    ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus", ".aiff", ".wma",
-    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".mpeg", ".mpg",
-    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".epub", ".djvu", ".djv", ".mobi", ".azw", ".azw3",
-    ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst", ".iso", ".dmg",
-    ".exe", ".dll", ".msi", ".so", ".dylib", ".bin", ".class", ".jar", ".pyc", ".pyo", ".wasm", ".o", ".obj", ".lib", ".a",
-    ".ttf", ".otf", ".woff", ".woff2",
-    ".db", ".sqlite", ".sqlite3", ".lnk",
-})
-
-
-def _file_open_kind(name: str) -> str:
-    """Classify a filename into markdown, external, or text for V1 move validation."""
-    lower = name.lower()
-    if lower.endswith(".md"):
-        return "markdown"
-    dot = lower.rfind(".")
-    if dot > 0 and lower[dot:] in _KNOWN_EXTERNAL_EXTENSIONS:
-        return "external"
-    return "text"
-
-
 class Bridge:
     """Expose backend operations to the frontend through PyWebView."""
 
-    def __init__(self) -> None:
+    def __init__(self, index_directory: Path | None = None) -> None:
         self._tree: FileTree | None = None
+        self._index: WorkspaceIndex | None = None
+        self._index_directory = index_directory
         self._lock = threading.RLock()
         self._window: Window | None = None
         self._signal_event = threading.Event()
         self._signal_lock = threading.Lock()
         self._tree_pending = False
         self._note_pending = False
+        self._index_pending = False
         self._open_notes: set[str] = set()
         self._open_notes_registered = False
         self._active_note: str | None = None
@@ -117,6 +106,7 @@ class Bridge:
         self._revision = 0
         self._media_url = ""
         self._search_generation = 0
+        self._content_search_cancel = threading.Event()
         self._notifier = threading.Thread(target=self._notify_loop, daemon=True)
         self._notifier.start()
 
@@ -131,6 +121,7 @@ class Bridge:
                 self._signal_event.clear()
                 tree_pending, self._tree_pending = self._tree_pending, False
                 note_pending, self._note_pending = self._note_pending, False
+                index_pending, self._index_pending = self._index_pending, False
                 close_requested, self._close_requested = self._close_requested, False
             if self._stopped:
                 return
@@ -142,6 +133,8 @@ class Bridge:
                         window.state["file_tree_revision"] = self._revision
                     if note_pending:
                         window.state["note_revision"] = self._revision
+                    if index_pending:
+                        window.state["index_revision"] = self._revision
                     if close_requested:
                         window.state["close_request"] = self._revision
                 except Exception:
@@ -163,6 +156,11 @@ class Bridge:
     def _tree_changed(self) -> None:
         with self._signal_lock:
             self._tree_pending = True
+            self._signal_event.set()
+
+    def _index_changed(self, _status: IndexStatus) -> None:
+        with self._signal_lock:
+            self._index_pending = True
             self._signal_event.set()
 
     def _note_changed(self, path: Path) -> None:
@@ -331,6 +329,14 @@ class Bridge:
             settings["deletion_mode"] = mode
             save_workspace_settings(tree.root, settings)
 
+    def set_link_update_scope(self, workspace_id: str, scope: str) -> None:
+        """Choose whether automatic link rewrites scan hidden notes."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            settings = load_workspace_settings(tree.root)
+            settings["link_update_scope"] = scope
+            save_workspace_settings(tree.root, settings)
+
     def delete_entry(
         self, workspace_id: str, path: str, expected_mode: str
     ) -> DeleteResult:
@@ -351,6 +357,8 @@ class Bridge:
                 )
 
             is_directory = tree.delete_entry(path, mode)
+            if is_directory or path.lower().endswith(".md"):
+                self._recheck_index(path)
 
             def matches_deleted(candidate: str) -> bool:
                 norm_candidate = os.path.normcase(candidate).replace("\\", "/")
@@ -407,50 +415,136 @@ class Bridge:
             tree = self._require_tree(workspace_id)
             self._search_generation += 1
             generation = self._search_generation
+            ignore_revision = tree.ignore.revision
+        needle = query.casefold()
         results: list[dict[str, object]] = []
         errors: list[str] = []
 
         def on_error(error: OSError) -> None:
             errors.append(str(error))
 
+        def is_current() -> bool:
+            return (
+                generation == self._search_generation
+                and tree is self._tree
+                and tree.ignore.revision == ignore_revision
+            )
+
+        def response(*, truncated: bool = False) -> dict[str, object]:
+            if not is_current():
+                return {"items": [], "truncated": False, "error": None}
+            return {
+                "items": results,
+                "truncated": truncated,
+                "error": errors[0] if errors else None,
+            }
+
         for directory, folders, files in os.walk(
             tree.root, followlinks=False, onerror=on_error
         ):
-            if generation != self._search_generation or tree is not self._tree:
-                return {"items": [], "truncated": False, "error": None}
+            if not is_current():
+                return response()
             parent = Path(directory)
-            folders[:] = [
-                name for name in folders
-                if not (parent / name).is_symlink() and not (parent / name).is_junction()
-            ]
-            for entries, is_directory in ((folders, True), (files, False)):
+            subfolders: list[str] = []
+            for entries, is_folder in ((folders, True), (files, False)):
                 for name in entries:
-                    if query.casefold() not in name.casefold():
+                    if not is_folder and needle not in name.casefold():
+                        continue
+                    item = parent / name
+                    is_directory = is_folder and not item.is_symlink()
+                    path = item.relative_to(tree.root).as_posix()
+                    if tree.ignore.is_excluded(path, is_directory=is_directory):
+                        continue
+                    if is_directory and not item.is_junction():
+                        subfolders.append(name)
+                    if needle not in name.casefold():
                         continue
                     results.append({
-                        "path": (parent / name).relative_to(tree.root).as_posix(),
+                        "path": path,
                         "is_directory": is_directory,
                     })
-                    if len(results) >= 500:
-                        return {
-                            "items": results, "truncated": True,
-                            "error": errors[0] if errors else None,
-                        }
-        return {"items": results, "truncated": False, "error": errors[0] if errors else None}
+                    if len(results) == 500:
+                        return response(truncated=True)
+            folders[:] = subfolders
+        return response()
+
+    def search_workspace_content(
+        self,
+        workspace_id: str,
+        query: str,
+        case_mode: Literal["ignore_case", "match_case"] = "ignore_case",
+        path_filter: str | None = None,
+        extensions: list[str] | None = None,
+        limit: int = 500,
+        snapshots: list[SearchSnapshot] | None = None,
+    ) -> SearchResponse:
+        """Search disk text and optional in-memory editor snapshots."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            self._content_search_cancel.set()
+            cancelled = self._content_search_cancel = threading.Event()
+        return search_content(
+            tree.root,
+            query,
+            case_mode=case_mode,
+            path_filter=path_filter,
+            extensions=extensions,
+            limit=limit,
+            cancelled=cancelled,
+            snapshots=() if snapshots is None else snapshots,
+            ignore=tree.ignore,
+        )
+
+    def cancel_workspace_content_search(self, workspace_id: str) -> None:
+        with self._lock:
+            self._require_tree(workspace_id)
+            self._content_search_cancel.set()
 
     def open_workspace(self, workspace_root: str) -> TreeSnapshot:
         if not isinstance(workspace_root, str) or not workspace_root.strip():
             raise ValueError("workspace_root must be a non-empty path string")
         with self._lock:
-            if self._tree is not None:
-                self._tree.close()
-                self._tree = None
-            self._open_notes = set()
-            self._open_notes_registered = False
-            self._active_note = None
-            self._tree = FileTree(Path(workspace_root), self._tree_changed, self._note_changed)
-            self._tree.set_visible("", True)
-            return self._tree.snapshot()
+            self._close_workspace()
+            index: WorkspaceIndex | None = None
+
+            def on_change(
+                source: Path, destination: Path | None, is_directory: bool
+            ) -> None:
+                if index is None:
+                    return
+                for path in (source, destination):
+                    if path is None or not path.is_relative_to(tree.root):
+                        continue
+                    relative = path.relative_to(tree.root).as_posix()
+                    if tree.ignore.is_internal_path(relative):
+                        continue
+                    if tree.ignore.is_ignore_file(path):
+                        index.reconcile()
+                    elif relative != "." and (
+                        is_directory or path.suffix.lower() == ".md"
+                    ):
+                        index.recheck_path(relative)
+
+            tree = FileTree(
+                Path(workspace_root), self._tree_changed, self._note_changed,
+                notify_change=on_change,
+            )
+            directory = self._index_directory or SETTINGS_PATH.parent / "indexes"
+            key = hashlib.sha256(os.fsencode(os.path.normcase(tree.root))).hexdigest()
+            workspace_index = WorkspaceIndex(
+                tree.root,
+                directory / f"{key}.sqlite3",
+                lambda path, is_directory: tree.ignore.is_excluded(
+                    path, is_directory=is_directory
+                ),
+                self._index_changed,
+            )
+            workspace_index.start()
+            index = workspace_index
+            self._tree = tree
+            self._index = index
+            tree.set_visible("", True)
+            return tree.snapshot()
 
     def _require_tree(self, workspace_id: str) -> FileTree:
         if not isinstance(workspace_id, str):
@@ -465,6 +559,38 @@ class Bridge:
         with self._lock:
             return self._require_tree(workspace_id).snapshot()
 
+    def _require_index(self, workspace_id: str) -> WorkspaceIndex:
+        self._require_tree(workspace_id)
+        if self._index is None:
+            raise RuntimeError("No backlink index is active")
+        return self._index
+
+    def _recheck_index(self, path: str) -> None:
+        if self._index is not None:
+            self._index.recheck_path(Path(path).as_posix())
+
+    def get_index_status(self, workspace_id: str) -> IndexStatus:
+        with self._lock:
+            return self._require_index(workspace_id).status()
+
+    def rebuild_backlink_index(self, workspace_id: str) -> None:
+        with self._lock:
+            self._require_index(workspace_id).reconcile(rebuild=True)
+
+    def get_backlinks(self, workspace_id: str, path: str) -> list[LinkResult]:
+        with self._lock:
+            return self._require_index(workspace_id).backlinks(path)
+
+    def get_outgoing_links(self, workspace_id: str, path: str) -> list[LinkResult]:
+        with self._lock:
+            return self._require_index(workspace_id).outgoing(path)
+
+    def get_unresolved_links(
+        self, workspace_id: str, path: str | None = None
+    ) -> list[LinkResult]:
+        with self._lock:
+            return self._require_index(workspace_id).unresolved(path)
+
     def read_note(self, workspace_id: str, path: str) -> NoteSnapshot:
         with self._lock:
             return read_note(self._require_tree(workspace_id).root, path)
@@ -473,10 +599,24 @@ class Bridge:
         with self._lock:
             return read_text_file(self._require_tree(workspace_id).root, path)
 
+    @staticmethod
+    def _link_plan_exclusion(tree: FileTree) -> Callable[[str, bool], bool]:
+        scope = load_workspace_settings(tree.root)["link_update_scope"]
+
+        def is_excluded(path: str, is_directory: bool) -> bool:
+            if scope == "include_hidden":
+                return tree.ignore.is_internal_path(path)
+            return tree.ignore.is_excluded(path, is_directory=is_directory)
+
+        return is_excluded
+
     def list_plan_notes(self, workspace_id: str) -> list[str]:
         """List Markdown files to inspect while planning a move."""
         with self._lock:
-            return list_markdown_notes(self._require_tree(workspace_id).root)
+            tree = self._require_tree(workspace_id)
+            return list_markdown_notes(
+                tree.root, is_excluded=self._link_plan_exclusion(tree)
+            )
 
     def read_plan_notes(
         self, workspace_id: str, paths: list[str], start: int, max_bytes: int, max_notes: int
@@ -489,9 +629,11 @@ class Bridge:
     def create_note(self, workspace_id: str, directory: str, name: str) -> str:
         """Create an empty Markdown note in the active workspace."""
         with self._lock:
-            return self._require_tree(workspace_id).create_entry(
+            path = self._require_tree(workspace_id).create_entry(
                 directory, markdown_name(name), False
             )
+            self._recheck_index(path)
+            return path
 
     def create_directory(self, workspace_id: str, directory: str, name: str) -> str:
         """Create one folder in the active workspace."""
@@ -540,9 +682,11 @@ class Bridge:
     ) -> None:
         """Check a plan against the workspace without moving or writing files."""
         with self._lock:
-            root = self._require_tree(workspace_id).root
-            versions = validate_note_scan(root, snapshots)
-            validate_note_rewrites(root, rewrites, versions)
+            tree = self._require_tree(workspace_id)
+            versions = validate_note_scan(
+                tree.root, snapshots, is_excluded=self._link_plan_exclusion(tree)
+            )
+            validate_note_rewrites(tree.root, rewrites, versions)
 
     def commit_move(
         self,
@@ -561,8 +705,8 @@ class Bridge:
             if source == destination:
                 raise ValueError("Choose a different destination")
             if not is_directory:
-                source_kind = _file_open_kind(source_path.name)
-                dest_kind = _file_open_kind(destination_path.name)
+                source_kind = file_open_kind(source_path.name)
+                dest_kind = file_open_kind(destination_path.name)
                 if source_kind != dest_kind:
                     if source_kind == "markdown":
                         raise ValueError("A Markdown note must keep its .md extension")
@@ -633,6 +777,10 @@ class Bridge:
                     result["failures"].append({"path": path, "error": str(error)})
                 else:
                     result["updated"].append(path)
+                    self._recheck_index(path)
+            if is_directory or source.lower().endswith(".md"):
+                self._recheck_index(source)
+                self._recheck_index(destination)
             if moved_active_note is not None:
                 self._note_changed(moved_active_note)
             for moved_path in moved_open_files:
@@ -763,13 +911,15 @@ class Bridge:
         has_bom: bool = False,
     ) -> NoteSnapshot:
         with self._lock:
-            return save_note(
+            snapshot = save_note(
                 self._require_tree(workspace_id).root,
                 path,
                 content,
                 version,
                 has_bom,
             )
+            self._recheck_index(path)
+            return snapshot
 
     def save_text_file(
         self,
@@ -810,22 +960,24 @@ class Bridge:
 
     def close_workspace(self, workspace_id: str) -> None:
         with self._lock:
-            tree = self._require_tree(workspace_id)
-            self._tree = None
-            self._open_notes = set()
-            self._open_notes_registered = False
-            self._active_note = None
+            self._require_tree(workspace_id)
+            self._close_workspace()
+
+    def _close_workspace(self) -> None:
+        tree, self._tree = self._tree, None
+        index, self._index = self._index, None
+        self._content_search_cancel.set()
+        self._open_notes = set()
+        self._open_notes_registered = False
+        self._active_note = None
+        if tree is not None:
             tree.close()
+        if index is not None:
+            index.close()
 
     def _close(self) -> None:
         with self._lock:
-            tree = self._tree
-            self._tree = None
-            self._open_notes = set()
-            self._open_notes_registered = False
-            self._active_note = None
-            if tree is not None:
-                tree.close()
+            self._close_workspace()
         self._stopped = True
         self._signal_event.set()
         self._notifier.join(timeout=3)

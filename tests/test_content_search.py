@@ -1,0 +1,181 @@
+"""Exercise literal workspace content search and editor snapshot handling."""
+
+import tempfile
+import threading
+import unittest
+from collections.abc import Sequence
+from pathlib import Path
+
+from backend.modules.notes import TEXT_FILE_MAX_BYTES
+from backend.services.content_search import (
+    CaseMode,
+    SearchResponse,
+    SearchSnapshot,
+    search_content,
+)
+from backend.services.workspace_ignore import WorkspaceIgnore
+
+
+class ContentSearchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+
+    def search(
+        self,
+        query: str,
+        *,
+        case_mode: CaseMode = "ignore_case",
+        path_filter: str | None = None,
+        extensions: Sequence[str] | None = None,
+        limit: int = 500,
+        cancelled: threading.Event | None = None,
+        snapshots: Sequence[SearchSnapshot] = (),
+        ignore: WorkspaceIgnore | None = None,
+    ) -> SearchResponse:
+        return search_content(
+            self.root,
+            query,
+            case_mode=case_mode,
+            path_filter=path_filter,
+            extensions=extensions,
+            limit=limit,
+            cancelled=cancelled,
+            snapshots=snapshots,
+            ignore=ignore,
+        )
+
+    def test_literal_case_modes_and_utf16_columns(self) -> None:
+        prefix = "🙂 Café "
+        (self.root / "unicode.md").write_text(
+            f"{prefix}Needle and needle\n", encoding="utf-8"
+        )
+
+        insensitive = self.search("NEEDLE")
+        self.assertIsNone(insensitive["error"])
+        insensitive_hits = insensitive["results"]
+        self.assertEqual(len(insensitive_hits), 1)
+        hit = insensitive_hits[0]
+        self.assertEqual(hit["path"], "unicode.md")
+        self.assertEqual(hit["line"], 1)
+        self.assertEqual(hit["column"], len(prefix.encode("utf-16-le")) // 2 + 1)
+        self.assertIn("Needle", hit["excerpt"])
+
+        sensitive = self.search("NEEDLE", case_mode="match_case")
+        self.assertEqual(sensitive["results"], [])
+        exact = self.search("needle", case_mode="match_case")
+        exact_hits = exact["results"]
+        self.assertEqual(len(exact_hits), 1)
+        exact_hit = exact_hits[0]
+        exact_prefix = f"{prefix}Needle and "
+        self.assertEqual(
+            exact_hit["column"], len(exact_prefix.encode("utf-16-le")) // 2 + 1
+        )
+
+    def test_snapshots_supersede_disk_and_use_same_rg_case_behavior(self) -> None:
+        (self.root / "dirty.md").write_text("needle on disk\n", encoding="utf-8")
+        snapshots: list[SearchSnapshot] = [
+            {"path": "dirty.md", "content": "nothing in the editor\n"}
+        ]
+        hidden_disk_hit = self.search("needle", snapshots=snapshots)
+        self.assertEqual(hidden_disk_hit["results"], [])
+
+        snapshots[0]["content"] = "🙂 CAFÉ Straße\n"
+        accented = self.search("café", snapshots=snapshots)
+        accented_hits = accented["results"]
+        self.assertEqual(len(accented_hits), 1)
+        accented_hit = accented_hits[0]
+        self.assertEqual(accented_hit["path"], "dirty.md")
+        self.assertEqual(accented_hit["column"], 4)
+
+        disk_file = self.root / "case.md"
+        disk_file.write_text("Straße\n", encoding="utf-8")
+        snapshots[0]["content"] = "Straße\n"
+        disk_case = self.search("STRASSE")
+        snapshot_case = self.search("STRASSE", snapshots=snapshots)
+        # ripgrep uses the same Unicode case matching for both sources. In
+        # particular, a multi-character fold cannot diverge in editor buffers.
+        self.assertEqual(bool(disk_case["results"]), bool(snapshot_case["results"]))
+
+    def test_visibility_external_types_and_filters(self) -> None:
+        (self.root / ".acornwikiignore").write_text("private/\n", encoding="utf-8")
+        (self.root / "visible.py").write_text("needle\n", encoding="utf-8")
+        (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "private").mkdir()
+        (self.root / "private" / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / ".acornwiki").mkdir()
+        (self.root / ".acornwiki" / "hidden.md").write_text(
+            "needle\n", encoding="utf-8"
+        )
+        (self.root / "image.png").write_text("needle\n", encoding="utf-8")
+
+        search = self.search(
+            "needle",
+            ignore=WorkspaceIgnore(self.root),
+            snapshots=[{"path": "private/hidden.md", "content": "needle\n"}],
+        )
+        paths = {hit["path"] for hit in search["results"]}
+        self.assertEqual(paths, {"visible.py", "visible.md"})
+
+        filtered = self.search("needle", path_filter="VISIBLE", extensions=["md"])
+        filtered_paths = {hit["path"] for hit in filtered["results"]}
+        self.assertEqual(filtered_paths, {"visible.md"})
+
+        no_extension_filter = self.search("needle", extensions=[])
+        unfiltered_paths = {hit["path"] for hit in no_extension_filter["results"]}
+        self.assertEqual(unfiltered_paths, {"visible.py", "visible.md"})
+
+    def test_only_editor_openable_text_content_is_returned(self) -> None:
+        (self.root / "valid.txt").write_text("needle\n", encoding="utf-8")
+        (self.root / "binary.txt").write_bytes(b"needle\x00\n")
+        (self.root / "latin1.txt").write_bytes(b"needle \xff\n")
+        (self.root / "too-large.txt").write_bytes(
+            b"needle\n" + b"x" * TEXT_FILE_MAX_BYTES
+        )
+        (self.root / "large-note.md").write_bytes(
+            b"needle\n" + b"x" * TEXT_FILE_MAX_BYTES
+        )
+        (self.root / "external.pdf").write_text("needle\n", encoding="utf-8")
+
+        response = self.search("needle")
+        paths = {hit["path"] for hit in response["results"]}
+        self.assertEqual(paths, {"valid.txt", "large-note.md"})
+
+    def test_result_limit_and_pre_cancel(self) -> None:
+        for index in range(4):
+            (self.root / f"note-{index}.md").write_text("needle\n", encoding="utf-8")
+        limited = self.search("needle", limit=2)
+        self.assertEqual(len(limited["results"]), 2)
+        self.assertTrue(limited["truncated"])
+
+        cancelled = threading.Event()
+        cancelled.set()
+        response = self.search("needle", cancelled=cancelled)
+        self.assertTrue(response["cancelled"])
+        self.assertEqual(response["results"], [])
+
+    def test_path_arguments_handle_spaces_and_leading_dashes(self) -> None:
+        spaced = self.root / "folder with spaces"
+        spaced.mkdir()
+        unusual = spaced / "line break.md"
+        unusual.write_text("needle needle\n", encoding="utf-8")
+        (self.root / "-dash.md").write_text("needle\n", encoding="utf-8")
+
+        response = self.search("needle")
+        paths = {hit["path"] for hit in response["results"]}
+        self.assertEqual(paths, {"folder with spaces/line break.md", "-dash.md"})
+        self.assertEqual(len(response["results"]), 2)
+
+    def test_snapshot_path_must_remain_inside_workspace(self) -> None:
+        with self.assertRaises(ValueError):
+            self.search(
+                "needle",
+                snapshots=[{"path": "../outside.md", "content": "needle"}],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

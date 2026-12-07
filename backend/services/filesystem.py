@@ -16,6 +16,8 @@ from send2trash import send2trash
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
+from backend.services.workspace_ignore import WorkspaceIgnore
+
 
 def _send_to_recycle_bin(target: Path) -> None:
     """Send a path to the OS recycle bin without falling back to legacy Windows APIs."""
@@ -38,19 +40,35 @@ class FileTreeItem(TypedDict):
     created_time: float | None
 
 
-def scan_dir(folder: Path, include_date_metadata: bool = False) -> list[FileTreeItem]:
+def scan_dir(
+    folder: Path,
+    include_date_metadata: bool = False,
+    *,
+    ignore: WorkspaceIgnore | None = None,
+    relative_directory: str = "",
+) -> list[FileTreeItem]:
     """Read one directory without recursively scanning its children."""
     # Read metadata only for date sorting: stat calls can add substantial I/O in large directories. Children are scanned separately when opened.
     items = []
     with os.scandir(folder) as entries:
         for entry in entries:
+            is_directory = entry.is_dir(follow_symlinks=False)
+            relative = (
+                f"{relative_directory}/{entry.name}"
+                if relative_directory
+                else entry.name
+            )
+            if ignore is not None and ignore.is_hidden(
+                relative, is_directory=is_directory
+            ):
+                continue
             stat = entry.stat(follow_symlinks=False) if include_date_metadata else None
             created = getattr(stat, "st_birthtime", None) if stat else None
             if stat and created is None and os.name == "nt":
                 created = stat.st_ctime
             items.append({
                 "name": entry.name,
-                "is_directory": entry.is_dir(follow_symlinks=False),
+                "is_directory": is_directory,
                 "modified_time": stat.st_mtime if stat else None,
                 "created_time": created,
             })
@@ -122,18 +140,49 @@ class ChangeHandler(FileSystemEventHandler):
         if "overflow" in event.event_type or "lost" in event.event_type:
             self.tree.invalidate_all("File watcher lost events; refresh required")
             return
+        if event.event_type not in ("created", "modified", "deleted", "moved"):
+            return
+        source = Path(os.fsdecode(event.src_path))
+        destination = (
+            Path(os.fsdecode(event.dest_path))
+            if event.event_type == "moved" and event.dest_path
+            else None
+        )
+        changed_paths = (source, destination)
+        if any(
+            path is not None and WorkspaceIgnore.is_ignore_file(path)
+            for path in changed_paths
+        ):
+            self.tree.ignore_file_changed(changed_paths)
+            self.tree._filesystem_changed(
+                source, destination, event.is_directory, event.event_type
+            )
+            return
+
+        if event.is_directory and event.event_type in ("created", "deleted", "moved"):
+            # Directory moves can relocate nested ignore files to new bases.
+            self.tree.directory_layout_changed()
+            self.tree._filesystem_changed(
+                source, destination, event.is_directory, event.event_type
+            )
+            return
+
+        self.tree._filesystem_changed(
+            source, destination, event.is_directory, event.event_type
+        )
+
         # Notify the note separately so content edits do not fetch the whole tree.
         if not event.is_directory:
-            for path in (event.src_path, event.dest_path):
-                if path:
-                    self.tree._note_changed(Path(os.fsdecode(path)))
+            for path in (source, destination):
+                if path is not None and not WorkspaceIgnore.is_ignore_file(path):
+                    self.tree._note_changed(path)
         if event.event_type == "modified" and not event.is_directory:
             if not self.tree.uses_modified_sort():
                 return
-        for path in (event.src_path, event.dest_path):
-            if path:
+        for path in (source, destination):
+            if path is not None:
                 self.tree.path_changed(
-                    Path(os.fsdecode(path)),
+                    path,
                     invalidate_descendants=event.event_type in ("moved", "deleted"),
                 )
 
@@ -146,13 +195,19 @@ class FileTree:
         root: Path,
         notify: Callable[[], None],
         notify_note: Callable[[Path], None] | None = None,
+        *,
+        notify_change: Callable[[Path, Path | None, bool], None] | None = None,
     ) -> None:
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise NotADirectoryError(str(root))
         self.workspace_id = uuid4().hex
+        self.ignore = WorkspaceIgnore(self.root)
         self._notify = notify
         self._note_changed: Callable[[Path], None] = notify_note or (lambda _path: None)
+        self._notify_change = notify_change or (
+            lambda _source, _destination, _is_directory: None
+        )
         self._condition = threading.Condition(threading.RLock())
         self._directories: dict[str, Directory] = {}
         self._revision = 0
@@ -256,6 +311,7 @@ class FileTree:
         # The Windows rename also fails if another process creates the destination.
         source_path.rename(destination_path)
         if is_directory:
+            self.ignore.invalidate()
             with self._condition:
                 # Drop old cache entries so in-flight scans cannot repopulate them.
                 prefix = os.path.normcase(source).replace("\\", "/")
@@ -264,7 +320,18 @@ class FileTree:
                     if normalized == prefix or normalized.startswith(prefix + "/"):
                         del self._directories[key]
                 self._changed()
-            self._signal()
+            self._clear_tree_after_rule_change()
+        elif any(
+            WorkspaceIgnore.is_ignore_file(path)
+            for path in (source_path, destination_path)
+        ):
+            source_parent = source_path.parent.relative_to(self.root).as_posix()
+            destination_parent = (
+                destination_path.parent.relative_to(self.root).as_posix()
+            )
+            self.ignore.invalidate(source_parent)
+            self.ignore.invalidate(destination_parent)
+            self._clear_tree_after_rule_change()
         self.path_changed(source_path, invalidate_descendants=True)
         self.path_changed(destination_path, invalidate_descendants=True)
         return destination
@@ -344,7 +411,11 @@ class FileTree:
             raise
 
         if is_dir_like:
+            self.ignore.invalidate()
             self._drop_cached_subtree(relative)
+            self._clear_tree_after_rule_change()
+        elif WorkspaceIgnore.is_ignore_file(target):
+            self.ignore_file_changed((target, None))
         self.path_changed(target, invalidate_descendants=True)
         return is_dir_like
 
@@ -358,6 +429,58 @@ class FileTree:
         except Exception:
             # A notification is only a wake-up; snapshots remain authoritative.
             pass
+
+    def _filesystem_changed(
+        self,
+        source: Path,
+        destination: Path | None,
+        is_directory: bool,
+        event_type: str,
+    ) -> None:
+        """Forward a disk mutation before applying tree-cache filtering."""
+        if is_directory and event_type == "modified":
+            # Watchdog emits routine directory-modified notifications for file writes.
+            return
+        try:
+            self._notify_change(source, destination, is_directory)
+        except Exception:
+            # The index consumer is independent of watcher and tree progress.
+            pass
+
+    def _clear_tree_after_rule_change(self) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            for directory in self._directories.values():
+                directory.items = None
+                directory.stale = True
+                directory.error = None
+                directory.version += 1
+                directory.has_date_metadata = False
+                directory.deadline = (
+                    time.monotonic()
+                    if directory.visible
+                    else time.monotonic() + CLOSED_DELAY
+                )
+            self._changed()
+        self._signal()
+
+    def ignore_file_changed(self, paths: tuple[Path, Path | None]) -> None:
+        """Invalidate changed ignore-file rules and clear cached visibility."""
+        for path in paths:
+            if path is None or not WorkspaceIgnore.is_ignore_file(path):
+                continue
+            try:
+                relative = path.parent.relative_to(self.root).as_posix()
+            except ValueError:
+                continue
+            self.ignore.invalidate("" if relative == "." else relative)
+        self._clear_tree_after_rule_change()
+
+    def directory_layout_changed(self) -> None:
+        """Rebuild visibility after a directory enters, leaves, or changes location."""
+        self.ignore.invalidate()
+        self._clear_tree_after_rule_change()
 
     def uses_modified_sort(self) -> bool:
         with self._condition:
@@ -420,7 +543,8 @@ class FileTree:
     def invalidate_all(self, error: str) -> None:
         with self._condition:
             self._watcher_error = error
-        self.refresh()
+        self.ignore.invalidate()
+        self._clear_tree_after_rule_change()
 
     def path_changed(self, path: Path, invalidate_descendants: bool = False) -> None:
         try:
@@ -524,6 +648,7 @@ class FileTree:
                         directory.deadline = None
                         directory.loading = True
                         version = directory.version
+                        ignore_revision = self.ignore.revision
                         include_date_metadata = self._sort_mode in ("modified", "modified_asc", "created", "created_asc")
                         self._changed()
                         break
@@ -554,7 +679,12 @@ class FileTree:
             self._signal()
             try:
                 _, path = self._path(key)
-                items = scan_dir(path, include_date_metadata)
+                items = scan_dir(
+                    path,
+                    include_date_metadata,
+                    ignore=self.ignore,
+                    relative_directory=key,
+                )
                 error = None
             except (OSError, ValueError) as exc:
                 items = None
@@ -566,8 +696,15 @@ class FileTree:
                     continue
                 directory.loading = False
                 # A change during the scan, or a switch to date sorting, makes its result unreliable. Schedule another scan instead.
-                if version != directory.version or (
-                    self._sort_mode in ("modified", "modified_asc", "created", "created_asc") and not include_date_metadata
+                sort_needs_date_metadata = (
+                    self._sort_mode
+                    in ("modified", "modified_asc", "created", "created_asc")
+                    and not include_date_metadata
+                )
+                if (
+                    version != directory.version
+                    or ignore_revision != self.ignore.revision
+                    or sort_needs_date_metadata
                 ):
                     directory.deadline = time.monotonic() + OPEN_DELAY
                 elif error is not None:

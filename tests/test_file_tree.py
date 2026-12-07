@@ -24,6 +24,7 @@ from backend.services.filesystem import (
     scan_dir,
     sort_items,
 )
+from backend.services.workspace_ignore import WorkspaceIgnore
 
 
 class SortOptionsTests(unittest.TestCase):
@@ -375,12 +376,23 @@ class FileTreeTests(unittest.TestCase):
         started, release, finished = threading.Event(), threading.Event(), threading.Event()
         real_scan = scan_dir
 
-        def delayed_scan(path: Path, include_modified: bool = False) -> list[FileTreeItem]:
+        def delayed_scan(
+            path: Path,
+            include_modified: bool = False,
+            *,
+            ignore: WorkspaceIgnore | None = None,
+            relative_directory: str = "",
+        ) -> list[FileTreeItem]:
             if path.name == "old":
                 started.set()
                 release.wait(5)
             try:
-                return real_scan(path, include_modified)
+                return real_scan(
+                    path,
+                    include_modified,
+                    ignore=ignore,
+                    relative_directory=relative_directory,
+                )
             finally:
                 finished.set()
 
@@ -428,12 +440,23 @@ class FileTreeTests(unittest.TestCase):
         started, release = threading.Event(), threading.Event()
         calls: list[Path] = []
 
-        def delayed(path: Path, include_modified: bool = False) -> list[FileTreeItem]:
+        def delayed(
+            path: Path,
+            include_modified: bool = False,
+            *,
+            ignore: WorkspaceIgnore | None = None,
+            relative_directory: str = "",
+        ) -> list[FileTreeItem]:
             calls.append(path)
             if len(calls) == 1:
                 started.set()
                 release.wait(3)
-            return scan_dir(path, include_modified)
+            return scan_dir(
+                path,
+                include_modified,
+                ignore=ignore,
+                relative_directory=relative_directory,
+            )
 
         with patch("backend.services.filesystem.scan_dir", side_effect=delayed):
             self.tree.set_visible("", True)
@@ -490,12 +513,23 @@ class FileTreeTests(unittest.TestCase):
         started: list[str] = []
         lock = threading.Lock()
 
-        def delayed(path: Path, include_modified: bool = False) -> list[FileTreeItem]:
+        def delayed(
+            path: Path,
+            include_modified: bool = False,
+            *,
+            ignore: WorkspaceIgnore | None = None,
+            relative_directory: str = "",
+        ) -> list[FileTreeItem]:
             with lock:
                 started.append(path.name)
             if path.name.startswith("busy"):
                 release.wait(5)
-            return scan_dir(path, include_modified)
+            return scan_dir(
+                path,
+                include_modified,
+                ignore=ignore,
+                relative_directory=relative_directory,
+            )
 
         with patch("backend.services.filesystem.scan_dir", side_effect=delayed):
             self.tree.set_visible("busy1", True)

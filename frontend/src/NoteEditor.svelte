@@ -345,6 +345,7 @@
   function setDocument(content: string, reason: DocumentLoadReason) {
     const outerScroller = panel?.querySelector<HTMLElement>('.note-scroll') ?? null
     replaceEditorDocument(view, content, extensions(content), reason, outerScroller)
+    cursor = editorCursor(view.state)
   }
 
   function extensions(content = '') {

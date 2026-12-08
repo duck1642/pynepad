@@ -58,7 +58,6 @@ export const acornHighlightStyle = HighlightStyle.define([
   { tag: tags.quote, color: 'var(--ink-muted)', fontStyle: 'italic' },
   { tag: tags.monospace, color: 'var(--accent)', fontFamily: 'var(--font-mono)' },
   { tag: [tags.processingInstruction, tags.punctuation, tags.meta, tags.contentSeparator, tags.brace, tags.squareBracket, tags.paren], color: 'var(--ink-faint)', fontWeight: '400' },
-  { tag: [tags.list], color: 'var(--warn)' },
   { tag: [tags.keyword, tags.operator, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword], color: 'var(--warn)' },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.labelName], color: 'var(--link)' },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'var(--accent)' },

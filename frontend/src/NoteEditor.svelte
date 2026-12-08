@@ -5,9 +5,11 @@
   import { Marked } from 'marked'
   import DOMPurify from 'dompurify'
   import Icon from './Icon.svelte'
+  import { icons } from './icons'
   import PopupMenu from './PopupMenu.svelte'
   import { buildBreadcrumb, isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import { FileSession } from './fileSession.svelte'
+  import { createLivePreviewExtensions } from './livePreview'
   import {
     createMarkdownEditorExtensions,
     highlightCodeElement,
@@ -21,6 +23,7 @@
     EditorStatus,
     FlatOutlineHeading,
     LoadedFileSnapshot,
+    NoteMode,
     PageWidthPreset,
     SearchSnapshot,
     SurfaceMode,
@@ -47,6 +50,7 @@
     showLineNumbers = false,
     wordWrap = true,
     readSurface = 'seamless',
+    defaultMode = 'live',
     onSetReadSurface,
     pageWidth = '96ch',
     pageWidthPresets = [],
@@ -72,6 +76,7 @@
     showLineNumbers?: boolean
     wordWrap?: boolean
     readSurface?: SurfaceMode
+    defaultMode?: NoteMode
     onSetReadSurface?: (surface: SurfaceMode) => void | Promise<void>
     pageWidth?: string
     pageWidthPresets?: { value: PageWidthPreset; label: string; title: string }[]
@@ -95,8 +100,9 @@
   const readOnlyCompartment = new Compartment()
   const lineNumbersCompartment = new Compartment()
   const wordWrapCompartment = new Compartment()
+  const livePreviewCompartment = new Compartment()
 
-  let mode = $state<'source' | 'read'>('source')
+  let mode = $state<NoteMode>(untrack(() => defaultMode))
   let moreMenuOpen = $state(false)
   let outlineReady = $state(false)
   let mediaUrl = $state('')
@@ -151,7 +157,7 @@
 
   $effect(() => {
     if (!session.path) return
-    const info: DocumentInfo = { ...counts, encoding: session.hasBom ? 'UTF-8 BOM' : 'UTF-8', language: 'Markdown', cursor: mode === 'source' ? cursor : null }
+    const info: DocumentInfo = { ...counts, encoding: session.hasBom ? 'UTF-8 BOM' : 'UTF-8', language: 'Markdown', cursor: mode !== 'read' ? cursor : null }
     untrack(() => onDocumentInfo(tabKey, info))
   })
 
@@ -181,6 +187,16 @@
     const currentView = view
     if (!currentView) return
     currentView.dispatch({ effects: wordWrapCompartment.reconfigure(wordWrapExtension(enabled)) })
+  })
+
+  $effect(() => {
+    const currentMode = mode
+    const _endpoint = mediaUrl
+    const currentView = view
+    if (!currentView) return
+    currentView.dispatch({
+      effects: livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []),
+    })
   })
 
   function extractOutline(html: string): FlatOutlineHeading[] {
@@ -233,8 +249,8 @@
   export async function navigateToLocation(line: number, column: number) {
     await session.waitForLoad()
     if (session.isDisposed || !view) return
-    if (mode !== 'source') {
-      mode = 'source'
+    if (mode === 'read') {
+      mode = 'live'
       await tick()
     }
     const clampedLine = Math.max(1, Math.min(view.state.doc.lines, Math.trunc(line) || 1))
@@ -246,6 +262,29 @@
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
     })
     view.focus()
+  }
+
+  function resolveMediaSrc(src: string, note: string | null = session.path, endpoint: string = mediaUrl): string | null {
+    if (!src) return null
+    if (/^https?:\/\//i.test(src)) return src
+    if (!note || !endpoint || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)) return null
+    const params = new URLSearchParams({ workspace: workspaceId, note, src })
+    return `${endpoint}?${params}`
+  }
+
+  function makeIconSvg(name: keyof typeof icons, size = 14): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('width', String(size))
+    svg.setAttribute('height', String(size))
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '1.9')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
+    svg.setAttribute('aria-hidden', 'true')
+    svg.innerHTML = icons[name]
+    return svg
   }
 
   function renderMarkdown(content: string, note: string | null, endpoint: string): string {
@@ -266,14 +305,12 @@
       heading.id = id
     }
     for (const image of template.content.querySelectorAll('img')) {
-      const src = image.getAttribute('src') ?? ''
-      if (/^https?:\/\//i.test(src)) continue
-      if (!note || !endpoint || !src || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)) {
+      const resolved = resolveMediaSrc(image.getAttribute('src') ?? '', note, endpoint)
+      if (!resolved) {
         image.removeAttribute('src')
         continue
       }
-      const params = new URLSearchParams({ workspace: workspaceId, note, src })
-      image.setAttribute('src', `${endpoint}?${params}`)
+      image.setAttribute('src', resolved)
     }
     for (const pre of template.content.querySelectorAll('pre')) {
       const code = pre.querySelector('code')
@@ -288,7 +325,9 @@
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'read-code-copy'
-      button.textContent = 'Copy'
+      button.setAttribute('aria-label', 'Copy code')
+      button.title = 'Copy'
+      button.appendChild(makeIconSvg('copy', 13))
       header.append(label, button)
       pre.parentNode?.insertBefore(wrapper, pre)
       wrapper.append(header, pre)
@@ -296,27 +335,8 @@
     return template.innerHTML
   }
 
-  async function handleReadClick(event: MouseEvent) {
-    const element = event.target as Element
-    const copyButton = element.closest<HTMLButtonElement>('.read-code-copy')
-    if (copyButton && event.type === 'click') {
-      event.preventDefault()
-      const pre = copyButton.closest('.read-code-block')?.querySelector('pre')
-      const code = pre?.querySelector('code')
-      const textToCopy = code ? (code.textContent ?? '').replace(/\r?\n$/, '') : (pre?.textContent ?? '')
-      try {
-        await navigator.clipboard.writeText(textToCopy)
-        copyButton.textContent = 'Copied'
-        setTimeout(() => { if (copyButton.isConnected) copyButton.textContent = 'Copy' }, 1500)
-      } catch (reason) { console.error(reason) }
-      return
-    }
-    if (event.type === 'auxclick' && event.button !== 1) return
-    const link = element.closest('a')
-    if (!link || !session.path) return
-    event.preventDefault()
-    const newTab = event.button === 1 || event.ctrlKey || event.metaKey
-    const href = link.getAttribute('href') ?? ''
+  async function openNoteOrExternalLink(href: string, newTab: boolean) {
+    if (!session.path) return
     const api = window.pywebview?.api
     if (!api) return
     session.error = ''
@@ -333,6 +353,35 @@
         else if (target.fragment) await navigateToFragment(target.fragment)
       }
     } catch (reason) { session.error = 'Could not open the link.'; console.error(reason) }
+  }
+
+  async function handleReadClick(event: MouseEvent) {
+    const element = event.target as Element
+    const copyButton = element.closest<HTMLButtonElement>('.read-code-copy')
+    if (copyButton && event.type === 'click') {
+      event.preventDefault()
+      const pre = copyButton.closest('.read-code-block')?.querySelector('pre')
+      const code = pre?.querySelector('code')
+      const textToCopy = code ? (code.textContent ?? '').replace(/\r?\n$/, '') : (pre?.textContent ?? '')
+      try {
+        await navigator.clipboard.writeText(textToCopy)
+        copyButton.replaceChildren(makeIconSvg('check', 13))
+        copyButton.classList.add('copied')
+        setTimeout(() => {
+          if (!copyButton.isConnected) return
+          copyButton.replaceChildren(makeIconSvg('copy', 13))
+          copyButton.classList.remove('copied')
+        }, 1500)
+      } catch (reason) { console.error(reason) }
+      return
+    }
+    if (event.type === 'auxclick' && event.button !== 1) return
+    const link = element.closest('a')
+    if (!link || !session.path) return
+    event.preventDefault()
+    const newTab = event.button === 1 || event.ctrlKey || event.metaKey
+    const href = link.getAttribute('href') ?? ''
+    await openNoteOrExternalLink(href, newTab)
   }
 
   function linkMousedown(event: MouseEvent) {
@@ -364,7 +413,7 @@
   }
 
   function handleSheetMousedown(event: MouseEvent) {
-    if (event.button !== 0 || mode !== 'source' || !session.path || !view || freezeEditors || session.prompt) return
+    if (event.button !== 0 || mode === 'read' || !session.path || !view || freezeEditors || session.prompt) return
     const target = event.target as HTMLElement | null
     if (!target) return
     const scroller = target.closest<HTMLElement>('.cm-scroller') ?? (event.currentTarget as HTMLElement | null)
@@ -382,11 +431,19 @@
     cursor = editorCursor(view.state)
   }
 
+  function livePreviewExtensions() {
+    return createLivePreviewExtensions({
+      resolveImageSrc: (src) => resolveMediaSrc(src),
+      onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
+    })
+  }
+
   function extensions(content = '') {
     return createMarkdownEditorExtensions([
       noteLineEndings(content),
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
+      livePreviewCompartment.of(mode === 'live' ? livePreviewExtensions() : []),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
       EditorView.updateListener.of((update) => {
@@ -437,6 +494,7 @@
     </div>
     {#if session.path}
       <button onclick={() => mode = 'source'} aria-pressed={mode === 'source'} aria-label="Source" title="Source"><Icon name="source-code" /></button>
+      <button onclick={() => mode = 'live'} aria-pressed={mode === 'live'} aria-label="Live" title="Live"><Icon name="rich-page" /></button>
       <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read"><Icon name="book-open" /></button>
       <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" /></button>
       <details class="note-more-menu" bind:open={moreMenuOpen}>
@@ -468,7 +526,7 @@
           <p>Choose a Markdown file from the workspace tree.</p>
         </div>
       {/if}
-      <div class="note-content" hidden={!session.path || mode !== 'source'} bind:this={host}></div>
+      <div class="note-content" class:live-preview={mode === 'live'} hidden={!session.path || mode === 'read'} bind:this={host}></div>
       {#if session.path && mode === 'read'}<article class="note-content note-read" use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>

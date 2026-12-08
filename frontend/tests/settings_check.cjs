@@ -255,7 +255,7 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'Read', exact: true }).click();
     await page.locator('.read-code-block pre code .tok-string').waitFor();
     await page.locator('.read-code-copy').click();
-    await page.locator('.read-code-copy', { hasText: 'Copied' }).waitFor();
+    await page.locator('.read-code-copy.copied').waitFor();
     assert.equal(await page.evaluate(() => window.copiedText), "print('hi')");
 
     // 6. Typography font weight selector persists and updates CSS variable.

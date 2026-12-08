@@ -304,10 +304,12 @@ function parseMarkdownTable(raw: string): ParsedMarkdownTable | null {
     if (align === undefined) return null
     alignments.push(align)
   }
-  const rows = lines.slice(2).map((line) => {
+  const rows: string[][] = []
+  for (const line of lines.slice(2)) {
     const parsed = splitMarkdownTableRow(line)
-    return Array.from({ length: headers.length }, (_, idx) => parsed[idx] ?? '')
-  })
+    if (parsed.length > headers.length) return null
+    rows.push(Array.from({ length: headers.length }, (_, idx) => parsed[idx] ?? ''))
+  }
   return { headers, alignments, rows }
 }
 
@@ -335,6 +337,15 @@ function serializeMarkdownTable(
   return [headerLine, delimLine, ...bodyLines].join('\n')
 }
 
+interface TableWidgetState {
+  from: number
+  to: number
+  raw: string
+  needsRebuild: boolean
+}
+
+const tableWidgetStates = new WeakMap<HTMLElement, TableWidgetState>()
+
 class TableBlockWidget extends WidgetType {
   constructor(
     readonly raw: string,
@@ -348,10 +359,22 @@ class TableBlockWidget extends WidgetType {
     return other.raw === this.raw && other.from === this.from && other.to === this.to
   }
 
+  updateDOM(dom: HTMLElement): boolean {
+    const state = tableWidgetStates.get(dom)
+    if (!state) return false
+    if (this.raw === state.raw && !state.needsRebuild) {
+      state.from = this.from
+      state.to = this.to
+      return true
+    }
+    return false
+  }
+
   toDOM(view: EditorView): HTMLElement {
     const parsed = parseMarkdownTable(this.raw)
     const block = document.createElement('div')
     block.className = 'cm-lp-table-block'
+    block.contentEditable = 'false'
     if (!parsed) {
       const fallback = document.createElement('pre')
       fallback.textContent = this.raw
@@ -359,16 +382,44 @@ class TableBlockWidget extends WidgetType {
       return block
     }
 
+    const widgetState: TableWidgetState = {
+      from: this.from,
+      to: this.to,
+      raw: this.raw,
+      needsRebuild: false,
+    }
+    tableWidgetStates.set(block, widgetState)
+
     const headers = [...parsed.headers]
     const alignments = [...parsed.alignments]
     const rows = parsed.rows.map((r) => [...r])
 
-    const commit = () => {
+    const commit = (rebuild = false) => {
       const nextRaw = serializeMarkdownTable(headers, alignments, rows)
-      if (nextRaw === this.raw) return
-      if (this.from < 0 || this.to > view.state.doc.length) return
+      if (nextRaw === widgetState.raw) return
+      if (widgetState.from < 0 || widgetState.to > view.state.doc.length) return
+      const prevRaw = widgetState.raw
+      const prevFrom = widgetState.from
+      const prevTo = widgetState.to
+      let prefix = 0
+      const minLen = Math.min(prevRaw.length, nextRaw.length)
+      while (prefix < minLen && prevRaw[prefix] === nextRaw[prefix]) prefix++
+      let suffix = 0
+      while (
+        suffix < minLen - prefix &&
+        prevRaw[prevRaw.length - 1 - suffix] === nextRaw[nextRaw.length - 1 - suffix]
+      ) {
+        suffix++
+      }
+      widgetState.raw = nextRaw
+      widgetState.to = prevFrom + nextRaw.length
+      widgetState.needsRebuild = rebuild
       view.dispatch({
-        changes: { from: this.from, to: this.to, insert: nextRaw },
+        changes: {
+          from: prevFrom + prefix,
+          to: prevTo - suffix,
+          insert: nextRaw.slice(prefix, nextRaw.length - suffix),
+        },
       })
     }
 
@@ -410,11 +461,24 @@ class TableBlockWidget extends WidgetType {
         const value = (cell.textContent ?? '').replace(/\u00a0/g, ' ')
         if (isHeader) headers[colIdx] = value
         else rows[rowIdx][colIdx] = value
+        commit(false)
       })
 
       cell.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+          event.preventDefault()
+          event.stopPropagation()
+          const sel = window.getSelection()
+          if (sel) {
+            const range = document.createRange()
+            range.selectNodeContents(cell)
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }
+          return
+        }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-          commit()
+          commit(false)
           return
         }
         if (event.key === 'Enter' && !event.shiftKey) {
@@ -439,7 +503,7 @@ class TableBlockWidget extends WidgetType {
             else if (flatRow + 1 < cellElements.length) focusCell(flatRow + 1, 0)
             else {
               rows.push(Array(headers.length).fill(''))
-              commit()
+              commit(true)
             }
           }
         }
@@ -448,7 +512,7 @@ class TableBlockWidget extends WidgetType {
       cell.addEventListener('blur', (event) => {
         const nextTarget = event.relatedTarget
         if (nextTarget instanceof Node && table.contains(nextTarget)) return
-        commit()
+        commit(false)
       })
     }
 
@@ -499,7 +563,7 @@ class TableBlockWidget extends WidgetType {
       headers.push(`Column ${headers.length + 1}`)
       alignments.push(null)
       for (const row of rows) row.push('')
-      commit()
+      commit(true)
     })
     addColZone.appendChild(addColBtn)
 
@@ -521,7 +585,7 @@ class TableBlockWidget extends WidgetType {
       event.preventDefault()
       event.stopPropagation()
       rows.push(Array(headers.length).fill(''))
-      commit()
+      commit(true)
     })
     addRowZone.appendChild(addRowBtn)
 

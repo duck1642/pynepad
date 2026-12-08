@@ -119,6 +119,18 @@ async function maybeScreenshot(page, filename) {
             has_bom: false,
           },
         ],
+        [
+          'extra_table.md',
+          {
+            content: [
+              '| ColA | ColB |',
+              '| --- | --- |',
+              '| One | Two | KeepThirdCell |',
+            ].join('\n'),
+            version: '1',
+            has_bom: false,
+          },
+        ],
       ]);
 
       const treeSnapshot = {
@@ -132,6 +144,7 @@ async function maybeScreenshot(page, filename) {
             { name: 'live.md', is_directory: false, modified_time: null },
             { name: 'target.md', is_directory: false, modified_time: null },
             { name: 'edge.md', is_directory: false, modified_time: null },
+            { name: 'extra_table.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -337,10 +350,27 @@ async function maybeScreenshot(page, filename) {
     assert.equal(tableMetrics.addColOpacity, '0');
     assert.equal(tableMetrics.addRowOpacity, '0');
 
-    // Edit first body cell and blur to commit
+    // Edit first body cell and verify Save becomes enabled WHILE focus stays in cell
+    const saveBtn = panel.getByRole('button', { name: 'Save', exact: true });
+    if (!(await saveBtn.isDisabled())) {
+      await saveBtn.click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('.note-panel[data-note-path="live.md"] button[aria-label="Save"]');
+        return btn && btn.disabled;
+      });
+    }
+    assert.equal(await saveBtn.isDisabled(), true, 'Save should start disabled before table edit');
     const firstTableCell = panel.locator('.cm-lp-table tbody td').first();
     await firstTableCell.click();
-    await firstTableCell.fill('EditedCell');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('EditedCell');
+    await page.waitForTimeout(80);
+    assert.equal(await saveBtn.isDisabled(), false, 'Save must become enabled immediately on cell input before blur');
+    assert.equal(
+      await firstTableCell.evaluate((el) => document.activeElement === el),
+      true,
+      'Edited table cell must keep focus during live CM sync',
+    );
     await panel.locator('.cm-line').last().click();
     await page.waitForTimeout(120);
 
@@ -381,6 +411,14 @@ async function maybeScreenshot(page, filename) {
       await panel.locator('.note-read .read-table-wrap table').evaluate((el) => getComputedStyle(el).borderRadius),
       '8px',
     );
+
+    // 10. Malformed table with extra body cells stays raw Markdown (no silent data loss)
+    await page.getByRole('button', { name: 'extra_table.md', exact: true }).click();
+    const extraPanel = page.locator('.note-panel[data-note-path="extra_table.md"]');
+    await extraPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    assert.equal(await extraPanel.locator('.cm-lp-table').count(), 0);
+    const extraText = await extraPanel.locator('.cm-content').textContent();
+    assert.ok(extraText.includes('KeepThirdCell'), `Expected extra 3rd cell preserved, got: ${extraText}`);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

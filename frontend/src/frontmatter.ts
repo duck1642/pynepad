@@ -1,3 +1,4 @@
+import { commonmarkLanguage } from '@codemirror/lang-markdown'
 import { isMap, parseDocument } from 'yaml'
 
 export type FrontmatterValue =
@@ -33,33 +34,53 @@ export type FrontmatterParseResult =
   }
 
 export function parseFrontmatterLink(raw: string): { label: string; href: string } | null {
-  const match = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw.trim())
-  if (!match) return null
-  const label = match[1].trim()
-  const href = match[2].trim()
-  if (!label || !href) return null
-  return { label, href }
+  const segments = parseFrontmatterInlineSegments(raw.trim())
+  if (segments.length !== 1 || segments[0].kind !== 'link') return null
+  return { label: segments[0].label, href: segments[0].href }
 }
 
 export function parseFrontmatterInlineSegments(raw: string): FrontmatterSegment[] {
+  if (!raw) return []
+  const leadingWs = raw.match(/^[ \t]+/)?.[0].length ?? 0
+  const stripLeading = leadingWs >= 4 || raw.slice(0, leadingWs).includes('\t')
+  const offset = stripLeading ? leadingWs : 0
+  const source = stripLeading ? raw.slice(offset) : raw
+
+  const links: { from: number; to: number; label: string; href: string }[] = []
+  const tree = commonmarkLanguage.parser.parse(source)
+  tree.iterate({
+    enter(nodeRef) {
+      if (nodeRef.name !== 'Link') return
+      const marks = nodeRef.node.getChildren('LinkMark')
+      const urlNode = nodeRef.node.getChild('URL')
+      if (marks.length < 3 || !urlNode) return
+      const label = source.slice(marks[0].to, marks[1].from).trim()
+      let href = source.slice(urlNode.from, urlNode.to).trim()
+      if (href.startsWith('<') && href.endsWith('>')) {
+        href = href.slice(1, -1).trim()
+      }
+      if (!label || !href) return
+      links.push({
+        from: nodeRef.from + offset,
+        to: nodeRef.to + offset,
+        label,
+        href,
+      })
+      return false
+    },
+  })
+
   const segments: FrontmatterSegment[] = []
-  const pattern = /\[([^\]\n]+)\]\(([^)\n]+)\)/g
   let lastIndex = 0
-  for (let match = pattern.exec(raw); match !== null; match = pattern.exec(raw)) {
-    const label = match[1].trim()
-    const href = match[2].trim()
-    if (!label || !href) continue
-    if (match.index > lastIndex) {
-      segments.push({ kind: 'text', text: raw.slice(lastIndex, match.index) })
+  for (const link of links) {
+    if (link.from > lastIndex) {
+      segments.push({ kind: 'text', text: raw.slice(lastIndex, link.from) })
     }
-    segments.push({ kind: 'link', label, href })
-    lastIndex = match.index + match[0].length
+    segments.push({ kind: 'link', label: link.label, href: link.href })
+    lastIndex = link.to
   }
   if (lastIndex < raw.length) {
     segments.push({ kind: 'text', text: raw.slice(lastIndex) })
-  }
-  if (segments.length === 0 && raw.length > 0) {
-    segments.push({ kind: 'text', text: raw })
   }
   return segments
 }
@@ -120,34 +141,35 @@ export function parseFrontmatter(text: string): FrontmatterParseResult {
   }
 
   const innerYaml = text.slice(first.nextStart, closeFrom).replace(/\r?\n$/, '')
-  if (!innerYaml.trim()) {
-    return { kind: 'none', bodyStart: 0 }
-  }
-
   const rawBlock = text.slice(blockFrom, blockTo)
   const doc = parseDocument(innerYaml, { schema: 'core', uniqueKeys: true })
 
+  let invalidError = doc.errors[0]?.message ?? 'Frontmatter must be a YAML mapping.'
   if (doc.errors.length === 0 && isMap(doc.contents)) {
-    const rawObj = doc.toJS() as Record<string, unknown>
-    const fields: FrontmatterField[] = []
-    if (rawObj && typeof rawObj === 'object' && !Array.isArray(rawObj)) {
-      for (const [key, val] of Object.entries(rawObj)) {
-        if (Array.isArray(val)) {
-          fields.push({
-            key,
-            kind: 'list',
-            items: val.map((item) => formatFrontmatterValue(item)),
-          })
-        } else {
-          fields.push({
-            key,
-            kind: 'scalar',
-            value: formatFrontmatterValue(val),
-          })
+    try {
+      const rawObj = doc.toJS() as Record<string, unknown>
+      const fields: FrontmatterField[] = []
+      if (rawObj && typeof rawObj === 'object' && !Array.isArray(rawObj)) {
+        for (const [key, val] of Object.entries(rawObj)) {
+          if (Array.isArray(val)) {
+            fields.push({
+              key,
+              kind: 'list',
+              items: val.map((item) => formatFrontmatterValue(item)),
+            })
+          } else {
+            fields.push({
+              key,
+              kind: 'scalar',
+              value: formatFrontmatterValue(val),
+            })
+          }
         }
       }
+      return { kind: 'valid', blockFrom, blockTo, bodyStart, rawBlock, fields }
+    } catch (err) {
+      invalidError = err instanceof Error ? err.message : 'Invalid YAML frontmatter.'
     }
-    return { kind: 'valid', blockFrom, blockTo, bodyStart, rawBlock, fields }
   }
 
   return {
@@ -156,6 +178,6 @@ export function parseFrontmatter(text: string): FrontmatterParseResult {
     blockTo,
     bodyStart,
     rawBlock,
-    error: doc.errors[0]?.message ?? 'Frontmatter must be a YAML mapping.',
+    error: invalidError,
   }
 }

@@ -152,6 +152,43 @@ import {
     { kind: 'link', label: 'Sets', href: 'topics/sets.md' },
     { kind: 'text', text: ' carefully' },
   ])
+
+  // Parenthesized and angle-bracketed targets
+  assert.deepEqual(parseFrontmatterLink('[X](a(b).md)'), {
+    label: 'X',
+    href: 'a(b).md',
+  })
+  assert.deepEqual(parseFrontmatterInlineSegments('First read [X](a(b).md) now'), [
+    { kind: 'text', text: 'First read ' },
+    { kind: 'link', label: 'X', href: 'a(b).md' },
+    { kind: 'text', text: ' now' },
+  ])
+  assert.deepEqual(parseFrontmatterLink('[X](<a (b).md>)'), {
+    label: 'X',
+    href: 'a (b).md',
+  })
+}
+
+// 9. Empty frontmatter (---\n---\n) -> invalid
+{
+  const emptyFm = '---\n---\n\n# Body'
+  const res = parseFrontmatter(emptyFm)
+  assert.equal(res.kind, 'invalid')
+  assert.equal(emptyFm.slice(res.bodyStart), '\n# Body')
+}
+
+// 10. Excessive alias count in doc.toJS() -> invalid instead of throwing
+{
+  const aliases = Array.from({ length: 120 }, (_, i) => `  - *base`).join('\n')
+  const doc = [
+    '---',
+    'base: &base value',
+    'items:',
+    aliases,
+    '---',
+  ].join('\n')
+  const res = parseFrontmatter(doc)
+  assert.equal(res.kind, 'invalid')
 }
 
 console.log('Frontmatter unit checks passed')

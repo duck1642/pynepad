@@ -9,6 +9,7 @@ import {
   resolveCodeLanguage,
   wordWrapExtension,
 } from './editorCore'
+import { parseFrontmatter } from './frontmatter'
 
 export { lineNumbersExtension, wordWrapExtension }
 
@@ -147,9 +148,11 @@ const HEADING_NODE_LEVELS: Record<string, 1 | 2 | 3> = {
 function buildHeadingGutterClasses(state: EditorState): RangeSet<GutterMarker> {
   const builder = new RangeSetBuilder<GutterMarker>()
   const tree = syntaxTree(state)
+  const fm = parseFrontmatter(state.doc.toString())
   let lastLineFrom = -1
   tree.iterate({
     enter(node) {
+      if (fm.kind !== 'none' && node.to <= fm.blockTo) return false
       const level = HEADING_NODE_LEVELS[node.name]
       if (!level) return
       const firstLine = state.doc.lineAt(node.from).number

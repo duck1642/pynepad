@@ -18,6 +18,12 @@ import {
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { icons } from './icons'
+import {
+  parseFrontmatter,
+  parseFrontmatterInlineSegments,
+  type FrontmatterField,
+  type FrontmatterValue,
+} from './frontmatter'
 
 export type LivePreviewOptions = {
   resolveImageSrc: (src: string) => string | null
@@ -32,6 +38,17 @@ const TREE_GROWTH_THRESHOLD = 8192
 const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
 const toggleCodeWrapEffect = StateEffect.define<number>()
+const toggleFrontmatterRawEffect = StateEffect.define<null>()
+
+const frontmatterRawOpenField = StateField.define<boolean>({
+  create: () => false,
+  update(open, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(toggleFrontmatterRawEffect)) return !open
+    }
+    return open
+  },
+})
 
 const wrappedCodeBlocksField = StateField.define<Set<number>>({
   create: () => new Set<number>(),
@@ -515,6 +532,186 @@ class TableBlockWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+class FrontmatterCardWidget extends WidgetType {
+  constructor(
+    readonly rawBlock: string,
+    readonly fields: FrontmatterField[],
+    readonly options: LivePreviewOptions,
+  ) {
+    super()
+  }
+
+  eq(other: FrontmatterCardWidget): boolean {
+    return other.rawBlock === this.rawBlock
+  }
+
+  private createValueNode(val: FrontmatterValue): HTMLElement {
+    if (val.kind === 'null' || val.kind === 'empty') {
+      const span = document.createElement('span')
+      span.className = 'cm-lp-fm-muted'
+      span.textContent = val.kind === 'null' ? 'null' : '""'
+      return span
+    }
+    const item = document.createElement('span')
+    item.className = 'cm-lp-fm-item'
+    for (const seg of parseFrontmatterInlineSegments(val.text)) {
+      if (seg.kind === 'text') {
+        const span = document.createElement('span')
+        span.className = 'cm-lp-fm-text'
+        span.textContent = seg.text
+        item.appendChild(span)
+        continue
+      }
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'cm-lp-fm-link'
+      btn.textContent = seg.label
+      btn.title = `${seg.href} (Ctrl+Click to open)`
+      btn.addEventListener('mousedown', (event) => {
+        if (event.button === 1 || ((event.ctrlKey || event.metaKey) && event.button === 0)) {
+          event.preventDefault()
+        }
+        event.stopPropagation()
+      })
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation()
+        if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+          event.preventDefault()
+          this.options.onOpenLink(seg.href, { newTab: event.shiftKey })
+        }
+      })
+      btn.addEventListener('auxclick', (event) => {
+        if (event.button !== 1) return
+        event.preventDefault()
+        event.stopPropagation()
+        this.options.onOpenLink(seg.href, { newTab: true })
+      })
+      item.appendChild(btn)
+    }
+    return item
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const card = document.createElement('div')
+    card.className = 'cm-lp-fm-card'
+
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'cm-lp-fm-toggle'
+    toggle.textContent = 'frontmatter'
+    toggle.title = 'Edit raw YAML'
+    toggle.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    toggle.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const fm = parseFrontmatter(view.state.doc.toString())
+      if (
+        fm.kind !== 'none' &&
+        view.state.selection.ranges.some((range) => range.from <= fm.blockTo && range.to >= fm.blockFrom)
+      ) {
+        const safePos = Math.min(fm.bodyStart, view.state.doc.length)
+        view.dispatch({
+          effects: toggleFrontmatterRawEffect.of(null),
+          selection: EditorSelection.cursor(safePos),
+        })
+        return
+      }
+      view.dispatch({ effects: toggleFrontmatterRawEffect.of(null) })
+    })
+    card.appendChild(toggle)
+
+    const grid = document.createElement('div')
+    grid.className = 'cm-lp-fm-grid'
+    for (const field of this.fields) {
+      const keyEl = document.createElement('div')
+      keyEl.className = 'cm-lp-fm-key'
+      keyEl.textContent = field.key
+
+      const valEl = document.createElement('div')
+      valEl.className = field.kind === 'list' ? 'cm-lp-fm-val cm-lp-fm-list' : 'cm-lp-fm-val'
+      if (field.kind === 'scalar') {
+        valEl.appendChild(this.createValueNode(field.value))
+      } else if (field.items.length === 0) {
+        const emptyList = document.createElement('span')
+        emptyList.className = 'cm-lp-fm-muted'
+        emptyList.textContent = '[]'
+        valEl.appendChild(emptyList)
+      } else {
+        for (const item of field.items) {
+          valEl.appendChild(this.createValueNode(item))
+        }
+      }
+      grid.append(keyEl, valEl)
+    }
+    card.appendChild(grid)
+    return card
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+class FrontmatterRawBarWidget extends WidgetType {
+  eq(): boolean { return true }
+
+  toDOM(view: EditorView): HTMLElement {
+    const bar = document.createElement('div')
+    bar.className = 'cm-lp-fm-raw-bar'
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'cm-lp-fm-toggle'
+    toggle.textContent = 'frontmatter'
+    toggle.title = 'Show formatted frontmatter'
+    toggle.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    toggle.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const fm = parseFrontmatter(view.state.doc.toString())
+      if (
+        fm.kind !== 'none' &&
+        view.state.selection.ranges.some((range) => range.from <= fm.blockTo && range.to >= fm.blockFrom)
+      ) {
+        const safePos = Math.min(fm.bodyStart, view.state.doc.length)
+        view.dispatch({
+          effects: toggleFrontmatterRawEffect.of(null),
+          selection: EditorSelection.cursor(safePos),
+        })
+        return
+      }
+      view.dispatch({ effects: toggleFrontmatterRawEffect.of(null) })
+    })
+    bar.appendChild(toggle)
+    return bar
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+class FrontmatterInvalidWidget extends WidgetType {
+  constructor(readonly error: string) {
+    super()
+  }
+
+  eq(other: FrontmatterInvalidWidget): boolean {
+    return other.error === this.error
+  }
+
+  toDOM(): HTMLElement {
+    const banner = document.createElement('div')
+    banner.className = 'cm-lp-fm-invalid-banner'
+    banner.title = this.error
+    banner.textContent = 'Invalid YAML'
+    return banner
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
 const IMAGE_HEIGHT_CACHE = new Map<string, number>()
 
 class ImageWidget extends WidgetType {
@@ -774,6 +971,16 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
   const visibleFirstLine = state.doc.lineAt(visibleRanges[0].from).number
   const visibleLastLine = state.doc.lineAt(maxVisibleTo).number
   const seenNodes = new Set<string>()
+  const fm = parseFrontmatter(state.doc.toString())
+  const rawOpen = state.field(frontmatterRawOpenField, false)
+
+  if (fm.kind === 'invalid' || (fm.kind === 'valid' && rawOpen)) {
+    const fmFirst = Math.max(state.doc.lineAt(fm.blockFrom).number, visibleFirstLine)
+    const fmLast = Math.min(state.doc.lineAt(fm.blockTo).number, visibleLastLine)
+    for (let n = fmFirst; n <= fmLast; n++) {
+      ranges.push(Decoration.line({ class: 'cm-lp-fm-raw-line' }).range(state.doc.line(n).from))
+    }
+  }
 
   const addHideOrSyntax = (from: number, to: number, active: boolean) => {
     if (from >= to) return
@@ -786,6 +993,9 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
       to: rangeTo,
       enter(nodeRef) {
         const { name, from, to, node } = nodeRef
+        if (fm.kind !== 'none' && to <= fm.blockTo) {
+          return false
+        }
         const nodeKey = `${name}:${from}:${to}`
         if (seenNodes.has(nodeKey)) {
           if (name === 'FencedCode' && !isCursorInRange(state, from, to)) return false
@@ -1074,6 +1284,36 @@ function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean 
   return affected
 }
 
+function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreviewOptions): DecorationSet {
+  const fm = parseFrontmatter(state.doc.toString())
+  if (fm.kind === 'none') return Decoration.none
+  const rawOpen = state.field(frontmatterRawOpenField, false)
+  if (fm.kind === 'valid') {
+    if (!rawOpen) {
+      return Decoration.set([
+        Decoration.replace({
+          widget: new FrontmatterCardWidget(fm.rawBlock, fm.fields, options),
+          block: true,
+        }).range(fm.blockFrom, fm.blockTo),
+      ])
+    }
+    return Decoration.set([
+      Decoration.widget({
+        widget: new FrontmatterRawBarWidget(),
+        block: true,
+        side: -1,
+      }).range(fm.blockFrom),
+    ])
+  }
+  return Decoration.set([
+    Decoration.widget({
+      widget: new FrontmatterInvalidWidget(fm.error),
+      block: true,
+      side: -1,
+    }).range(fm.blockFrom),
+  ])
+}
+
 export function createLivePreviewExtensions(options: LivePreviewOptions): Extension[] {
   const inlinePlugin = ViewPlugin.fromClass(
     class {
@@ -1094,9 +1334,10 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         }
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
+        const fmToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleFrontmatterRawEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || wrapToggled || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || wrapToggled || fmToggled || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }
@@ -1124,6 +1365,17 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
       const mapped = deco.map(tr.changes)
       if (!changeAffectsTables(tr, deco)) return mapped
       return buildTableBlocks(tr.state)
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  })
+
+  const frontmatterBlocksField = StateField.define<DecorationSet>({
+    create: (state) => buildFrontmatterBlocks(state, options),
+    update(deco, tr) {
+      if (tr.docChanged || tr.effects.some((e) => e.is(toggleFrontmatterRawEffect))) {
+        return buildFrontmatterBlocks(tr.state, options)
+      }
+      return deco
     },
     provide: (field) => EditorView.decorations.from(field),
   })
@@ -1168,10 +1420,12 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
 
   return [
     previewFrozenField,
+    frontmatterRawOpenField,
     wrappedCodeBlocksField,
     freezeMousePlugin,
     treeProgressPlugin,
     inlinePlugin,
+    frontmatterBlocksField,
     imageBlocksField,
     tableBlocksField,
     linkClickHandlers,

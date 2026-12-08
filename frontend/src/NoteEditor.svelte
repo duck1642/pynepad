@@ -10,6 +10,7 @@
   import { buildBreadcrumb, isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import { FileSession } from './fileSession.svelte'
   import { createLivePreviewExtensions } from './livePreview'
+  import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import {
     createMarkdownEditorExtensions,
     highlightCodeElement,
@@ -220,8 +221,11 @@
     const positions: number[] = []
     // Use the same parser as Read so both modes agree on where a heading starts.
     // CodeMirror positions count normalized line breaks as one character.
-    const tokens = markdownParser.lexer(view.state.doc.toString())
-    let offset = 0
+    const docText = view.state.doc.toString()
+    const fm = parseFrontmatter(docText)
+    const body = fm.kind === 'none' ? docText : docText.slice(fm.bodyStart)
+    const tokens = markdownParser.lexer(body)
+    let offset = fm.kind === 'none' ? 0 : fm.bodyStart
     for (const token of tokens) {
       if (token.type === 'heading') {
         const template = document.createElement('template')
@@ -289,8 +293,10 @@
   }
 
   function renderMarkdown(content: string, note: string | null, endpoint: string): string {
+    const fm = parseFrontmatter(content)
+    const body = fm.kind === 'none' ? content : content.slice(fm.bodyStart)
     const template = document.createElement('template')
-    template.innerHTML = DOMPurify.sanitize(markdownParser.parse(content, { async: false }))
+    template.innerHTML = DOMPurify.sanitize(markdownParser.parse(body, { async: false }))
     const headings = new Map<string, number>()
     const usedIds = new Set<string>()
     for (const heading of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
@@ -349,6 +355,77 @@
       wrap.className = 'read-table-wrap'
       table.parentNode?.insertBefore(wrap, table)
       wrap.appendChild(table)
+    }
+    if (fm.kind === 'valid') {
+      const card = document.createElement('div')
+      card.className = 'read-fm-card'
+      const label = document.createElement('span')
+      label.className = 'read-fm-label'
+      label.textContent = 'frontmatter'
+      card.appendChild(label)
+
+      const grid = document.createElement('div')
+      grid.className = 'read-fm-grid'
+      const createReadValue = (val: FrontmatterValue): HTMLElement => {
+        if (val.kind === 'null' || val.kind === 'empty') {
+          const span = document.createElement('span')
+          span.className = 'read-fm-muted'
+          span.textContent = val.kind === 'null' ? 'null' : '""'
+          return span
+        }
+        const item = document.createElement('span')
+        item.className = 'read-fm-item'
+        for (const seg of parseFrontmatterInlineSegments(val.text)) {
+          if (seg.kind === 'text') {
+            const span = document.createElement('span')
+            span.className = 'read-fm-text'
+            span.textContent = seg.text
+            item.appendChild(span)
+            continue
+          }
+          const link = document.createElement('a')
+          link.className = 'read-fm-link'
+          link.href = seg.href
+          link.title = seg.href
+          link.textContent = seg.label
+          item.appendChild(link)
+        }
+        return item
+      }
+      for (const field of fm.fields) {
+        const keyEl = document.createElement('div')
+        keyEl.className = 'read-fm-key'
+        keyEl.textContent = field.key
+        const valEl = document.createElement('div')
+        valEl.className = field.kind === 'list' ? 'read-fm-val read-fm-list' : 'read-fm-val'
+        if (field.kind === 'scalar') {
+          valEl.appendChild(createReadValue(field.value))
+        } else if (field.items.length === 0) {
+          const emptyList = document.createElement('span')
+          emptyList.className = 'read-fm-muted'
+          emptyList.textContent = '[]'
+          valEl.appendChild(emptyList)
+        } else {
+          for (const item of field.items) {
+            valEl.appendChild(createReadValue(item))
+          }
+        }
+        grid.append(keyEl, valEl)
+      }
+      card.appendChild(grid)
+      template.content.prepend(card)
+    } else if (fm.kind === 'invalid') {
+      const invalidBox = document.createElement('div')
+      invalidBox.className = 'read-fm-invalid'
+      const notice = document.createElement('div')
+      notice.className = 'read-fm-invalid-banner'
+      notice.textContent = 'Invalid YAML'
+      notice.title = fm.error
+      const pre = document.createElement('pre')
+      pre.className = 'read-fm-raw'
+      pre.textContent = fm.rawBlock
+      invalidBox.append(notice, pre)
+      template.content.prepend(invalidBox)
     }
     return template.innerHTML
   }

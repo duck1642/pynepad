@@ -13,7 +13,7 @@
   let paths = $state<string[]>([])
   let openKeys = $derived(new Set(openPaths.map(normalizePath)))
   let unopened = $derived(paths.filter((path) => !openKeys.has(normalizePath(path))))
-  let dialog: HTMLDialogElement
+  let dialog = $state<HTMLDialogElement>()
   let draft = $state<RecoveryDraft | null>(null)
   let busy = $state(false)
   let message = $state('')
@@ -27,6 +27,10 @@
       if (current && open === openPaths) paths = result
     }).catch(console.error)
     return () => { current = false }
+  })
+
+  $effect(() => {
+    if (unopened.length === 0 && dialog?.open) dialog.close()
   })
 
   async function preview(path: string) {
@@ -71,7 +75,7 @@
 {#if unopened.length}
   <div class="workspace-notice-banner">
     <span>Recover unsaved changes</span>
-    <button onclick={() => { draft = null; message = ''; dialog.showModal() }}>Review drafts ({unopened.length})</button>
+    <button onclick={() => { draft = null; message = ''; dialog?.showModal() }}>Review drafts ({unopened.length})</button>
   </div>
 {/if}
 

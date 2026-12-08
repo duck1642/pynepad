@@ -46,11 +46,14 @@ export function layoutFromSession(
   pathKey: (path: string) => string,
 ): SplitLayoutState {
   const tabsByPath = new Map(tabs.map((tab) => [pathKey(tab.path), tab]))
+  const assignedKeys = new Set<string>()
   const restoredPane = (paneId: PaneId) => {
     const paneSession = session.panes[paneId]
     const paneTabs = paneSession.paths.flatMap((path) => {
       const tab = tabsByPath.get(pathKey(path))
-      return tab ? [tab] : []
+      if (!tab || assignedKeys.has(tab.key)) return []
+      assignedKeys.add(tab.key)
+      return [tab]
     })
     const activeTab = paneSession.activePath
       ? tabsByPath.get(pathKey(paneSession.activePath))

@@ -112,6 +112,10 @@ def _validate_session(value: object) -> WorkspaceSession:
         "left": _validate_pane(raw_panes["left"], name="session.panes.left"),
         "right": _validate_pane(raw_panes["right"], name="session.panes.right"),
     }
+    left_paths = {_path_identity(path) for path in panes["left"]["paths"]}
+    if any(_path_identity(path) in left_paths for path in panes["right"]["paths"]):
+        raise ValueError("session.panes must not share paths")
+
     split_open = session["splitOpen"]
     if not isinstance(split_open, bool):
         raise TypeError("session.splitOpen must be a boolean")

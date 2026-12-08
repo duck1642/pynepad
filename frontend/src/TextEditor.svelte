@@ -261,7 +261,7 @@
     return session.dirty && session.path ? { path: session.path, content: session.text } : null
   }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
-  export function discardForClose(): Promise<void> { return session.discardForClose() }
+  export function discardForClose(): Promise<boolean> { return session.discardForClose() }
   export function relocatePath(newPath: string) { session.relocate(newPath) }
   export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
 </script>
@@ -300,6 +300,8 @@
           {#if session.draftRecovery.reason === 'version-mismatch'}
             <span>A recovery draft is available. The file on disk has changed.</span>
             <button disabled={freezeEditors} onclick={() => void session.restoreDraft()}>Open draft</button>
+          {:else}
+            <span>The recovery draft could not be removed. Retry discarding it to continue editing.</span>
           {/if}
           <button disabled={freezeEditors} onclick={() => void session.discardRecoveryDraft()}>Discard draft</button>
         </div>

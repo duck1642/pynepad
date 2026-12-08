@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
 try {
   const { FileSession } = await server.ssrLoadModule('/src/fileSession.svelte.ts')
+  const { layoutFromSession } = await server.ssrLoadModule('/src/sessionLayout.ts')
   const { createBaseEditorExtensions, replaceEditorDocument, resolveLanguageByFilename } = await server.ssrLoadModule('/src/editorCore.ts')
 
   // 1. resolveLanguageByFilename handles uppercase extensions, CMakeLists.txt, and plain text.
@@ -42,10 +43,11 @@ try {
   assert.equal(await pendingClose, false)
   assert.equal(session.prompt, false)
 
-  // 3. FileSession persists debounced drafts and restores matching versions as unsaved text.
+  // 3. The first edit is persisted immediately, with both trailing and periodic updates.
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
   const persistedDrafts = []
   const removedDrafts = []
+  let failCloseDiscard = false
   let currentDisk = { path: 'draft.txt', content: 'seed', version: '1', has_bom: false }
   let releaseSave
   const saveGate = new Promise((resolve) => { releaseSave = resolve })
@@ -55,7 +57,10 @@ try {
     draftId: 'workspace-id',
     getDraft: async () => null,
     saveDraft: async (...args) => { persistedDrafts.push(args) },
-    discardDraft: async (_id, path) => { removedDrafts.push(path) },
+    discardDraft: async (_id, path) => {
+      if (failCloseDiscard) throw new Error('temporary draft store failure')
+      removedDrafts.push(path)
+    },
     read: async () => ({ ok: true, file: { ...currentDisk } }),
     save: async (path, content, expectedVersion, hasBom) => {
       await saveGate
@@ -69,8 +74,23 @@ try {
   draftSession.start()
   await draftSession.waitForLoad()
   draftSession.onEditorTextChange('first draft')
-  await delay(650)
+  await delay(0)
   assert.deepEqual(persistedDrafts, [['workspace-id', 'draft.txt', 'first draft', '1']])
+
+  draftSession.onEditorTextChange('after a pause')
+  await delay(0)
+  assert.equal(persistedDrafts.length, 1)
+  await delay(650)
+  assert.equal(persistedDrafts.at(-1)[2], 'after a pause')
+
+  const beforeTyping = persistedDrafts.length
+  for (let index = 0; index < 10; index++) {
+    draftSession.onEditorTextChange(`typing ${index}`)
+    await delay(250)
+  }
+  assert.ok(persistedDrafts.length > beforeTyping, 'Continuous typing must flush before the debounce expires.')
+  await delay(650)
+  assert.equal(persistedDrafts.at(-1)[2], 'typing 9')
 
   const inFlightSave = draftSession.save()
   draftSession.onEditorTextChange('newer draft')
@@ -80,8 +100,39 @@ try {
   assert.deepEqual(persistedDrafts.at(-1), ['workspace-id', 'draft.txt', 'newer draft', '2'])
   assert.equal(await draftSession.save(), true)
   assert.deepEqual(removedDrafts, ['draft.txt'])
+  draftSession.onEditorTextChange('keep if discard fails')
+  failCloseDiscard = true
+  const consoleError = console.error
+  console.error = () => {}
+  try {
+    assert.equal(await draftSession.discardForClose(), false)
+  } finally {
+    console.error = consoleError
+  }
+  assert.equal(draftSession.text, 'keep if discard fails')
+  assert.equal(draftSession.dirty, true)
+  assert.notEqual(draftSession.draftError, '')
+  failCloseDiscard = false
+  assert.equal(await draftSession.discardForClose(), true)
+  const writesBeforeDispose = persistedDrafts.length
   draftSession.dispose()
+  await delay(0)
+  assert.equal(persistedDrafts.length, writesBeforeDispose, 'Closing must not recreate a discarded draft.')
 
+  const restoredLayout = layoutFromSession({
+    panes: {
+      left: { paths: ['shared.md'], activePath: 'shared.md' },
+      right: { paths: ['SHARED.md', 'other.md'], activePath: 'SHARED.md' },
+    },
+    splitOpen: true,
+    focusedPane: 'right',
+  }, [{ key: 'shared', path: 'shared.md' }, { key: 'other', path: 'other.md' }], (path) => path.toLowerCase())
+  assert.deepEqual(restoredLayout.panes, {
+    left: { tabKeys: ['shared'], activeKey: 'shared' },
+    right: { tabKeys: ['other'], activeKey: 'other' },
+  })
+
+  // Matching drafts restore as unsaved text without triggering autosave.
   let autosaveCalls = 0
   const restoredSession = new FileSession({
     initialPath: 'restored.txt',
@@ -153,7 +204,7 @@ try {
   assert.equal(mismatchSession.conflict, true)
   assert.equal(await mismatchSession.save('current'), true)
   assert.equal(mismatchSaveExpected, 'current')
-  assert.deepEqual(removedDrafts, ['draft.txt', 'changed.txt'])
+  assert.deepEqual(removedDrafts, ['draft.txt', 'draft.txt', 'changed.txt'])
   mismatchSession.dispose()
 
   // 5. replaceEditorDocument('reload') clears undo history while preserving clamped line/column selection and scroll.

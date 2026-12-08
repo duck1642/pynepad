@@ -46,7 +46,7 @@
     hasUnsavedWork: () => boolean
     getDirtySnapshot?: () => SearchSnapshot | null
     closeStatus: () => EditorStatus
-    discardForClose: () => Promise<void>
+    discardForClose: () => Promise<boolean>
     relocatePath: (newPath: string) => void
     reloadAfterMove: (expectedContent?: string) => Promise<void>
     jumpToHeading?: (id: string) => void
@@ -1024,6 +1024,7 @@
     bulkCancelRequested = false
     const inFlight = targets.filter((tab) => editors[tab.key]?.closeStatus().saving)
     bulkClose = inFlight.length ? { paths: [], error: '', busy: true, cancelable: true } : null
+    let discardedTabs: DocumentTab[] = []
     try {
       await Promise.all(inFlight.map((tab) => editors[tab.key]?.waitForSave()))
       if (bulkCancelRequested) return false
@@ -1061,9 +1062,19 @@
             choice = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve })
             continue
           }
-          await Promise.all(targets.map((tab) => editors[tab.key]?.discardForClose()))
+          const results = await Promise.all(dirtyTabs.map((tab) => editors[tab.key]?.discardForClose() ?? false))
+          discardedTabs = dirtyTabs.filter((_, index) => results[index])
           if (bulkCancelRequested) return false
-          break
+          if (results.every(Boolean)) break
+          for (const tab of discardedTabs) editors[tab.key]?.resumeAfterFailedClose()
+          discardedTabs = []
+          bulkClose = {
+            paths: dirtyTabs.map((tab) => tab.path),
+            error: 'Some recovery drafts could not be discarded. Open tabs were kept.',
+            busy: false,
+            cancelable: true,
+          }
+          choice = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve })
         }
         if (choice === 'cancel') return false
       } else bulkClose = null
@@ -1087,8 +1098,10 @@
       const keysToRemove = new Set(targetKeys)
       if (options.closeSettings) keysToRemove.add(settingsTabKey)
       splitLayout = removeTabs(splitLayout, keysToRemove, options.nextActiveKey)
+      discardedTabs = []
       return true
     } finally {
+      for (const tab of discardedTabs) editors[tab.key]?.resumeAfterFailedClose()
       bulkCloseChoice = undefined
       bulkCancelRequested = false
       bulkClose = null
@@ -2047,8 +2060,10 @@
         deletePrompt = null
 
         const removedKeys = new Set(affectedTabs.map((tab) => tab.key))
+        const syncErrors: string[] = []
         if (removedKeys.size > 0) {
-          await Promise.all(affectedTabs.map((tab) => editors[tab.key]?.discardForClose()))
+          const results = await Promise.all(affectedTabs.map((tab) => editors[tab.key]?.discardForClose() ?? true))
+          if (!results.every(Boolean)) syncErrors.push('Some recovery drafts could not be discarded.')
           const remainingTabs = noteTabs.filter((tab) => !removedKeys.has(tab.key))
           noteTabs = remainingTabs
           for (const key of removedKeys) {
@@ -2065,7 +2080,6 @@
           creationFolderInput = '.'
         }
 
-        const syncErrors: string[] = []
         if (!(await updateOpenNotes(noteTabs, id))) {
           syncErrors.push('Could not update the open file list.')
         }

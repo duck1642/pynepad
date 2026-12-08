@@ -1,6 +1,9 @@
 import type { DocumentLoadReason } from './editorCore'
 import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from './sharedTypes'
 
+const draftDebounceMs = 600
+const draftFlushIntervalMs = 2000
+
 export type DraftRecoveryState =
   | { status: 'none' }
   | { status: 'available'; reason: 'version-mismatch' | 'discard-failed'; draft: RecoveryDraft }
@@ -55,6 +58,7 @@ export class FileSession {
   private externalTimer: ReturnType<typeof setTimeout> | undefined
   private saveTimer: ReturnType<typeof setTimeout> | undefined
   private draftTimer: ReturnType<typeof setTimeout> | undefined
+  private draftFlushTimer: ReturnType<typeof setTimeout> | undefined
   private savePromise: Promise<boolean> | undefined
   private draftOperation: Promise<void> = Promise.resolve()
   private draftRevision = 0
@@ -102,7 +106,7 @@ export class FileSession {
     this.disposed = true
     this.operation += 1
     clearTimeout(this.saveTimer)
-    clearTimeout(this.draftTimer)
+    this.clearDraftTimers()
     clearTimeout(this.externalTimer)
     if (this.dirty && !this.discardedCurrentContent && this.path) {
       void this.queueDraftSave(this.path, this.text, this.version)
@@ -116,12 +120,13 @@ export class FileSession {
   onEditorTextChange(nextText: string) {
     if (this.draftRecoveryPending || this.draftRecovery.status === 'available') return
     const changed = this.text !== nextText
+    const wasDirty = this.dirty
     this.text = nextText
     this.message = ''
     if (changed) {
       this.discardedCurrentContent = false
       this.restoredWithoutEdit = false
-      if (this.dirty) this.scheduleDraftSave()
+      if (this.dirty) this.scheduleDraftSave(!wasDirty)
       else if (this.path) {
         void this.clearDraft(this.path).then((cleared) => {
           if (cleared && this.draftRecovery.status === 'restored') this.draftRecovery = { status: 'none' }
@@ -181,13 +186,7 @@ export class FileSession {
     this.prompt = false
     this.chooseClose = undefined
     if (choice === 'cancel') return false
-    if (choice === 'discard') {
-      clearTimeout(this.saveTimer)
-      if (this.path && !(await this.clearDraft(this.path))) return false
-      this.discardedCurrentContent = true
-      this.draftRecovery = { status: 'none' }
-      return true
-    }
+    if (choice === 'discard') return this.discardForClose()
     return await this.save() && this.text === this.savedText
   }
 
@@ -200,6 +199,10 @@ export class FileSession {
   }
 
   resumeAfterFailedClose() {
+    if (this.discardedCurrentContent && this.dirty) {
+      this.discardedCurrentContent = false
+      this.scheduleDraftSave(true)
+    }
     this.scheduleSave()
   }
 
@@ -273,7 +276,7 @@ export class FileSession {
         if (this.text === this.savedText) {
           if (await this.clearDraft(currentPath)) this.draftRecovery = { status: 'none' }
         } else {
-          clearTimeout(this.draftTimer)
+          this.clearDraftTimers()
           void this.queueDraftSave(currentPath, this.text, result.version)
           if (this.draftRecovery.status === 'restored') {
             this.draftRecovery = {
@@ -318,19 +321,24 @@ export class FileSession {
     return { dirty: this.dirty, saving: this.saving, conflict: this.conflict }
   }
 
-  async discardForClose(): Promise<void> {
+  async discardForClose(): Promise<boolean> {
     clearTimeout(this.saveTimer)
     if (this.savePromise) await this.savePromise
     clearTimeout(this.saveTimer)
     if (this.dirty && this.path) {
+      if (!(await this.clearDraft(this.path))) {
+        this.scheduleDraftSave()
+        return false
+      }
       this.discardedCurrentContent = true
-      if (await this.clearDraft(this.path)) this.draftRecovery = { status: 'none' }
+      this.draftRecovery = { status: 'none' }
     }
+    return true
   }
 
   relocate(newPath: string): void {
     clearTimeout(this.saveTimer)
-    clearTimeout(this.draftTimer)
+    this.clearDraftTimers()
     clearTimeout(this.externalTimer)
     const previousPath = this.path
     if (this.dirty && previousPath) void this.queueDraftSave(previousPath, this.text, this.version)
@@ -502,7 +510,7 @@ export class FileSession {
     const recovery = this.draftRecovery
     if (recovery.status === 'none') return
     if (this.savePromise) await this.savePromise
-    clearTimeout(this.draftTimer)
+    this.clearDraftTimers()
     this.draftRevision += 1
     if (!(await this.discardStoredDraft(recovery.draft.path))) return
     this.draftRecovery = { status: 'none' }
@@ -569,16 +577,28 @@ export class FileSession {
     }
   }
 
-  private scheduleDraftSave(): void {
+  private clearDraftTimers(): void {
     clearTimeout(this.draftTimer)
+    clearTimeout(this.draftFlushTimer)
+    this.draftFlushTimer = undefined
+  }
+
+  private scheduleDraftSave(immediate = false): void {
     const path = this.path
     if (!path || !this.dirty || this.draftRecoveryPending || !this.options.saveDraft || !this.options.draftId || this.draftRecovery.status === 'available') return
-    this.draftRevision += 1
-    this.draftTimer = setTimeout(() => {
+    const flush = () => {
+      this.clearDraftTimers()
       if (this.path === path && this.dirty && this.draftRecovery.status !== 'available') {
         void this.queueDraftSave(path, this.text, this.version)
       }
-    }, 600)
+    }
+    if (immediate) {
+      flush()
+      return
+    }
+    clearTimeout(this.draftTimer)
+    this.draftTimer = setTimeout(flush, draftDebounceMs)
+    this.draftFlushTimer ??= setTimeout(flush, draftFlushIntervalMs)
   }
 
   private queueDraftSave(path: string, text: string, version: string): Promise<boolean> {
@@ -594,7 +614,7 @@ export class FileSession {
   }
 
   private async clearDraft(path: string): Promise<boolean> {
-    clearTimeout(this.draftTimer)
+    this.clearDraftTimers()
     this.draftRevision += 1
     return await this.discardStoredDraft(path)
   }

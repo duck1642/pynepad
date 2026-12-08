@@ -1,5 +1,6 @@
 """Tests for persistent workspace sessions and editor drafts."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -87,6 +88,29 @@ class RecoveryStorageTests(unittest.TestCase):
         session_file.write_text("{broken", encoding="utf-8")
 
         self.assertIsNone(load_session(self.data_dir, self.workspace))
+
+    def test_session_rejects_paths_shared_between_panes(self) -> None:
+        original = self.session()
+        save_session(self.data_dir, self.workspace, original)
+        session_file = next((self.data_dir / "sessions").glob("*.json"))
+        paths = ["Notes/first.md"]
+        if os.name == "nt":
+            paths.append("notes/FIRST.md")
+
+        original_content = session_file.read_text(encoding="utf-8")
+        for path in paths:
+            with self.subTest(path=path):
+                duplicate = self.session()
+                duplicate["panes"]["right"] = {"paths": [path], "activePath": path}
+                session_file.write_text(original_content, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "must not share paths"):
+                    save_session(self.data_dir, self.workspace, duplicate)
+                self.assertEqual(load_session(self.data_dir, self.workspace), original)
+
+                stored: dict[str, object] = json.loads(original_content)
+                stored["panes"] = duplicate["panes"]
+                session_file.write_text(json.dumps(stored), encoding="utf-8")
+                self.assertIsNone(load_session(self.data_dir, self.workspace))
 
     def test_failed_session_replacement_preserves_previous_file(self) -> None:
         original = self.session()

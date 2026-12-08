@@ -44,12 +44,15 @@ const net = require('node:net');
         ['w-test', {
           panes: {
             left: { paths: ['alpha.md', 'helper.py', 'missing.md', 'beta.md'], activePath: 'beta.md' },
-            right: { paths: ['gamma.md'], activePath: 'gamma.md' },
+            right: { paths: ['alpha.md', 'gamma.md'], activePath: 'alpha.md' },
           },
           splitOpen: true,
           focusedPane: 'right',
           splitRatio: 0.67,
         }],
+      ]);
+      const drafts = new Map([
+        ['orphan.md', { path: 'orphan.md', text: 'unsaved orphan', version: '1' }],
       ]);
       const directories = [
         { name: 'alpha.md', is_directory: false, modified_time: null },
@@ -61,6 +64,8 @@ const net = require('node:net');
       window.sessionSaveCalls = [];
       window.helperReadCount = 0;
       window.didFinishClose = false;
+      window.failDraftDiscard = false;
+      window.draftWrites = [];
       const snap = (id) => ({
         workspace_id: id,
         revision: ++revision,
@@ -107,6 +112,16 @@ const net = require('node:net');
             window.sessionSaveCalls.push({ id, session: saved });
             sessions.set(id, saved);
           },
+          get_draft: async (id, notePath) => id === 'w-test' ? drafts.get(notePath) ?? null : null,
+          list_draft_paths: async (id) => id === 'w-test' ? [...drafts.keys()] : [],
+          save_draft: async (_id, notePath, text, version) => {
+            drafts.set(notePath, { path: notePath, text, version });
+            window.draftWrites.push(notePath);
+          },
+          discard_draft: async (_id, notePath) => {
+            if (window.failDraftDiscard && notePath === 'alpha.md') throw Error('Draft could not be removed');
+            drafts.delete(notePath);
+          },
           finish_close: async () => { window.didFinishClose = true; },
           read_note: async (_id, notePath) => {
             const entry = notes.get(notePath);
@@ -142,6 +157,13 @@ const net = require('node:net');
     assert.equal(await page.getByRole('separator', { name: 'Resize split view' }).getAttribute('aria-valuenow'), '67');
     assert.equal(await page.evaluate(() => window.helperReadCount), 1, 'Text session preloads should be reused by the editor.');
 
+    await page.getByRole('button', { name: 'Review drafts (1)' }).click();
+    const recoveryDialog = page.locator('.recovery-dialog');
+    await recoveryDialog.getByRole('button', { name: 'orphan.md' }).click();
+    page.once('dialog', (dialog) => dialog.accept());
+    await recoveryDialog.getByRole('button', { name: 'Discard draft' }).click();
+    await recoveryDialog.waitFor({ state: 'hidden' });
+
     await page.locator('.status-bar').getByText('gamma.md', { exact: true }).waitFor();
     await leftTabs.filter({ hasText: 'alpha.md' }).click();
     await page.waitForFunction(() => window.sessionSaveCalls.some((call) => call.id === 'w-test'));
@@ -168,6 +190,12 @@ const net = require('node:net');
     await alphaEditor.click();
     await page.keyboard.press('Control+End');
     await page.keyboard.type('unsaved');
+    await page.waitForFunction(() => window.draftWrites.includes('alpha.md'));
+    const gammaEditor = page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="gamma.md"] .cm-content');
+    await gammaEditor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('also unsaved');
+    await page.waitForFunction(() => window.draftWrites.includes('gamma.md'));
     const savesBeforeCancel = await page.evaluate(() => window.sessionSaveCalls.length);
     await page.evaluate(() => window.pywebview.state.dispatchEvent(new CustomEvent('change', { detail: { key: 'close_request' } })));
     const closeDialog = page.locator('.bulk-close-dialog').filter({ hasText: 'Close open tabs?' });
@@ -182,6 +210,16 @@ const net = require('node:net');
 
     await page.evaluate(() => window.pywebview.state.dispatchEvent(new CustomEvent('change', { detail: { key: 'close_request' } })));
     await closeDialog.waitFor();
+    await page.evaluate(() => { window.failDraftDiscard = true; });
+    await closeDialog.getByRole('button', { name: 'Discard all' }).click();
+    await closeDialog.getByText('Some recovery drafts could not be discarded. Open tabs were kept.').waitFor();
+    assert.equal(await page.evaluate(() => window.didFinishClose), false);
+    assert.equal(await leftTabs.filter({ hasText: 'alpha.md' }).count(), 1);
+    assert.equal(await rightTabs.filter({ hasText: 'gamma.md' }).count(), 1);
+    const gammaDraft = await page.evaluate(() => window.pywebview.api.get_draft('w-test', 'gamma.md'));
+    assert.match(gammaDraft?.text ?? '', /also unsaved/);
+
+    await page.evaluate(() => { window.failDraftDiscard = false; });
     await closeDialog.getByRole('button', { name: 'Discard all' }).click();
     await page.waitForFunction(() => window.didFinishClose === true);
     const beforeTeardown = await page.evaluate(() => window.sessionSaveCalls.filter((call) => call.id === 'w-test').at(-1));

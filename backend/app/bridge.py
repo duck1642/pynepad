@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
+from backend.app import recovery
 from backend.app.settings import SETTINGS_PATH, load_settings, save_settings
 from backend.app.workspace import (
     load_workspace_settings,
@@ -86,10 +87,15 @@ class DeleteResult(TypedDict):
 class Bridge:
     """Expose backend operations to the frontend through PyWebView."""
 
-    def __init__(self, index_directory: Path | None = None) -> None:
+    def __init__(
+        self,
+        index_directory: Path | None = None,
+        recovery_directory: Path | None = None,
+    ) -> None:
         self._tree: FileTree | None = None
         self._index: WorkspaceIndex | None = None
         self._index_directory = index_directory
+        self._recovery_directory = recovery_directory or SETTINGS_PATH.parent
         self._lock = threading.RLock()
         self._window: Window | None = None
         self._signal_event = threading.Event()
@@ -543,6 +549,10 @@ class Bridge:
             tree = FileTree(
                 Path(workspace_root), self._tree_changed, self._note_changed,
                 notify_change=on_change,
+                internal_directories=(
+                    self._recovery_directory / "sessions",
+                    self._recovery_directory / "drafts",
+                ),
             )
             workspace_index: WorkspaceIndex | None = None
             try:
@@ -583,6 +593,16 @@ class Bridge:
     def get_tree(self, workspace_id: str) -> TreeSnapshot:
         with self._lock:
             return self._require_tree(workspace_id).snapshot()
+
+    def get_session(self, workspace_id: str) -> recovery.WorkspaceSession | None:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            return recovery.load_session(self._recovery_directory, root)
+
+    def save_session(self, workspace_id: str, session: object) -> None:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            recovery.save_session(self._recovery_directory, root, session)
 
     def _require_index(self, workspace_id: str) -> WorkspaceIndex:
         self._require_tree(workspace_id)
@@ -634,6 +654,27 @@ class Bridge:
     def read_text_file(self, workspace_id: str, path: str) -> TextFileReadResult:
         with self._lock:
             return read_text_file(self._require_tree(workspace_id).root, path)
+
+    def get_draft(self, workspace_id: str, path: str) -> recovery.RecoveryDraft | None:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            return recovery.load_draft(self._recovery_directory, root, path)
+
+    def list_draft_paths(self, workspace_id: str) -> list[str]:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            drafts = recovery.list_drafts(self._recovery_directory, root)
+        return sorted(draft["path"] for draft in drafts)
+
+    def save_draft(self, workspace_id: str, path: str, text: str, version: str) -> None:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            recovery.save_draft(self._recovery_directory, root, path, text, version)
+
+    def discard_draft(self, workspace_id: str, path: str) -> None:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            recovery.discard_draft(self._recovery_directory, root, path)
 
     @staticmethod
     def _link_plan_exclusion(tree: FileTree) -> Callable[[str, bool], bool]:

@@ -19,11 +19,13 @@
     LinkResult,
     LoadedFileSnapshot,
     PageWidthPreset,
+    RecoveryDraft,
     SearchSnapshot,
     SupportedDeletionMode,
     SurfaceMode,
     TextFileReadResult,
   } from './sharedTypes'
+  import type { WorkspaceSession } from './sessionLayout'
 
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './FileTreePanel.svelte'
 
@@ -98,6 +100,10 @@
     refresh_tree: (id: string, path: string | null) => Promise<TreeSnapshot>
     read_note: (id: string, path: string) => Promise<NoteSnapshot>
     read_text_file?: (id: string, path: string) => Promise<TextFileReadResult>
+    get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
+    list_draft_paths?: (id: string) => Promise<string[]>
+    save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>
+    discard_draft?: (id: string, path: string) => Promise<void>
     list_plan_notes: (id: string) => Promise<string[]>
     read_plan_notes: (id: string, paths: string[], start: number, maxBytes: number, maxNotes: number) => Promise<{ notes: NoteSnapshot[]; next_index: number }>
     plan_link_targets_batch: (id: string, source: string, destination: string, notes: { path: string; targets: string[] }[]) => Promise<(string | null)[][]>
@@ -114,6 +120,8 @@
     save_text_file?: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<LoadedFileSnapshot>
     set_open_files?: (id: string, paths: string[]) => Promise<void>
     set_open_notes?: (id: string, paths: string[]) => Promise<void>
+    get_session?: (id: string) => Promise<WorkspaceSession | null>
+    save_session?: (id: string, session: WorkspaceSession) => Promise<void>
     finish_close: () => Promise<void>
   }
   declare global {
@@ -134,6 +142,7 @@
   import { setFileIconColors } from './fileIconColors'
   import NoteEditor from './NoteEditor.svelte'
   import TextEditor from './TextEditor.svelte'
+  import DraftRecovery from './DraftRecovery.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
   import SettingsView from './SettingsView.svelte'
   import {
@@ -150,6 +159,7 @@
     type PaneId,
     type SplitLayoutState,
   } from './splitLayout'
+  import { layoutFromSession, sessionLayoutFromTabs } from './sessionLayout'
   import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './fileActions'
   import { planMoveLinks } from './markdownLinkPlan'
 
@@ -279,6 +289,9 @@
   let nextTabId = 0
   let deferredExternalCheck = false
   let tabMutationQueue: Promise<void> = Promise.resolve()
+  let sessionSaveQueue: Promise<void> = Promise.resolve()
+  let sessionPersistencePaused = $state(false)
+  let sessionReadyWorkspaceId = $state<string | null>(null)
   let tabsLocked = $state(false)
   let closeRequestActive = false
   let activeTab = $derived(noteTabs.find((tab) => tab.key === activeTabKey) ?? null)
@@ -422,9 +435,34 @@
       if (moving || closeRequestActive || tabsLocked) return
       closeRequestActive = true
       try {
-        const closed = await serializeTabAction(async () => await closeAllTabsInMutation())
-        if (closed) await window.pywebview?.api?.finish_close()
-      } finally { closeRequestActive = false }
+        await serializeTabAction(async () => {
+          const id = workspaceId
+          const session = id ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
+          sessionPersistencePaused = true
+          let closed = false
+          try {
+            closed = await closeAllTabsInMutation()
+            if (!closed) return
+            if (id && session) await writeSessionSnapshot(id, session)
+            try {
+              await window.pywebview?.api?.finish_close()
+            } catch (error) {
+              if (id) sessionReadyWorkspaceId = null
+              sessionPersistencePaused = false
+              setWorkspaceMessage('Could not close the application.', 'warning')
+              console.error(error)
+            }
+          } finally {
+            if (!closed) sessionPersistencePaused = false
+          }
+        })
+      } catch (error) {
+        sessionPersistencePaused = false
+        setWorkspaceMessage('Could not close the application.', 'warning')
+        console.error(error)
+      } finally {
+        closeRequestActive = false
+      }
     }
     function updateBridgeStatus() {
       const webview = window.pywebview
@@ -562,6 +600,37 @@
       return false
     }
   }
+
+  function queueSessionSave(id: string, session: WorkspaceSession): Promise<void> {
+    const api = window.pywebview?.api
+    const saveSession = api?.save_session
+    if (!api || !saveSession) return Promise.resolve()
+    const save = () => saveSession.call(api, id, session)
+    const pending = sessionSaveQueue.then(save)
+    sessionSaveQueue = pending.then(() => undefined, () => undefined)
+    return pending
+  }
+
+  async function writeSessionSnapshot(id: string, session: WorkspaceSession): Promise<void> {
+    if (id !== sessionReadyWorkspaceId || !window.pywebview?.api?.save_session) return
+    try {
+      await queueSessionSave(id, session)
+    } catch (error) {
+      if (id === workspaceId) setWorkspaceMessage('Could not save the workspace session layout.', 'warning')
+      console.error(error)
+    }
+  }
+
+  $effect(() => {
+    const id = workspaceId
+    if (!id || id !== sessionReadyWorkspaceId || sessionPersistencePaused) return
+    if (!window.pywebview?.api?.save_session) return
+    const session = sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio)
+    const timer = window.setTimeout(() => {
+      void writeSessionSnapshot(id, session)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  })
 
   function toggleEditorViewSetting(setting: keyof EditorViewSettings) {
     if (!activeDocumentKind) return
@@ -1351,13 +1420,119 @@
     const { x, y } = keyboardContextCoords(target)
     showContextMenu(x, y, label, buildItems(), target)
   }
+
+  type PreloadedSessionTab = {
+    path: string
+    kind: DocumentKind
+    initialSnapshot: LoadedFileSnapshot
+  }
+
+  async function preloadSessionTab(id: string, path: string): Promise<PreloadedSessionTab | null> {
+    const api = window.pywebview?.api
+    if (!api) return null
+    const kind = fileOpenKind(path)
+    if (kind === 'external') return null
+    try {
+      if (kind === 'markdown') {
+        const snapshot = await api.read_note(id, path)
+        return { path, kind, initialSnapshot: snapshot }
+      }
+      if (!api.read_text_file) return null
+      const result = await api.read_text_file(id, path)
+      if (!result.ok) return null
+      return {
+        path,
+        kind,
+        initialSnapshot: {
+          path: result.path,
+          content: result.content,
+          version: result.version,
+          has_bom: result.has_bom,
+        },
+      }
+    } catch {
+      return null
+    }
+  }
+
+  async function restoreWorkspaceSession(id: string): Promise<void> {
+    const api = window.pywebview?.api
+    if (!api?.get_session) return
+    try {
+      const session = await api.get_session(id)
+      sessionReadyWorkspaceId = id
+      if (!session) return
+
+      const paths = [...session.panes.left.paths, ...session.panes.right.paths]
+      const requested = [...new Map(paths.map((path) => [notePathKey(path), path])).values()]
+      const loaded: (PreloadedSessionTab | null)[] = []
+      for (let start = 0; start < requested.length; start += 4) {
+        const batch = requested.slice(start, start + 4)
+        loaded.push(...await Promise.all(batch.map((path) => preloadSessionTab(id, path))))
+      }
+
+      const tabs: DocumentTab[] = []
+      const snapshots: { key: string; snapshot: LoadedFileSnapshot }[] = []
+      for (const item of loaded) {
+        if (!item) continue
+        const key = `tab-${++nextTabId}`
+        tabs.push({ key, path: item.path, kind: item.kind })
+        snapshots.push({ key, snapshot: item.initialSnapshot })
+      }
+      if (tabs.length > 0 && !(await updateOpenNotes(tabs, id))) {
+        sessionReadyWorkspaceId = null
+        return
+      }
+      for (const { key, snapshot } of snapshots) pendingInitialSnapshots.set(key, snapshot)
+      noteTabs = tabs
+      let restoredLayout = layoutFromSession(session, tabs, notePathKey)
+      if (settingsTabOpen) {
+        const settingsPane: PaneId = restoredLayout.splitOpen
+          ? (findTabPane(splitLayout, settingsTabKey) ?? 'left')
+          : 'left'
+        const paneState = restoredLayout.panes[settingsPane]
+        restoredLayout = {
+          ...restoredLayout,
+          panes: {
+            ...restoredLayout.panes,
+            [settingsPane]: {
+              tabKeys: paneState.tabKeys.includes(settingsTabKey)
+                ? paneState.tabKeys
+                : [...paneState.tabKeys, settingsTabKey],
+              activeKey: paneState.activeKey ?? settingsTabKey,
+            },
+          },
+        }
+      }
+      splitLayout = restoredLayout
+      if (typeof session.splitRatio === 'number' && Number.isFinite(session.splitRatio)) {
+        splitRatio = Math.min(0.8, Math.max(0.2, session.splitRatio))
+      }
+    } catch (error) {
+      sessionReadyWorkspaceId = null
+      setWorkspaceMessage('Could not restore the workspace session layout.', 'warning')
+      console.error(error)
+    }
+  }
+
   async function selectWorkspace(path: string) {
     return serializeTabAction(async () => {
       const api = window.pywebview?.api
       if (!api || appearanceSaving || deletionModeSaving || moving) return
-      if (!(await closeAllTabsInMutation())) return
+      const previousId = workspaceId
+      const previousSession = previousId
+        ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio)
+        : null
+      sessionPersistencePaused = true
+      const closed = await closeAllTabsInMutation()
+      if (!closed) {
+        sessionPersistencePaused = false
+        return
+      }
+      if (previousId && previousSession) await writeSessionSnapshot(previousId, previousSession)
       if (workspacePicker) workspacePicker.open = false
       loadingWorkspace = true
+      sessionReadyWorkspaceId = null
       clearWorkspaceMessage()
       unopenableFile = null
       settingsMessage = ''
@@ -1385,6 +1560,7 @@
       deletionModeSaving = false
       deletionModeMessage = ''
       sortMode = 'alphabetic'
+      splitRatio = 0.5
       try {
         const preferences = await api.get_workspace_settings(path)
         const snapshot = await api.open_workspace(path)
@@ -1401,10 +1577,15 @@
         pendingAppearancePatches = []
         applySnapshot(snapshot)
         await syncTree()
+        await restoreWorkspaceSession(snapshot.workspace_id)
       } catch (error) {
+        sessionReadyWorkspaceId = null
         setWorkspaceMessage(`Could not open workspace: ${path}. Check the folder and its settings.`)
         console.error(error)
-      } finally { loadingWorkspace = false }
+      } finally {
+        loadingWorkspace = false
+        sessionPersistencePaused = false
+      }
     })
   }
   function toggleFilePanel() {
@@ -2168,6 +2349,7 @@
                   onNavigateForward={navigateForward}
                   onRename={() => void renameEntry(tab.path, false)}
                   onOpenFile={openFile}
+                  takeInitialSnapshot={() => takeInitialSnapshot(tab.key)}
                   onStatusChange={updateTabStatus}
                   onDocumentInfo={updateDocumentInfo}
                   onOutlineChange={updateTabOutline}
@@ -2254,6 +2436,18 @@
         <section class="empty-state" aria-live="polite">
           <h2>Select a workspace</h2><p>Choose a workspace from the file panel.</p>
         </section>
+      {/if}
+      {#if workspaceId && !loadingWorkspace}
+        {#key workspaceId}
+          <DraftRecovery
+            {workspaceId}
+            openPaths={noteTabs.map((tab) => tab.path)}
+            normalizePath={notePathKey}
+            listPaths={(id) => window.pywebview?.api?.list_draft_paths?.(id) ?? Promise.resolve([])}
+            getDraft={(id, path) => window.pywebview?.api?.get_draft?.(id, path) ?? Promise.resolve(null)}
+            discard={(id, path) => window.pywebview?.api?.discard_draft?.(id, path) ?? Promise.resolve()}
+          />
+        {/key}
       {/if}
       {#if unopenableFile}
         {@const blocked = unopenableFile}

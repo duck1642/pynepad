@@ -1,5 +1,10 @@
 import type { DocumentLoadReason } from './editorCore'
-import type { EditorPreferences, EditorStatus, LoadedFileSnapshot } from './sharedTypes'
+import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from './sharedTypes'
+
+export type DraftRecoveryState =
+  | { status: 'none' }
+  | { status: 'available'; reason: 'version-mismatch' | 'discard-failed'; draft: RecoveryDraft }
+  | { status: 'restored'; draft: RecoveryDraft }
 
 export type FileReadOutcome =
   | { ok: true; file: LoadedFileSnapshot }
@@ -15,6 +20,10 @@ export type FileSessionOptions = {
   onInitialLoadFinished?: () => void
   initialSnapshot?: LoadedFileSnapshot
   entityLabel?: 'note' | 'file'
+  draftId?: string
+  getDraft?: (id: string, path: string) => Promise<RecoveryDraft | null>
+  saveDraft?: (id: string, path: string, text: string, version: string) => Promise<void>
+  discardDraft?: (id: string, path: string) => Promise<void>
 }
 
 export class FileSession {
@@ -32,6 +41,9 @@ export class FileSession {
   diskHasBom = $state(false)
   saving = $state(false)
   prompt = $state(false)
+  draftRecovery = $state<DraftRecoveryState>({ status: 'none' })
+  draftRecoveryPending = $state(false)
+  draftError = $state('')
   dirty = $derived(this.text !== this.savedText)
 
   private options: FileSessionOptions
@@ -42,7 +54,12 @@ export class FileSession {
   private operation = 0
   private externalTimer: ReturnType<typeof setTimeout> | undefined
   private saveTimer: ReturnType<typeof setTimeout> | undefined
+  private draftTimer: ReturnType<typeof setTimeout> | undefined
   private savePromise: Promise<boolean> | undefined
+  private draftOperation: Promise<void> = Promise.resolve()
+  private draftRevision = 0
+  private restoredWithoutEdit = false
+  private discardedCurrentContent = false
   private externalCheckPromise: Promise<void> | undefined
   private externalCheckPending = false
 
@@ -67,9 +84,15 @@ export class FileSession {
       this.conflict = false
       this.missing = false
       this.message = ''
-      this.options.onInitialLoadFinished?.()
       this.scheduleExternalCheck()
-      this.loadingPromise = Promise.resolve()
+      if (this.options.getDraft && this.options.draftId) {
+        this.loadingPromise = this.loadDraft(initial, this.operation).finally(() => {
+          if (!this.disposed) this.options.onInitialLoadFinished?.()
+        })
+      } else {
+        this.options.onInitialLoadFinished?.()
+        this.loadingPromise = Promise.resolve()
+      }
       return
     }
     this.loadingPromise = this.load()
@@ -79,7 +102,11 @@ export class FileSession {
     this.disposed = true
     this.operation += 1
     clearTimeout(this.saveTimer)
+    clearTimeout(this.draftTimer)
     clearTimeout(this.externalTimer)
+    if (this.dirty && !this.discardedCurrentContent && this.path) {
+      void this.queueDraftSave(this.path, this.text, this.version)
+    }
     const resolve = this.chooseClose
     this.chooseClose = undefined
     this.prompt = false
@@ -87,14 +114,28 @@ export class FileSession {
   }
 
   onEditorTextChange(nextText: string) {
+    if (this.draftRecoveryPending || this.draftRecovery.status === 'available') return
+    const changed = this.text !== nextText
     this.text = nextText
     this.message = ''
-    this.scheduleSave()
+    if (changed) {
+      this.discardedCurrentContent = false
+      this.restoredWithoutEdit = false
+      if (this.dirty) this.scheduleDraftSave()
+      else if (this.path) {
+        void this.clearDraft(this.path).then((cleared) => {
+          if (cleared && this.draftRecovery.status === 'restored') this.draftRecovery = { status: 'none' }
+        })
+      }
+      this.scheduleSave()
+    }
   }
 
   syncAutosave() {
     const prefs = this.options.getPreferences()
     const canAutoSave = prefs.autosave
+      && !this.draftRecoveryPending
+      && this.draftRecovery.status !== 'available'
       && !this.prompt
       && !this.options.getFreezeEditors()
       && !this.conflict
@@ -107,7 +148,16 @@ export class FileSession {
   scheduleSave() {
     clearTimeout(this.saveTimer)
     const prefs = this.options.getPreferences()
-    if (prefs.autosave && !this.prompt && !this.options.getFreezeEditors() && this.dirty && this.path && !this.conflict) {
+    const canSave = prefs.autosave
+      && !this.draftRecoveryPending
+      && this.draftRecovery.status !== 'available'
+      && !this.restoredWithoutEdit
+      && !this.prompt
+      && !this.options.getFreezeEditors()
+      && this.dirty
+      && this.path
+      && !this.conflict
+    if (canSave) {
       this.saveTimer = setTimeout(() => {
         if (!this.prompt && !this.options.getFreezeEditors()) void this.save()
       }, 1000)
@@ -131,7 +181,13 @@ export class FileSession {
     this.prompt = false
     this.chooseClose = undefined
     if (choice === 'cancel') return false
-    if (choice === 'discard') { clearTimeout(this.saveTimer); return true }
+    if (choice === 'discard') {
+      clearTimeout(this.saveTimer)
+      if (this.path && !(await this.clearDraft(this.path))) return false
+      this.discardedCurrentContent = true
+      this.draftRecovery = { status: 'none' }
+      return true
+    }
     return await this.save() && this.text === this.savedText
   }
 
@@ -179,6 +235,7 @@ export class FileSession {
       this.missing = false
       this.message = ''
       this.scheduleExternalCheck()
+      await this.loadDraft(file, token)
     } catch (reason) {
       if (token === this.operation) {
         this.error = `Could not open or watch the ${label}.`
@@ -191,6 +248,7 @@ export class FileSession {
   }
 
   async save(expected = this.version): Promise<boolean> {
+    if (this.draftRecoveryPending || this.draftRecovery.status === 'available') return false
     if (this.savePromise) return this.savePromise
     if (!this.path || (this.conflict && expected === this.version)) return false
     const label = this.options.entityLabel ?? 'note'
@@ -211,7 +269,20 @@ export class FileSession {
         this.conflict = false
         this.missing = false
         this.message = ''
-        if (this.text !== this.savedText) this.scheduleSave()
+        this.restoredWithoutEdit = false
+        if (this.text === this.savedText) {
+          if (await this.clearDraft(currentPath)) this.draftRecovery = { status: 'none' }
+        } else {
+          clearTimeout(this.draftTimer)
+          void this.queueDraftSave(currentPath, this.text, result.version)
+          if (this.draftRecovery.status === 'restored') {
+            this.draftRecovery = {
+              status: 'restored',
+              draft: { path: currentPath, text: this.text, version: result.version },
+            }
+          }
+          this.scheduleSave()
+        }
         return true
       } catch (reason) {
         if (this.disposed || token !== this.operation) return false
@@ -251,15 +322,25 @@ export class FileSession {
     clearTimeout(this.saveTimer)
     if (this.savePromise) await this.savePromise
     clearTimeout(this.saveTimer)
+    if (this.dirty && this.path) {
+      this.discardedCurrentContent = true
+      if (await this.clearDraft(this.path)) this.draftRecovery = { status: 'none' }
+    }
   }
 
   relocate(newPath: string): void {
     clearTimeout(this.saveTimer)
+    clearTimeout(this.draftTimer)
     clearTimeout(this.externalTimer)
+    const previousPath = this.path
+    if (this.dirty && previousPath) void this.queueDraftSave(previousPath, this.text, this.version)
     this.operation += 1
+    this.draftRecoveryPending = false
     this.path = newPath
     this.options.initialPath = newPath
     this.missing = false
+    // Leave unresolved drafts under their original key for the workspace recovery viewer.
+    if (this.draftRecovery.status === 'available') this.draftRecovery = { status: 'none' }
   }
 
   async reloadAfterMove(expectedContent?: string): Promise<void> {
@@ -367,17 +448,174 @@ export class FileSession {
   }
 
   loadDisk() {
-    if (this.saving || this.prompt || this.options.getFreezeEditors()) return
+    if (this.draftRecoveryPending || this.saving || this.prompt || this.options.getFreezeEditors()) return
     if (this.dirty && !window.confirm('Discard unsaved changes and load the version on disk?')) return
-    if (this.saving || this.prompt || this.options.getFreezeEditors()) return
+    if (this.draftRecoveryPending || this.saving || this.prompt || this.options.getFreezeEditors()) return
     this.operation += 1
     clearTimeout(this.saveTimer)
+    const recoveryBeforeReload = this.draftRecovery
+    const draftToDiscard = recoveryBeforeReload.status === 'restored'
+      ? recoveryBeforeReload.draft
+      : this.dirty && this.path
+        ? { path: this.path, text: this.text, version: this.version }
+        : null
+    if (draftToDiscard) {
+      void this.clearDraft(draftToDiscard.path).then((cleared) => {
+        if (cleared) this.draftRecovery = { status: 'none' }
+        else this.draftRecovery = { status: 'available', reason: 'discard-failed', draft: draftToDiscard }
+      })
+    }
     this.version = this.diskVersion
     this.savedText = this.diskText
     this.hasBom = this.diskHasBom
     this.text = this.diskText
     this.options.onDocumentLoaded(this.diskText, 'reload')
     this.conflict = false
+    this.restoredWithoutEdit = false
+    this.discardedCurrentContent = true
+    if (recoveryBeforeReload.status !== 'available') this.draftRecovery = { status: 'none' }
     this.message = 'Loaded the version on disk.'
+  }
+
+  async restoreDraft(): Promise<boolean> {
+    const recovery = this.draftRecovery
+    if (recovery.status !== 'available' || recovery.reason !== 'version-mismatch' || !this.path) return false
+    if (this.dirty || this.saving || this.prompt || this.options.getFreezeEditors()) return false
+
+    const currentDiskVersion = this.conflict ? this.diskVersion : this.version
+    const hasVersionMismatch = recovery.draft.version !== currentDiskVersion
+    this.text = recovery.draft.text
+    this.version = recovery.draft.version
+    this.conflict = this.conflict || hasVersionMismatch
+    this.draftRecovery = { status: 'restored', draft: recovery.draft }
+    this.restoredWithoutEdit = true
+    this.discardedCurrentContent = false
+    this.message = hasVersionMismatch
+      ? 'Recovered draft is based on an older disk version. Your editor content was kept.'
+      : 'Recovered an unsaved draft.'
+    this.error = ''
+    this.options.onDocumentLoaded(recovery.draft.text, 'initial')
+    return true
+  }
+
+  async discardRecoveryDraft(): Promise<void> {
+    const recovery = this.draftRecovery
+    if (recovery.status === 'none') return
+    if (this.savePromise) await this.savePromise
+    clearTimeout(this.draftTimer)
+    this.draftRevision += 1
+    if (!(await this.discardStoredDraft(recovery.draft.path))) return
+    this.draftRecovery = { status: 'none' }
+    this.draftError = ''
+
+    if (recovery.status === 'restored') {
+      const content = this.conflict ? this.diskText : this.savedText
+      const version = this.conflict ? this.diskVersion : this.version
+      this.version = version
+      this.savedText = content
+      this.text = content
+      this.hasBom = this.conflict ? this.diskHasBom : this.hasBom
+      this.conflict = false
+      this.missing = false
+      this.message = 'Discarded the recovered draft and kept the version on disk.'
+      this.restoredWithoutEdit = false
+      this.discardedCurrentContent = true
+      this.options.onDocumentLoaded(content, 'reload')
+    }
+  }
+
+  private async loadDraft(file: LoadedFileSnapshot, token: number): Promise<void> {
+    const getDraft = this.options.getDraft
+    const id = this.options.draftId
+    if (!getDraft || !id) return
+    this.draftRecoveryPending = true
+    try {
+      const draft = await getDraft(id, file.path)
+      if (this.disposed || token !== this.operation || this.path !== file.path || !draft) return
+      const currentDiskVersion = this.conflict && this.diskVersion ? this.diskVersion : this.version
+      const currentDiskText = this.conflict && this.diskVersion ? this.diskText : this.savedText
+      const currentDiskHasBom = this.conflict && this.diskVersion ? this.diskHasBom : this.hasBom
+      if (draft.text === currentDiskText || draft.text === file.content) {
+        if (!(await this.clearDraft(file.path))) {
+          this.draftRecovery = { status: 'available', reason: 'discard-failed', draft }
+        }
+        return
+      }
+      if (draft.version === currentDiskVersion) {
+        if (this.conflict) {
+          this.version = currentDiskVersion
+          this.savedText = currentDiskText
+          this.hasBom = currentDiskHasBom
+          this.conflict = false
+          this.missing = false
+        }
+        this.text = draft.text
+        this.draftRecovery = { status: 'restored', draft }
+        this.restoredWithoutEdit = true
+        this.options.onDocumentLoaded(draft.text, 'initial')
+      } else {
+        this.diskVersion = currentDiskVersion
+        this.diskText = currentDiskText
+        this.diskHasBom = currentDiskHasBom
+        this.draftRecovery = { status: 'available', reason: 'version-mismatch', draft }
+      }
+    } catch (reason) {
+      if (!this.disposed && token === this.operation) {
+        this.draftError = 'Could not read the recovery draft.'
+        console.error(reason)
+      }
+    } finally {
+      if (token === this.operation) this.draftRecoveryPending = false
+    }
+  }
+
+  private scheduleDraftSave(): void {
+    clearTimeout(this.draftTimer)
+    const path = this.path
+    if (!path || !this.dirty || this.draftRecoveryPending || !this.options.saveDraft || !this.options.draftId || this.draftRecovery.status === 'available') return
+    this.draftRevision += 1
+    this.draftTimer = setTimeout(() => {
+      if (this.path === path && this.dirty && this.draftRecovery.status !== 'available') {
+        void this.queueDraftSave(path, this.text, this.version)
+      }
+    }, 600)
+  }
+
+  private queueDraftSave(path: string, text: string, version: string): Promise<boolean> {
+    const saveDraft = this.options.saveDraft
+    const id = this.options.draftId
+    if (!saveDraft || !id) return Promise.resolve(true)
+    const revision = this.draftRevision
+    return this.enqueueDraftOperation(async () => {
+      if (revision !== this.draftRevision) return
+      await saveDraft(id, path, text, version)
+      this.draftError = ''
+    })
+  }
+
+  private async clearDraft(path: string): Promise<boolean> {
+    clearTimeout(this.draftTimer)
+    this.draftRevision += 1
+    return await this.discardStoredDraft(path)
+  }
+
+  private discardStoredDraft(path: string): Promise<boolean> {
+    const discardDraft = this.options.discardDraft
+    const id = this.options.draftId
+    if (!discardDraft || !id) return Promise.resolve(true)
+    return this.enqueueDraftOperation(async () => {
+      await discardDraft(id, path)
+      this.draftError = ''
+    })
+  }
+
+  private enqueueDraftOperation(operation: () => Promise<void>): Promise<boolean> {
+    const result = this.draftOperation.then(operation).then(() => true, (reason: unknown) => {
+      this.draftError = 'Could not save or remove the recovery draft.'
+      console.error(reason)
+      return false
+    })
+    this.draftOperation = result.then(() => undefined)
+    return result
   }
 }

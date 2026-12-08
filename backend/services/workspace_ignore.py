@@ -76,10 +76,22 @@ class WorkspaceIgnore:
     are loaded.
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, *, internal_directories: tuple[Path, ...] = ()
+    ) -> None:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise NotADirectoryError(str(root))
+        self._internal_prefixes: list[tuple[str, ...]] = []
+        for path in internal_directories:
+            directory = path.resolve()
+            if self.root.is_relative_to(directory):
+                self._internal_prefixes.append(())
+            elif directory.is_relative_to(self.root):
+                parts = directory.relative_to(self.root).parts
+                self._internal_prefixes.append(
+                    tuple(os.path.normcase(part) for part in parts)
+                )
         self._lock = threading.RLock()
         self._cache: dict[tuple[str, ...], GitIgnoreSpec | None] = {}
         self._revision = 0
@@ -120,8 +132,16 @@ class WorkspaceIgnore:
 
     def is_internal_path(self, relative: str) -> bool:
         """Return whether a path contains a reserved internal directory."""
+        return self._is_internal(self._relative_parts(relative))
+
+    def _is_internal(self, parts: tuple[str, ...]) -> bool:
+        if any(part.casefold() in _ALWAYS_HIDDEN for part in parts):
+            return True
+        if not self._internal_prefixes:
+            return False
+        normalized = tuple(os.path.normcase(part) for part in parts)
         return any(
-            part.casefold() in _ALWAYS_HIDDEN for part in self._relative_parts(relative)
+            normalized[: len(prefix)] == prefix for prefix in self._internal_prefixes
         )
 
     def is_excluded(self, relative: str, *, is_directory: bool = False) -> bool:
@@ -199,7 +219,7 @@ class WorkspaceIgnore:
         parts = self._relative_parts(relative)
         if not parts:
             return False
-        if any(part.casefold() in _ALWAYS_HIDDEN for part in parts):
+        if self._is_internal(parts):
             return True
 
         layers: list[tuple[tuple[str, ...], GitIgnoreSpec | None]] = [

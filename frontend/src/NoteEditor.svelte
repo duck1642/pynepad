@@ -20,6 +20,7 @@
     EditorPreferences,
     EditorStatus,
     FlatOutlineHeading,
+    LoadedFileSnapshot,
     PageWidthPreset,
     SearchSnapshot,
     SurfaceMode,
@@ -39,6 +40,7 @@
     workspaceName = '',
     tabKey,
     notePath,
+    takeInitialSnapshot,
     active,
     freezeEditors = false,
     editorPreferences,
@@ -63,6 +65,7 @@
     workspaceName?: string
     tabKey: string
     notePath: string
+    takeInitialSnapshot?: () => LoadedFileSnapshot | undefined
     active: boolean
     freezeEditors?: boolean
     editorPreferences: EditorPreferences
@@ -100,7 +103,12 @@
 
   const session = new FileSession({
     entityLabel: 'note',
+    draftId: untrack(() => workspaceId),
+    getDraft: (id, path) => window.pywebview?.api?.get_draft?.(id, path) ?? Promise.resolve(null),
+    saveDraft: (id, path, text, version) => window.pywebview?.api?.save_draft?.(id, path, text, version) ?? Promise.resolve(),
+    discardDraft: (id, path) => window.pywebview?.api?.discard_draft?.(id, path) ?? Promise.resolve(),
     initialPath: untrack(() => notePath),
+    initialSnapshot: untrack(() => takeInitialSnapshot?.()),
     read: async (targetPath) => {
       const api = window.pywebview?.api
       if (!api) throw new Error('Backend unavailable')
@@ -121,6 +129,7 @@
       outlineReady = true
     },
   })
+  const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
   let rendered = $derived(renderMarkdown(session.text, session.path, mediaUrl))
   let outline = $derived(extractOutline(rendered))
@@ -151,7 +160,7 @@
   })
 
   $effect(() => {
-    const readOnly = session.prompt || freezeEditors
+    const readOnly = editorReadOnly
     const currentView = view
     if (!currentView) return
     currentView.dispatch({ effects: [
@@ -378,8 +387,8 @@
       noteLineEndings(content),
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
-      editableCompartment.of(EditorView.editable.of(!session.prompt && !freezeEditors)),
-      readOnlyCompartment.of(EditorState.readOnly.of(session.prompt || freezeEditors)),
+      editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
+      readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
       EditorView.updateListener.of((update) => {
         if (update.docChanged || update.selectionSet) cursor = editorCursor(update.state)
         if (update.docChanged) {
@@ -463,10 +472,20 @@
       {#if session.path && mode === 'read'}<article class="note-content note-read" use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>
-  {#if session.message || session.error || session.conflict || session.prompt}
+  {#if session.message || session.error || session.draftError || session.draftRecovery.status === 'available' || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}
       {#if session.error}<p role="alert" class="note-error">{session.error}</p>{/if}
+      {#if session.draftError}<p role="alert" class="note-error">{session.draftError}</p>{/if}
+      {#if session.draftRecovery.status === 'available'}
+        <div role="alert" class="note-conflict">
+          {#if session.draftRecovery.reason === 'version-mismatch'}
+            <span>A recovery draft is available. The note on disk has changed.</span>
+            <button disabled={freezeEditors} onclick={() => void session.restoreDraft()}>Open draft</button>
+          {/if}
+          <button disabled={freezeEditors} onclick={() => void session.discardRecoveryDraft()}>Discard draft</button>
+        </div>
+      {/if}
       {#if session.conflict}
         <div role="alert" class="note-conflict">
           <span>{session.message || (session.missing ? 'The note is missing or cannot be read.' : 'The note changed outside acornwiki.')}</span>

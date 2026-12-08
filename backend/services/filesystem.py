@@ -201,12 +201,15 @@ class FileTree:
         notify_note: Callable[[Path], None] | None = None,
         *,
         notify_change: Callable[[Path, Path | None, bool], None] | None = None,
+        internal_directories: tuple[Path, ...] = (),
     ) -> None:
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise NotADirectoryError(str(root))
         self.workspace_id = uuid4().hex
-        self.ignore = WorkspaceIgnore(self.root)
+        self.ignore = WorkspaceIgnore(
+            self.root, internal_directories=internal_directories
+        )
         self._notify = notify
         self._note_changed: Callable[[Path], None] = notify_note or (lambda _path: None)
         self._notify_change = notify_change or (

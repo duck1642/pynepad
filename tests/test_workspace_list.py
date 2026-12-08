@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.app.bridge import Bridge
+from backend.app.recovery import WorkspaceSession
 from backend.app.settings import load_settings
 
 
@@ -66,6 +67,46 @@ class WorkspaceListTests(unittest.TestCase):
         self.bridge.close_workspace(snap["workspace_id"])
         self.assertEqual(self.bridge.relocate_workspace(root, other_resolved), [other_resolved])
         self.assertEqual(self.bridge.remove_workspace(other_resolved), [])
+
+    def test_editor_session_survives_workspace_reopen(self) -> None:
+        first_id = self.bridge.open_workspace(str(self.workspace))["workspace_id"]
+        session: WorkspaceSession = {
+            "panes": {
+                "left": {"paths": ["keep.txt"], "activePath": "keep.txt"},
+                "right": {"paths": [], "activePath": None},
+            },
+            "splitOpen": False,
+            "focusedPane": "left",
+        }
+        self.bridge.save_session(first_id, session)
+        self.bridge.close_workspace(first_id)
+
+        second_id = self.bridge.open_workspace(str(self.workspace))["workspace_id"]
+        self.assertNotEqual(first_id, second_id)
+        self.assertEqual(self.bridge.get_session(second_id), session)
+        with self.assertRaisesRegex(ValueError, "Workspace is no longer active"):
+            self.bridge.save_session(first_id, session)
+        self.assertEqual(len(list((self.root / "sessions").glob("*.json"))), 1)
+
+        parent_id = self.bridge.open_workspace(str(self.root))["workspace_id"]
+        self.assertEqual(
+            self.bridge.search_workspace(parent_id, "sessions")["items"], []
+        )
+
+    def test_draft_storage_is_separate_from_the_workspace_file(self) -> None:
+        workspace_id = self.bridge.open_workspace(str(self.workspace))["workspace_id"]
+        original = self.bridge.read_text_file(workspace_id, "keep.txt")
+        assert original["ok"] is True, "Could not read the test file"
+
+        self.bridge.save_draft(workspace_id, "keep.txt", "unsaved", original["version"])
+        self.assertEqual(self.bridge.list_draft_paths(workspace_id), ["keep.txt"])
+        self.assertEqual((self.workspace / "keep.txt").read_text(encoding="utf-8"), "keep")
+        self.assertEqual(
+            self.bridge.get_draft(workspace_id, "keep.txt"),
+            {"path": "keep.txt", "text": "unsaved", "version": original["version"]},
+        )
+        self.bridge.discard_draft(workspace_id, "keep.txt")
+        self.assertIsNone(self.bridge.get_draft(workspace_id, "keep.txt"))
 
 
 if __name__ == "__main__":

@@ -67,6 +67,10 @@ const net = require('node:net');
       let holdTextReadPath = null;
       let releaseTextRead;
       let failNextClearOpenFiles = false;
+      const drafts = new Map(JSON.parse(sessionStorage.getItem('test-drafts') ?? '[]'));
+      const persistDrafts = () => sessionStorage.setItem('test-drafts', JSON.stringify([...drafts]));
+      window.testDraft = (p) => drafts.get(p);
+      window.seedDraft = (path, text, version) => { drafts.set(path, { path, text, version }); persistDrafts(); };
       window.openedExternal = [];
       window.revealedExternal = [];
       window.savedTextCalls = [];
@@ -112,6 +116,10 @@ const net = require('node:net');
           open_workspace: async () => snap(),
           get_tree: async () => snap(),
           refresh_tree: async () => snap(),
+          get_draft: async (_id, path) => drafts.get(path) ?? null,
+          list_draft_paths: async () => [...drafts.keys()],
+          save_draft: async (_id, path, text, version) => window.seedDraft(path, text, version),
+          discard_draft: async (_id, path) => { drafts.delete(path); persistDrafts(); },
           set_open_files: async (id, paths) => {
             if (failNextClearOpenFiles && paths.length === 0) {
               failNextClearOpenFiles = false;
@@ -170,7 +178,7 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'helper.py', exact: true }).click();
     const pyPanel = page.locator('.text-editor-panel[data-note-path="helper.py"]:not(.inactive)');
     await pyPanel.waitFor();
-    assert.equal(await pyPanel.locator('.text-editor-lang').innerText(), 'Python');
+    await page.locator('.status-details').getByText('Python', { exact: true }).waitFor();
     assert.equal(await pyPanel.locator('.cm-lineNumbers').count(), 1);
     assert.equal(await pyPanel.locator('.cm-lineWrapping').count(), 0);
     assert.equal(await page.locator('.note-outline').count(), 0);
@@ -389,11 +397,11 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'SCRIPT.PY', exact: true }).click({ modifiers: ['Control'] });
     const upperPyPanel = page.locator('.text-editor-panel[data-note-path="SCRIPT.PY"]:not(.inactive)');
     await upperPyPanel.waitFor();
-    assert.equal(await upperPyPanel.locator('.text-editor-lang').innerText(), 'Python');
+    await page.locator('.status-details').getByText('Python', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'CMakeLists.txt', exact: true }).click();
     const cmakePanel = page.locator('.text-editor-panel[data-note-path="CMakeLists.txt"]:not(.inactive)');
     await cmakePanel.waitFor();
-    assert.equal(await cmakePanel.locator('.text-editor-lang').innerText(), 'CMake');
+    await page.locator('.status-details').getByText('CMake', { exact: true }).waitFor();
 
     // 9. Clean file Ctrl+S after silent external edit auto-reloads cleanly: resets undo history while preserving scroll (#7, #18).
     const longLines = Array.from({ length: 120 }, (_, i) => `set(VAR_${i} "value_${i}")`).join('\n');
@@ -458,6 +466,49 @@ const net = require('node:net');
     await page.evaluate(() => window.failNextClearOpenFiles());
     await page.evaluate(() => window.requestClose());
     await page.getByText('The open file list could not be cleared. Open tabs are still open.').waitFor();
+
+    // A draft is written while editing and can survive a reload without changing the file.
+    await page.getByRole('button', { name: 'helper.py', exact: true }).click();
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await page.getByRole('button', { name: 'SCRIPT.PY', exact: true }).click();
+    const draftEditor = page.locator('.text-editor-panel[data-note-path="SCRIPT.PY"] .cm-content');
+    await draftEditor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('# draft through restart');
+    await page.waitForFunction(() => window.testDraft('SCRIPT.PY')?.text.includes('# draft through restart'));
+    await page.evaluate(() => {
+      window.seedDraft('run.bat', '@echo off\necho recovered old draft\n', '0');
+      window.seedDraft('missing.txt', 'only in the recovery draft', '1');
+    });
+    await page.reload();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await page.getByRole('button', { name: 'SCRIPT.PY', exact: true }).click();
+    await draftEditor.getByText('# draft through restart').waitFor();
+    assert.equal(await page.evaluate(() => window.savedTextCalls.length), 0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => !window.testDraft('SCRIPT.PY') && window.savedTextCalls.length === 1);
+
+    // A changed disk version requires an explicit overwrite or discard decision.
+    await page.getByRole('button', { name: 'run.bat', exact: true }).click();
+    const changed = page.locator('.text-editor-panel[data-note-path="run.bat"]');
+    await changed.getByRole('button', { name: 'Open draft' }).click();
+    await changed.getByText('echo recovered old draft').waitFor();
+    await changed.getByRole('button', { name: 'Overwrite with editor version' }).waitFor();
+    assert.equal(await page.evaluate(() => window.savedTextCalls.length), 1);
+    page.once('dialog', (dialog) => dialog.accept());
+    await changed.getByRole('button', { name: 'Load disk version' }).click();
+    await page.waitForFunction(() => !window.testDraft('run.bat'));
+
+    // A draft whose file is gone remains available from its workspace.
+    await page.getByRole('button', { name: 'Review drafts (1)' }).click();
+    const recovery = page.getByRole('dialog', { name: 'Recover unsaved changes' });
+    await recovery.getByRole('button', { name: 'missing.txt' }).click();
+    const preview = recovery.getByRole('textbox', { name: 'Draft for missing.txt' });
+    await preview.waitFor();
+    assert.equal(await preview.inputValue(), 'only in the recovery draft');
+    assert.equal(await page.locator('.document-tab-select', { hasText: 'missing.txt' }).count(), 0);
+    await recovery.getByRole('button', { name: 'Close', exact: true }).click();
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless text editor checks passed');

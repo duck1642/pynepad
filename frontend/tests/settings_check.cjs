@@ -79,6 +79,7 @@ const net = require('node:net');
         }],
         ['crlf.md', { content: 'line1\r\nline2\r\nline3\r\nline4', version: '1' }],
         ['parser-edge.md', { content: '# Start\n\nAlpha\n-\tBeta\n---\n\n<pre>raw line one\nraw line two</pre>', version: '1' }],
+        ['styled.md', { content: '# Heading One\n\nParagraph with **bold**, *italic*, and `code`.\n\n> Quoted block\n\nTail line', version: '1' }],
       ]);
       const items = [
         { name: 'note.md', is_directory: false, modified_time: null },
@@ -86,6 +87,7 @@ const net = require('node:net');
         { name: 'regressions.md', is_directory: false, modified_time: null },
         { name: 'crlf.md', is_directory: false, modified_time: null },
         { name: 'parser-edge.md', is_directory: false, modified_time: null },
+        { name: 'styled.md', is_directory: false, modified_time: null },
       ];
       const snap = () => ({
         workspace_id: 'w',
@@ -324,6 +326,121 @@ const net = require('node:net');
     await edgePanel.getByRole('button', { name: 'Read', exact: true }).click();
     await edgePanel.locator('.read-code-copy').click();
     assert.equal(await page.evaluate(() => window.copiedText), 'raw line one\nraw line two');
+
+    // 9. Markdown styles and theme-scoped color overrides apply in both Live Preview and Read mode, switch by theme, and reset.
+    await page.locator('.settings-menu > summary').click();
+    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await page.getByRole('tab', { name: 'Workspace' }).click();
+    await page.getByText('Customize Markdown colors and styles').click();
+
+    await page.locator('.setting-select > summary[aria-label="Heading font"]').click();
+    await page.locator('.popup-menu[aria-label="Heading font"] button', { hasText: 'Georgia (Serif)' }).click();
+    await page.locator('.setting-select > summary[aria-label="Heading weight"]').click();
+    await page.locator('.popup-menu[aria-label="Heading weight"] button', { hasText: /^Bold$/ }).click();
+    await page.getByLabel('Heading italic').check();
+    await page.locator('.setting-select > summary[aria-label="Blockquote weight"]').click();
+    await page.locator('.popup-menu[aria-label="Blockquote weight"] button', { hasText: /^Medium$/ }).click();
+    await page.getByLabel('Blockquote italic').check();
+
+    const setColorPicker = async (label, hex) => {
+      const picker = page.getByLabel(label, { exact: true });
+      await picker.evaluate((el, value) => {
+        el.value = value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, hex);
+    };
+    await setColorPicker('Heading 1 color', '#ff6633');
+    await setColorPicker('Bold color', '#33aaff');
+    await setColorPicker('Italic color', '#ee55aa');
+    await setColorPicker('Inline code color', '#cc8800');
+    await setColorPicker('Blockquote color', '#66cc99');
+
+    // Open styled.md and move cursor to Tail line so Live Preview renders idle nodes.
+    await page.getByRole('button', { name: 'styled.md', exact: true }).click();
+    const styledPanel = page.locator('.note-panel[data-note-path="styled.md"]');
+    await styledPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    await styledPanel.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.waitForTimeout(150);
+
+    const liveStyles = await styledPanel.evaluate((panel) => {
+      const h1 = panel.querySelector('.cm-lp-h1');
+      const strong = panel.querySelector('.cm-lp-strong');
+      const em = panel.querySelector('.cm-lp-em');
+      const code = panel.querySelector('.cm-lp-inline-code');
+      const quote = panel.querySelector('.cm-lp-blockquote');
+      return {
+        h1Color: getComputedStyle(h1).color,
+        h1Font: getComputedStyle(h1).fontFamily,
+        h1Weight: getComputedStyle(h1).fontWeight,
+        h1Style: getComputedStyle(h1).fontStyle,
+        boldColor: getComputedStyle(strong).color,
+        italicColor: getComputedStyle(em).color,
+        codeColor: getComputedStyle(code).color,
+        quoteColor: getComputedStyle(quote).color,
+        quoteWeight: getComputedStyle(quote).fontWeight,
+        quoteStyle: getComputedStyle(quote).fontStyle,
+      };
+    });
+    assert.equal(liveStyles.h1Color, 'rgb(255, 102, 51)');
+    assert.ok(liveStyles.h1Font.includes('Georgia'), `Expected Georgia heading font, got: ${liveStyles.h1Font}`);
+    assert.equal(liveStyles.h1Weight, '700');
+    assert.equal(liveStyles.h1Style, 'italic');
+    assert.equal(liveStyles.boldColor, 'rgb(51, 170, 255)');
+    assert.equal(liveStyles.italicColor, 'rgb(238, 85, 170)');
+    assert.equal(liveStyles.codeColor, 'rgb(204, 136, 0)');
+    assert.equal(liveStyles.quoteColor, 'rgb(102, 204, 153)');
+    assert.equal(liveStyles.quoteWeight, '500');
+    assert.equal(liveStyles.quoteStyle, 'italic');
+
+    // Switch to Read mode and verify identical --md-* styling.
+    await styledPanel.getByRole('button', { name: 'Read', exact: true }).click();
+    await styledPanel.locator('.note-read h1').waitFor();
+    const readStyles = await styledPanel.evaluate((panel) => {
+      const h1 = panel.querySelector('.note-read h1');
+      const strong = panel.querySelector('.note-read strong');
+      const em = panel.querySelector('.note-read em');
+      const code = panel.querySelector('.note-read code');
+      const quote = panel.querySelector('.note-read blockquote');
+      return {
+        h1Color: getComputedStyle(h1).color,
+        h1Font: getComputedStyle(h1).fontFamily,
+        h1Weight: getComputedStyle(h1).fontWeight,
+        h1Style: getComputedStyle(h1).fontStyle,
+        boldColor: getComputedStyle(strong).color,
+        italicColor: getComputedStyle(em).color,
+        codeColor: getComputedStyle(code).color,
+        quoteColor: getComputedStyle(quote).color,
+        quoteWeight: getComputedStyle(quote).fontWeight,
+        quoteStyle: getComputedStyle(quote).fontStyle,
+      };
+    });
+    assert.deepEqual(readStyles, liveStyles);
+
+    // Switch theme to Warm Paper: warm-charcoal color overrides disappear, formatting persists.
+    await page.locator('.settings-menu > summary').click();
+    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
+    await page.getByRole('button', { name: 'Warm Paper', exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-paper');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-style').trim()), 'italic');
+
+    // Set a Warm Paper override, switch back to Warm Charcoal, verify Warm Charcoal override is intact.
+    await setColorPicker('Heading 1 color', '#1122aa');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#1122aa');
+    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
+    await page.getByRole('button', { name: 'Warm Charcoal', exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-charcoal');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#ff6633');
+
+    // Reset Heading 1 color and heading formatting; verify fallback to defaults.
+    await page.getByRole('button', { name: 'Reset Heading 1 color', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset heading styles', exact: true }).click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-style').trim()), 'normal');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-font').trim()), '');
+
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
 
     console.log('headless settings and outline checks passed');

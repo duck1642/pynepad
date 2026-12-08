@@ -197,3 +197,102 @@ class WorkspaceSettingsTests(unittest.TestCase):
         updated = load_workspace_settings(root)["appearance"]
         assert isinstance(updated, dict)
         self.assertEqual(updated["font_weights"], {"ui": 500, "body": 400, "monospace": 500})
+
+    def test_markdown_appearance_defaults_legacy_and_validation(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        legacy = default_workspace_settings()
+        appearance = legacy["appearance"]
+        assert isinstance(appearance, dict)
+        self.assertEqual(
+            appearance["markdown"],
+            {
+                "heading_font": None,
+                "heading_weight": None,
+                "heading_italic": False,
+                "blockquote_weight": None,
+                "blockquote_italic": False,
+            },
+        )
+        del appearance["markdown"]
+        path = root / ".acornwiki" / "settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        loaded = load_workspace_settings(root)
+        loaded_appearance = loaded["appearance"]
+        assert isinstance(loaded_appearance, dict)
+        self.assertEqual(
+            loaded_appearance["markdown"],
+            {
+                "heading_font": None,
+                "heading_weight": None,
+                "heading_italic": False,
+                "blockquote_weight": None,
+                "blockquote_italic": False,
+            },
+        )
+
+        # Partial markdown object in legacy file is backfilled with defaults.
+        loaded_appearance["markdown"] = {"heading_italic": True}
+        path.write_text(json.dumps(loaded), encoding="utf-8")
+        partial_loaded = load_workspace_settings(root)["appearance"]
+        assert isinstance(partial_loaded, dict)
+        self.assertEqual(
+            partial_loaded["markdown"],
+            {
+                "heading_font": None,
+                "heading_weight": None,
+                "heading_italic": True,
+                "blockquote_weight": None,
+                "blockquote_italic": False,
+            },
+        )
+
+        bridge = Bridge()
+        self.addCleanup(bridge._close)
+        snapshot = bridge.open_workspace(str(root))
+        self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
+        bridge.set_workspace_appearance(
+            snapshot["workspace_id"],
+            {
+                "theme_overrides": {"warm-charcoal": {"h1": "#ff6633", "bold": "#33aaff"}},
+                "markdown": {
+                    "heading_font": ["Georgia", "serif"],
+                    "heading_weight": 700,
+                    "heading_italic": True,
+                    "blockquote_weight": 500,
+                    "blockquote_italic": True,
+                },
+            },
+        )
+        updated = load_workspace_settings(root)["appearance"]
+        assert isinstance(updated, dict)
+        self.assertEqual(updated["theme_overrides"], {"warm-charcoal": {"h1": "#ff6633", "bold": "#33aaff"}})
+        self.assertEqual(
+            updated["markdown"],
+            {
+                "heading_font": ["Georgia", "serif"],
+                "heading_weight": 700,
+                "heading_italic": True,
+                "blockquote_weight": 500,
+                "blockquote_italic": True,
+            },
+        )
+
+        invalid_patches: list[dict[str, object]] = [
+            {"theme_overrides": {"warm-charcoal": {"h1": "red"}}},
+            {"theme_overrides": {"warm-charcoal": {"h1": "#fff"}}},
+            {"markdown": {"heading_font": [], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": [""], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": 200, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": 900, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": True, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": "yes", "blockquote_weight": None, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": 100, "blockquote_italic": False}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": 1}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "extra": 1}},
+        ]
+        for bad_patch in invalid_patches:
+            with self.assertRaises(ValueError):
+                bridge.set_workspace_appearance(snapshot["workspace_id"], bad_patch)

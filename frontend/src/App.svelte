@@ -18,12 +18,14 @@
     IndexStatus,
     LinkResult,
     LoadedFileSnapshot,
+    MarkdownAppearance,
     PageWidthPreset,
     RecoveryDraft,
     SearchSnapshot,
     SupportedDeletionMode,
     SurfaceMode,
     TextFileReadResult,
+    ThemeOverrides,
   } from './sharedTypes'
   import type { WorkspaceSession } from './sessionLayout'
 
@@ -60,6 +62,8 @@
     fonts?: Partial<AppearanceFonts>
     font_sizes?: Partial<AppearanceFontSizes>
     font_weights?: Partial<AppearanceFontWeights>
+    theme_overrides?: ThemeOverrides
+    markdown?: Partial<MarkdownAppearance>
     file_icons: { set: string; extensions: Record<string, string> }
   }
   type AppearanceState = AppearanceView & {
@@ -163,6 +167,13 @@
   import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './fileActions'
   import { planMoveLinks } from './markdownLinkPlan'
 
+  const defaultMarkdownAppearance: MarkdownAppearance = {
+    heading_font: null,
+    heading_weight: null,
+    heading_italic: false,
+    blockquote_weight: null,
+    blockquote_italic: false,
+  }
   const defaultAppearance: AppearanceState = {
     theme: 'warm-charcoal',
     surface_mode: 'seamless',
@@ -170,8 +181,22 @@
     fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] },
     font_sizes: { ui: 14, body: 16, monospace: 14 },
     font_weights: { ui: 400, body: 400, monospace: 400 },
+    theme_overrides: {},
+    markdown: { ...defaultMarkdownAppearance },
     file_icons: { set: 'minimal', extensions: {} },
   }
+  const markdownColorVarMap: readonly [string, string][] = [
+    ['h1', '--md-h1-color'],
+    ['h2', '--md-h2-color'],
+    ['h3', '--md-h3-color'],
+    ['h4', '--md-h4-color'],
+    ['h5', '--md-h5-color'],
+    ['h6', '--md-h6-color'],
+    ['bold', '--md-bold-color'],
+    ['italic', '--md-italic-color'],
+    ['inline_code', '--md-inline-code-color'],
+    ['blockquote', '--md-blockquote-color'],
+  ]
   const genericFontFamilies = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', '-apple-system', 'ui-sans-serif', 'ui-serif', 'ui-monospace'])
   const defaultCssFonts: Record<keyof AppearanceFonts, string> = {
     ui: "'Segoe UI', system-ui, -apple-system, sans-serif",
@@ -405,6 +430,35 @@
     root.style.setProperty('--font-weight-ui', String(appearance.font_weights.ui))
     root.style.setProperty('--font-weight-body', String(appearance.font_weights.body))
     root.style.setProperty('--font-weight-mono', String(appearance.font_weights.monospace))
+
+    const activeOverrides = appearance.theme_overrides[appearance.theme] ?? {}
+    for (const [role, cssVar] of markdownColorVarMap) {
+      const value = activeOverrides[role]
+      if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
+        root.style.setProperty(cssVar, value)
+      } else {
+        root.style.removeProperty(cssVar)
+      }
+    }
+
+    const md = appearance.markdown
+    if (md.heading_font && md.heading_font.length > 0) {
+      root.style.setProperty('--md-heading-font', toCssFontStack('body', md.heading_font))
+    } else {
+      root.style.removeProperty('--md-heading-font')
+    }
+    if (md.heading_weight !== null) {
+      root.style.setProperty('--md-heading-weight', String(md.heading_weight))
+    } else {
+      root.style.removeProperty('--md-heading-weight')
+    }
+    root.style.setProperty('--md-heading-style', md.heading_italic ? 'italic' : 'normal')
+    if (md.blockquote_weight !== null) {
+      root.style.setProperty('--md-blockquote-weight', String(md.blockquote_weight))
+    } else {
+      root.style.removeProperty('--md-blockquote-weight')
+    }
+    root.style.setProperty('--md-blockquote-style', md.blockquote_italic ? 'italic' : 'normal')
   })
 
   function applySnapshot(snapshot: TreeSnapshot) {
@@ -1623,6 +1677,27 @@
     const normalizeStack = (raw: unknown, fallback: string[]) => (Array.isArray(raw) && raw.every((item) => typeof item === 'string') && raw.length ? [...raw] : [...fallback])
     const normalizeSize = (raw: unknown, fallback: number) => (typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : fallback)
     const normalizeWeight = (raw: unknown, fallback: number) => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 100 && raw <= 900 ? raw : fallback)
+    const normalizeMarkdownWeight = (raw: unknown) => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 300 && raw <= 800 ? raw : null)
+    const normalizeMarkdownFont = (raw: unknown) => (
+      Array.isArray(raw) && raw.length > 0 && raw.every((item) => typeof item === 'string' && item.trim().length > 0)
+        ? [...raw]
+        : null
+    )
+    const normalizeThemeOverrides = (raw: unknown): ThemeOverrides => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      const result: ThemeOverrides = {}
+      for (const [themeKey, themeColors] of Object.entries(raw as Record<string, unknown>)) {
+        if (!themeColors || typeof themeColors !== 'object' || Array.isArray(themeColors)) continue
+        const validColors: Record<string, string> = {}
+        for (const [role, color] of Object.entries(themeColors as Record<string, unknown>)) {
+          if (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) {
+            validColors[role] = color.toLowerCase()
+          }
+        }
+        if (Object.keys(validColors).length > 0) result[themeKey] = validColors
+      }
+      return result
+    }
     return {
       theme: value.theme === 'warm-paper' ? 'warm-paper' : 'warm-charcoal',
       surface_mode: value.surface_mode === 'framed' ? 'framed' : 'seamless',
@@ -1641,6 +1716,14 @@
         ui: normalizeWeight(value.font_weights?.ui, defaultAppearance.font_weights.ui),
         body: normalizeWeight(value.font_weights?.body, defaultAppearance.font_weights.body),
         monospace: normalizeWeight(value.font_weights?.monospace, defaultAppearance.font_weights.monospace),
+      },
+      theme_overrides: normalizeThemeOverrides(value.theme_overrides),
+      markdown: {
+        heading_font: normalizeMarkdownFont(value.markdown?.heading_font),
+        heading_weight: normalizeMarkdownWeight(value.markdown?.heading_weight),
+        heading_italic: typeof value.markdown?.heading_italic === 'boolean' ? value.markdown.heading_italic : false,
+        blockquote_weight: normalizeMarkdownWeight(value.markdown?.blockquote_weight),
+        blockquote_italic: typeof value.markdown?.blockquote_italic === 'boolean' ? value.markdown.blockquote_italic : false,
       },
       file_icons: value.file_icons,
     }

@@ -9,6 +9,8 @@
     AppearanceView,
     DeletionMode,
     EditorPreferences,
+    MarkdownAppearance,
+    MarkdownColorRole,
     SupportedDeletionMode,
     ThemeId,
   } from './sharedTypes'
@@ -110,6 +112,11 @@
     { value: 500, label: 'Medium' },
     { value: 600, label: 'Semibold' },
   ]
+  const markdownFontWeightOptions: { value: number; label: string }[] = [
+    ...fontWeightOptions,
+    { value: 700, label: 'Bold' },
+    { value: 800, label: 'Extra Bold' },
+  ]
   const colorTokens: { id: string; label: string; cssVar: string; role: string }[] = [
     { id: 'bg-app', label: 'Canvas', cssVar: '--bg-app', role: 'Outer backdrop' },
     { id: 'bg-panel', label: 'Panels', cssVar: '--bg-panel', role: 'Sidebars & bars' },
@@ -120,18 +127,31 @@
     { id: 'warn', label: 'Warning', cssVar: '--warn', role: 'Unsaved & folders' },
     { id: 'border', label: 'Borders', cssVar: '--border', role: 'Dividers' },
   ]
-  const markdownColorTokens: { id: string; label: string; cssVar: string; previewVar: string; role: string }[] = [
-    { id: 'md-h1', label: 'Heading 1', cssVar: '--md-h1', previewVar: '--ink', role: '# Document title' },
-    { id: 'md-h2', label: 'Heading 2', cssVar: '--md-h2', previewVar: '--ink', role: '## Section heading' },
-    { id: 'md-h3', label: 'Heading 3', cssVar: '--md-h3', previewVar: '--ink-muted', role: '### Subsection heading' },
-    { id: 'md-h4', label: 'Heading 4-6', cssVar: '--md-h4', previewVar: '--ink-muted', role: '#### Minor headings' },
-    { id: 'md-emphasis', label: 'Bold & italic', cssVar: '--md-strong', previewVar: '--ink', role: '**Strong** and *emphasis*' },
-    { id: 'md-code', label: 'Inline code', cssVar: '--md-code', previewVar: '--accent', role: '`monospace` spans' },
-    { id: 'md-code-bg', label: 'Code block', cssVar: '--md-code-bg', previewVar: '--bg-panel', role: 'Fenced code surface' },
-    { id: 'md-quote', label: 'Blockquote', cssVar: '--md-quote', previewVar: '--warn', role: '> Quote bar and text' },
-    { id: 'md-link', label: 'Markdown links', cssVar: '--md-link', previewVar: '--link', role: '[Internal & web links]' },
-    { id: 'md-syntax', label: 'Syntax markers', cssVar: '--md-syntax', previewVar: '--ink-faint', role: '#, *, > and fence markers' },
+  const markdownColorRoles: { id: MarkdownColorRole; label: string; role: string }[] = [
+    { id: 'h1', label: 'Heading 1', role: '# Document title' },
+    { id: 'h2', label: 'Heading 2', role: '## Section heading' },
+    { id: 'h3', label: 'Heading 3', role: '### Subsection heading' },
+    { id: 'h4', label: 'Heading 4', role: '#### Level 4 heading' },
+    { id: 'h5', label: 'Heading 5', role: '##### Level 5 heading' },
+    { id: 'h6', label: 'Heading 6', role: '###### Level 6 heading' },
+    { id: 'bold', label: 'Bold', role: '**Strong text**' },
+    { id: 'italic', label: 'Italic', role: '*Emphasis text*' },
+    { id: 'inline_code', label: 'Inline code', role: '`monospace` text color' },
+    { id: 'blockquote', label: 'Blockquote', role: '> Quote text color' },
   ]
+
+  function defaultThemeHex(theme: ThemeId, role: MarkdownColorRole): string {
+    if (theme === 'warm-paper') {
+      if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#6f685e'
+      if (role === 'h6') return '#928a7e'
+      if (role === 'inline_code') return '#a66321'
+      return '#26231f'
+    }
+    if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#9d9588'
+    if (role === 'h6') return '#746e63'
+    if (role === 'inline_code') return '#d69a52'
+    return '#e7e2d7'
+  }
 
   function activeFontPreset(presets: FontPreset[], stack: string[]): FontPreset | undefined {
     const primary = stack[0] ?? ''
@@ -161,6 +181,64 @@
     void onSetAppearance({ font_weights: { ...appearance.font_weights, [kind]: weight } })
   }
 
+  function headingFontLabel(): string {
+    return appearance.markdown.heading_font
+      ? fontDisplayLabel(bodyFontPresets, appearance.markdown.heading_font)
+      : 'Theme default'
+  }
+
+  function markdownWeightLabel(weight: number | null): string {
+    if (weight === null) return 'Theme default'
+    return markdownFontWeightOptions.find((option) => option.value === weight)?.label ?? String(weight)
+  }
+
+  function updateMarkdown(patch: Partial<MarkdownAppearance>) {
+    void onSetAppearance({ markdown: { ...appearance.markdown, ...patch } })
+  }
+
+  function resetAllMarkdownStyles() {
+    void onSetAppearance({
+      markdown: {
+        heading_font: null,
+        heading_weight: null,
+        heading_italic: false,
+        blockquote_weight: null,
+        blockquote_italic: false,
+      },
+    })
+  }
+
+  function setMarkdownColor(role: MarkdownColorRole, color: string) {
+    const normalized = color.trim().toLowerCase()
+    if (!/^#[0-9a-f]{6}$/.test(normalized)) return
+    const nextThemeColors = { ...(appearance.theme_overrides[appearance.theme] ?? {}), [role]: normalized }
+    void onSetAppearance({
+      theme_overrides: { ...appearance.theme_overrides, [appearance.theme]: nextThemeColors },
+    })
+  }
+
+  function resetMarkdownColor(role: MarkdownColorRole) {
+    const currentThemeColors = appearance.theme_overrides[appearance.theme]
+    if (!currentThemeColors || !(role in currentThemeColors)) return
+    const nextThemeColors = { ...currentThemeColors }
+    delete nextThemeColors[role]
+    const nextOverrides = { ...appearance.theme_overrides }
+    if (Object.keys(nextThemeColors).length > 0) nextOverrides[appearance.theme] = nextThemeColors
+    else delete nextOverrides[appearance.theme]
+    void onSetAppearance({ theme_overrides: nextOverrides })
+  }
+
+  function resetAllMarkdownColorsForTheme() {
+    const currentThemeColors = appearance.theme_overrides[appearance.theme]
+    if (!currentThemeColors) return
+    const nextThemeColors = { ...currentThemeColors }
+    for (const role of markdownColorRoles) delete nextThemeColors[role.id]
+    const nextOverrides = { ...appearance.theme_overrides }
+    if (Object.keys(nextThemeColors).length > 0) nextOverrides[appearance.theme] = nextThemeColors
+    else delete nextOverrides[appearance.theme]
+    void onSetAppearance({ theme_overrides: nextOverrides })
+  }
+
   let scope = $state<Scope>('workspace')
   let query = $state('')
   let newExtension = $state('')
@@ -171,9 +249,22 @@
   let uiWeightMenuOpen = $state(false)
   let bodyWeightMenuOpen = $state(false)
   let monoWeightMenuOpen = $state(false)
+  let markdownStylesOpen = $state(false)
+  let headingFontMenuOpen = $state(false)
+  let headingWeightMenuOpen = $state(false)
+  let blockquoteWeightMenuOpen = $state(false)
   let themeColorsOpen = $state(false)
   let appearanceDisabled = $derived(!workspaceId || appearanceSaving)
   let currentThemeLabel = $derived(themeOptions.find((option) => option.value === appearance.theme)?.label ?? appearance.theme)
+  let activeThemeOverrides = $derived(appearance.theme_overrides[appearance.theme] ?? {})
+  let hasThemeColorOverrides = $derived(markdownColorRoles.some((role) => Boolean(activeThemeOverrides[role.id])))
+  let hasMarkdownStyleOverrides = $derived(
+    appearance.markdown.heading_font !== null
+    || appearance.markdown.heading_weight !== null
+    || appearance.markdown.heading_italic
+    || appearance.markdown.blockquote_weight !== null
+    || appearance.markdown.blockquote_italic,
+  )
   let blockedList = $derived(blockedExtensions.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean))
   let normalizedQuery = $derived(query.trim().toLowerCase())
   let searching = $derived(normalizedQuery.length > 0)
@@ -231,7 +322,10 @@
   let showMonoFont = $derived(matches('editor font', 'code font', 'monospace', 'typography', 'font', 'size', 'weight', 'cascadia', 'jetbrains'))
   let showTypographyGroup = $derived((searching || scope === 'workspace') && (showUiFont || showBodyFont || showMonoFont))
 
-  let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch', 'markdown', 'heading', 'header', 'blockquote', 'code'))
+  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'color', 'weight'))
+  let showMarkdownStylesGroup = $derived((searching || scope === 'workspace') && showMarkdownStyles)
+
+  let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch'))
   let showThemeColorsGroup = $derived((searching || scope === 'workspace') && showThemeColors)
 
   let showExclusions = $derived(matches('exclusions', 'excluded files', 'excluded folders', 'hide', 'ignore', 'index'))
@@ -250,7 +344,7 @@
   let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder'))
 
   let hasAnyMatch = $derived(
-    showAppearanceGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
+    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
 </script>
 
@@ -476,6 +570,205 @@
         </section>
       {/if}
 
+      {#if showMarkdownStylesGroup}
+        <section class="settings-group">
+          <div class="settings-group-header">
+            <h2>Markdown styles</h2>
+            {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
+          </div>
+          <details class="settings-card settings-disclosure" open={searching || markdownStylesOpen} ontoggle={(event) => { if (!searching) markdownStylesOpen = (event.currentTarget as HTMLDetailsElement).open }}>
+            <summary class="setting-row settings-disclosure-summary">
+              <div class="setting-info">
+                <span class="setting-label">Customize Markdown colors and styles</span>
+                <span class="setting-desc">Heading and blockquote formatting, plus per-theme text colors for Live Preview and Read mode.</span>
+              </div>
+              <span class="settings-disclosure-chevron" aria-hidden="true"><Icon name="chevron-down" size={15} /></span>
+            </summary>
+            <div class="settings-disclosure-body">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-label">Headings (H1–H6)</span>
+                  <span class="setting-desc">Shared font family, weight, and italic style for all heading levels.</span>
+                </div>
+                <div class="setting-control setting-control-wrap">
+                  <details class="setting-select" bind:open={headingFontMenuOpen}>
+                    <summary aria-label="Heading font" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                      <span>{headingFontLabel()}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Heading font">
+                      <button
+                        class="popup-menu-item"
+                        aria-pressed={appearance.markdown.heading_font === null}
+                        disabled={appearanceDisabled}
+                        onclick={() => { headingFontMenuOpen = false; updateMarkdown({ heading_font: null }) }}
+                      >
+                        Theme default{#if appearance.markdown.heading_font === null}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                      </button>
+                      {#each bodyFontPresets as preset (preset.id)}
+                        {@const selected = appearance.markdown.heading_font !== null && activeFontPreset(bodyFontPresets, appearance.markdown.heading_font)?.id === preset.id}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={selected}
+                          disabled={appearanceDisabled}
+                          onclick={() => { headingFontMenuOpen = false; updateMarkdown({ heading_font: [...preset.stack] }) }}
+                        >
+                          {preset.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                  <details class="setting-select setting-select-compact" bind:open={headingWeightMenuOpen}>
+                    <summary aria-label="Heading weight" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                      <span>{markdownWeightLabel(appearance.markdown.heading_weight)}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Heading weight">
+                      <button
+                        class="popup-menu-item"
+                        aria-pressed={appearance.markdown.heading_weight === null}
+                        disabled={appearanceDisabled}
+                        onclick={() => { headingWeightMenuOpen = false; updateMarkdown({ heading_weight: null }) }}
+                      >
+                        Theme default{#if appearance.markdown.heading_weight === null}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                      </button>
+                      {#each markdownFontWeightOptions as option (option.value)}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={appearance.markdown.heading_weight === option.value}
+                          disabled={appearanceDisabled}
+                          onclick={() => { headingWeightMenuOpen = false; updateMarkdown({ heading_weight: option.value }) }}
+                        >
+                          {option.label}{#if appearance.markdown.heading_weight === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                  <label class="setting-inline-toggle">
+                    <input
+                      type="checkbox"
+                      aria-label="Heading italic"
+                      checked={appearance.markdown.heading_italic}
+                      disabled={appearanceDisabled}
+                      onchange={(event) => updateMarkdown({ heading_italic: event.currentTarget.checked })}
+                    />
+                    <span>Italic</span>
+                  </label>
+                  <button
+                    class="text-button text-button-compact"
+                    type="button"
+                    aria-label="Reset heading styles"
+                    disabled={appearanceDisabled || (appearance.markdown.heading_font === null && appearance.markdown.heading_weight === null && !appearance.markdown.heading_italic)}
+                    onclick={() => updateMarkdown({ heading_font: null, heading_weight: null, heading_italic: false })}
+                  >Reset</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-label">Blockquotes</span>
+                  <span class="setting-desc">Font weight and italic style for quoted blocks.</span>
+                </div>
+                <div class="setting-control setting-control-wrap">
+                  <details class="setting-select setting-select-compact" bind:open={blockquoteWeightMenuOpen}>
+                    <summary aria-label="Blockquote weight" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                      <span>{markdownWeightLabel(appearance.markdown.blockquote_weight)}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Blockquote weight">
+                      <button
+                        class="popup-menu-item"
+                        aria-pressed={appearance.markdown.blockquote_weight === null}
+                        disabled={appearanceDisabled}
+                        onclick={() => { blockquoteWeightMenuOpen = false; updateMarkdown({ blockquote_weight: null }) }}
+                      >
+                        Theme default{#if appearance.markdown.blockquote_weight === null}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                      </button>
+                      {#each markdownFontWeightOptions as option (option.value)}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={appearance.markdown.blockquote_weight === option.value}
+                          disabled={appearanceDisabled}
+                          onclick={() => { blockquoteWeightMenuOpen = false; updateMarkdown({ blockquote_weight: option.value }) }}
+                        >
+                          {option.label}{#if appearance.markdown.blockquote_weight === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                  <label class="setting-inline-toggle">
+                    <input
+                      type="checkbox"
+                      aria-label="Blockquote italic"
+                      checked={appearance.markdown.blockquote_italic}
+                      disabled={appearanceDisabled}
+                      onchange={(event) => updateMarkdown({ blockquote_italic: event.currentTarget.checked })}
+                    />
+                    <span>Italic</span>
+                  </label>
+                  <button
+                    class="text-button text-button-compact"
+                    type="button"
+                    aria-label="Reset blockquote styles"
+                    disabled={appearanceDisabled || (appearance.markdown.blockquote_weight === null && !appearance.markdown.blockquote_italic)}
+                    onclick={() => updateMarkdown({ blockquote_weight: null, blockquote_italic: false })}
+                  >Reset</button>
+                </div>
+              </div>
+
+              <div class="setting-row setting-row-stack">
+                <div class="setting-info">
+                  <span class="setting-label">Markdown text colors ({currentThemeLabel})</span>
+                  <span class="setting-desc">Per-theme text color overrides. Empty roles inherit from the active theme.</span>
+                </div>
+                <div class="color-token-list" aria-label="Markdown color roles">
+                  {#each markdownColorRoles as role (role.id)}
+                    {@const customColor = activeThemeOverrides[role.id]}
+                    <div class="color-token-item color-token-row">
+                      <input
+                        class="color-token-picker"
+                        type="color"
+                        aria-label={`${role.label} color`}
+                        value={customColor ?? defaultThemeHex(appearance.theme, role.id)}
+                        disabled={appearanceDisabled}
+                        onchange={(event) => setMarkdownColor(role.id, event.currentTarget.value)}
+                      />
+                      <span class="color-token-name">{role.label}</span>
+                      <span class="color-token-role">{role.role}</span>
+                      <span class="color-token-status" class:customized={Boolean(customColor)}>{customColor ?? 'Theme default'}</span>
+                      <button
+                        class="text-button text-button-compact"
+                        type="button"
+                        aria-label={`Reset ${role.label} color`}
+                        disabled={appearanceDisabled || !customColor}
+                        onclick={() => resetMarkdownColor(role.id)}
+                      >Reset</button>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+
+              <div class="setting-row theme-actions-row">
+                <div class="theme-actions-group">
+                  <button
+                    class="text-button"
+                    type="button"
+                    disabled={appearanceDisabled || !hasThemeColorOverrides}
+                    onclick={resetAllMarkdownColorsForTheme}
+                  >Reset colors for {currentThemeLabel}</button>
+                  <button
+                    class="text-button"
+                    type="button"
+                    disabled={appearanceDisabled || !hasMarkdownStyleOverrides}
+                    onclick={resetAllMarkdownStyles}
+                  >Reset all formatting</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+      {/if}
+
       {#if showThemeColorsGroup}
         <section class="settings-group">
           <div class="settings-group-header">
@@ -500,22 +793,6 @@
                   {#each colorTokens as token (token.id)}
                     <button class="color-token-item" type="button" disabled title="Not available yet">
                       <span class="color-token-swatch" style:background={`var(${token.cssVar})`}></span>
-                      <span class="color-token-name">{token.label}</span>
-                      <span class="color-token-role">{token.role}</span>
-                      <span class="color-token-var">{token.cssVar}</span>
-                    </button>
-                  {/each}
-                </div>
-              </div>
-              <div class="setting-row setting-row-stack">
-                <div class="setting-info">
-                  <span class="setting-label">Markdown colors</span>
-                  <span class="setting-desc">Heading levels, code, quotes, links, and syntax markers in Source and Read modes.</span>
-                </div>
-                <div class="color-token-list" aria-label="Markdown color roles">
-                  {#each markdownColorTokens as token (token.id)}
-                    <button class="color-token-item" type="button" disabled title="Not available yet">
-                      <span class="color-token-swatch" style:background={`var(${token.previewVar})`}></span>
                       <span class="color-token-name">{token.label}</span>
                       <span class="color-token-role">{token.role}</span>
                       <span class="color-token-var">{token.cssVar}</span>

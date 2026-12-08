@@ -43,6 +43,13 @@ def default_workspace_appearance() -> dict[str, object]:
         },
         "font_sizes": {"ui": 14, "body": 16, "monospace": 14},
         "font_weights": {"ui": 400, "body": 400, "monospace": 400},
+        "markdown": {
+            "heading_font": None,
+            "heading_weight": None,
+            "heading_italic": False,
+            "blockquote_weight": None,
+            "blockquote_italic": False,
+        },
         "theme_overrides": {},
         "custom_themes": {},
         "file_icons": {"set": "minimal", "extensions": {}},
@@ -182,6 +189,42 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         if isinstance(weight, bool) or not isinstance(weight, int) or not (100 <= weight <= 900):
             raise ValueError(f"appearance.font_weights.{name} must be an integer between 100 and 900")
 
+    markdown = _object_with_string_keys(appearance["markdown"])
+    if markdown is None or markdown.keys() != {
+        "heading_font",
+        "heading_weight",
+        "heading_italic",
+        "blockquote_weight",
+        "blockquote_italic",
+    }:
+        raise ValueError(
+            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, and blockquote_italic"
+        )
+    heading_font = markdown["heading_font"]
+    if heading_font is not None:
+        heading_stack = _object_list(heading_font)
+        if (
+            heading_stack is None
+            or not heading_stack
+            or any(not isinstance(font, str) or not font.strip() for font in heading_stack)
+        ):
+            raise ValueError(
+                "appearance.markdown.heading_font must be null or a non-empty list of strings"
+            )
+    for weight_key in ("heading_weight", "blockquote_weight"):
+        weight_value = markdown[weight_key]
+        if weight_value is not None and (
+            isinstance(weight_value, bool)
+            or not isinstance(weight_value, int)
+            or not (300 <= weight_value <= 800)
+        ):
+            raise ValueError(
+                f"appearance.markdown.{weight_key} must be null or an integer between 300 and 800"
+            )
+    for bool_key in ("heading_italic", "blockquote_italic"):
+        if not isinstance(markdown[bool_key], bool):
+            raise ValueError(f"appearance.markdown.{bool_key} must be a boolean")
+
     overrides = _object_with_string_keys(appearance["theme_overrides"])
     if overrides is None:
         raise ValueError("appearance.theme_overrides must be an object")
@@ -190,10 +233,14 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         if colors is None:
             raise ValueError("appearance.theme_overrides must map themes to colors")
         if any(
-            not isinstance(token, str) or not isinstance(color, str)
+            not isinstance(token, str)
+            or not isinstance(color, str)
+            or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None
             for token, color in colors.items()
         ):
-            raise ValueError("appearance theme overrides must contain color strings")
+            raise ValueError(
+                "appearance theme overrides must contain hex color strings (#rrggbb)"
+            )
 
     custom_themes = _object_with_string_keys(appearance["custom_themes"])
     if custom_themes is None:
@@ -279,8 +326,20 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
     ):
         settings.pop(key, None)
     appearance = _object_with_string_keys(settings.get("appearance"))
-    if appearance is not None and "font_weights" not in appearance:
-        appearance["font_weights"] = {"ui": 400, "body": 400, "monospace": 400}
+    if appearance is not None:
+        if "font_weights" not in appearance:
+            appearance["font_weights"] = {"ui": 400, "body": 400, "monospace": 400}
+        default_markdown = cast(
+            dict[str, object], default_workspace_appearance()["markdown"]
+        )
+        if "markdown" not in appearance:
+            appearance["markdown"] = dict(default_markdown)
+        else:
+            existing_markdown = _object_with_string_keys(appearance["markdown"])
+            if existing_markdown is not None:
+                for key, value in default_markdown.items():
+                    existing_markdown.setdefault(key, value)
+                appearance["markdown"] = existing_markdown
         settings["appearance"] = appearance
     validate_workspace_settings(settings)
     return settings

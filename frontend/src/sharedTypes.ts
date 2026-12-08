@@ -12,6 +12,28 @@ export type AppearanceFonts = { ui: string[]; body: string[]; monospace: string[
 export type AppearanceFontSizes = { ui: number; body: number; monospace: number }
 export type AppearanceFontWeights = { ui: number; body: number; monospace: number }
 
+export type MarkdownColorRole =
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'h4'
+  | 'h5'
+  | 'h6'
+  | 'bold'
+  | 'italic'
+  | 'inline_code'
+  | 'blockquote'
+
+export type ThemeOverrides = Record<string, Record<string, string>>
+
+export type MarkdownAppearance = {
+  heading_font: string[] | null
+  heading_weight: number | null
+  heading_italic: boolean
+  blockquote_weight: number | null
+  blockquote_italic: boolean
+}
+
 export type AppearancePatch = {
   theme?: ThemeId
   surface_mode?: SurfaceMode
@@ -19,6 +41,8 @@ export type AppearancePatch = {
   fonts?: AppearanceFonts
   font_sizes?: AppearanceFontSizes
   font_weights?: AppearanceFontWeights
+  theme_overrides?: ThemeOverrides
+  markdown?: MarkdownAppearance
 }
 
 export type AppearanceView = {
@@ -28,6 +52,8 @@ export type AppearanceView = {
   fonts: AppearanceFonts
   font_sizes: AppearanceFontSizes
   font_weights: AppearanceFontWeights
+  theme_overrides: ThemeOverrides
+  markdown: MarkdownAppearance
 }
 
 export type EditorPreferences = {

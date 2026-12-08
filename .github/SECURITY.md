@@ -1,6 +1,6 @@
 # Security Policy
 
-acornwiki is planned as a local Windows desktop application. The application is still under development, but reports about the code and project setup are welcome.
+acornwiki is a local Windows desktop application under active development. Reports about the code and project setup are welcome.
 
 ## Reporting a Vulnerability
 

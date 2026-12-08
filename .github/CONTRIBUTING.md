@@ -11,6 +11,8 @@ Contributions are welcome for focused bug fixes, documentation updates, and impr
 
 ## Development Setup
 
+Prerequisites: Python 3.13+, Node.js and npm, a Rust toolchain, and `rg` (`ripgrep`) on `PATH`.
+
 From the repository root in PowerShell:
 
 ```powershell
@@ -18,31 +20,38 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
 
-cd frontend
-npm install
-cd ..
+Push-Location rust/markdown_links
+maturin develop --release --locked
+Pop-Location
+
+Push-Location frontend
+npm ci
+Pop-Location
 ```
 
 ## Local Checks
 
-Run the Python checks from the repository root:
+Run the Python checks and unit tests from the repository root:
 
 ```powershell
 pyright
 ruff check .
 ruff format --check .
+python -m unittest discover -s tests
 ```
 
-Run the frontend checks:
+Run the frontend checks and test scripts:
 
 ```powershell
-cd frontend
+Push-Location frontend
 npm run check
 npm run build
-cd ..
+npm run test:editor
+npm run test:text
+Pop-Location
 ```
 
-The automated test suite has not been set up yet. When tests are added, run the relevant tests and include the results with your change.
+Additional targeted Playwright/Node checks live under `frontend/tests/` (for example `split_view_check.cjs`, `content_search_check.cjs`, `backlinks_check.cjs`, and `session_recovery_check.cjs`) and can be run directly with `node tests/<script>` from `frontend/`.
 
 ## Issues and Pull Requests
 

@@ -16,7 +16,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
-import type { SyntaxNode } from '@lezer/common'
+import type { SyntaxNode, Tree } from '@lezer/common'
 import { icons } from './icons'
 
 export type LivePreviewOptions = {
@@ -324,12 +324,89 @@ function extractLinkHref(state: EditorView['state'], node: SyntaxNode): string {
   return match?.[1] ?? ''
 }
 
+function isInsideCodeContext(tree: Tree, pos: number): boolean {
+  for (const bias of [-1, 1] as const) {
+    let cur: SyntaxNode | null = tree.resolveInner(pos, bias)
+    while (cur) {
+      if (cur.name === 'FencedCode' || cur.name === 'CodeBlock') return true
+      if (
+        (cur.name === 'InlineCode' || cur.name === 'CodeText' || cur.name === 'URL' || cur.name === 'HTMLBlock') &&
+        pos > cur.from &&
+        pos < cur.to
+      ) {
+        return true
+      }
+      cur = cur.parent
+    }
+  }
+  return false
+}
+
+function findPairedDelimiterSpan(
+  text: string,
+  offset: number,
+  marker: string,
+): { from: number; to: number } | null {
+  const positions: number[] = []
+  let i = 0
+  while (i < text.length) {
+    if (text[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (text[i] === '`') {
+      let run = 0
+      while (i + run < text.length && text[i + run] === '`') run++
+      let j = i + run
+      let closedAt = -1
+      while (j < text.length) {
+        if (text[j] === '`') {
+          let closeRun = 0
+          while (j + closeRun < text.length && text[j + closeRun] === '`') closeRun++
+          if (closeRun === run) {
+            closedAt = j + closeRun
+            break
+          }
+          j += closeRun
+        } else {
+          j++
+        }
+      }
+      i = closedAt !== -1 ? closedAt : i + run
+      continue
+    }
+    if (text.startsWith(marker, i)) {
+      if (marker.length === 1 && (text[i - 1] === marker || text[i + 1] === marker)) {
+        i++
+        continue
+      }
+      positions.push(i)
+      i += marker.length
+      continue
+    }
+    i++
+  }
+
+  for (let idx = 0; idx + 1 < positions.length; idx += 2) {
+    const innerFrom = positions[idx] + marker.length
+    const innerTo = positions[idx + 1]
+    if (innerFrom < innerTo && offset >= innerFrom && offset <= innerTo) {
+      return { from: innerFrom, to: innerTo }
+    }
+  }
+  return null
+}
+
 function supplementMidTypingEmphasis(
   state: EditorView['state'],
+  tree: Tree,
+  visibleRanges: readonly { from: number; to: number }[],
   ranges: Range<Decoration>[],
 ): void {
   const seenLines = new Set<number>()
   for (const sel of state.selection.ranges) {
+    if (!visibleRanges.some((r) => sel.head >= r.from && sel.head <= r.to)) continue
+    if (isInsideCodeContext(tree, sel.head)) continue
     const line = state.doc.lineAt(sel.head)
     if (seenLines.has(line.number)) continue
     seenLines.add(line.number)
@@ -341,209 +418,225 @@ function supplementMidTypingEmphasis(
       ['~~', 'cm-lp-strike'],
       ['*', 'cm-lp-em'],
     ] as const) {
-      const before = text.lastIndexOf(marker, offset - 1)
-      if (before === -1) continue
-      const after = text.indexOf(marker, offset)
-      if (after === -1 || before + marker.length >= after) continue
-      if (marker.length === 1) {
-        if (text[before - 1] === marker || text[before + 1] === marker) continue
-        if (text[after - 1] === marker || text[after + 1] === marker) continue
-      }
-      const inner = text.slice(before + marker.length, after)
+      const span = findPairedDelimiterSpan(text, offset, marker)
+      if (!span) continue
+      const inner = text.slice(span.from, span.to)
       if (!inner || inner.includes('\n')) continue
-      ranges.push(Decoration.mark({ class: cls }).range(line.from + before + marker.length, line.from + after))
+      ranges.push(Decoration.mark({ class: cls }).range(line.from + span.from, line.from + span.to))
     }
   }
 }
 
 function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): DecorationSet {
-  const { state } = view
+  const { state, visibleRanges } = view
+  if (visibleRanges.length === 0) return Decoration.none
+
   const ranges: Range<Decoration>[] = []
-  const tree = ensureSyntaxTree(state, state.doc.length, 120) ?? syntaxTree(state)
+  const maxVisibleTo = visibleRanges.reduce((max, r) => Math.max(max, r.to), 0)
+  const tree = ensureSyntaxTree(state, maxVisibleTo, 50) ?? syntaxTree(state)
+  const visibleFirstLine = state.doc.lineAt(visibleRanges[0].from).number
+  const visibleLastLine = state.doc.lineAt(maxVisibleTo).number
+  const seenNodes = new Set<string>()
 
   const addHideOrSyntax = (from: number, to: number, active: boolean) => {
     if (from >= to) return
     ranges.push((active ? Decoration.mark({ class: 'cm-lp-syntax' }) : HIDE_DECO).range(from, to))
   }
 
-  tree.iterate({
-    enter(nodeRef) {
-      const { name, from, to, node } = nodeRef
-
-      if (name.startsWith('ATXHeading')) {
-        const level = Number(name.slice(10))
-        if (level >= 1 && level <= 6) {
-          const firstLine = state.doc.lineAt(from).number
-          const lastLine = state.doc.lineAt(to).number
-          for (let n = firstLine; n <= lastLine; n++) {
-            ranges.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(state.doc.line(n).from))
-          }
-          const mark = node.getChild('HeaderMark')
-          if (mark) {
-            const active = isCursorOnLine(state, from, to)
-            const trail = state.sliceDoc(mark.to, mark.to + 1) === ' ' ? 1 : 0
-            addHideOrSyntax(mark.from, mark.to + trail, active)
-          }
+  for (const { from: rangeFrom, to: rangeTo } of visibleRanges) {
+    tree.iterate({
+      from: rangeFrom,
+      to: rangeTo,
+      enter(nodeRef) {
+        const { name, from, to, node } = nodeRef
+        const nodeKey = `${name}:${from}:${to}`
+        if (seenNodes.has(nodeKey)) {
+          if (name === 'FencedCode' && !isCursorInRange(state, from, to)) return false
+          return
         }
-        return
-      }
+        seenNodes.add(nodeKey)
 
-      if (name === 'Blockquote') {
-        const firstLine = state.doc.lineAt(from).number
-        const lastLine = state.doc.lineAt(to).number
-        for (let n = firstLine; n <= lastLine; n++) {
-          ranges.push(Decoration.line({ class: 'cm-lp-blockquote' }).range(state.doc.line(n).from))
-        }
-        return
-      }
-
-      if (name === 'QuoteMark') {
-        const active = isCursorOnLine(state, from, to)
-        const trail = state.sliceDoc(to, to + 1) === ' ' ? 1 : 0
-        addHideOrSyntax(from, to + trail, active)
-        return
-      }
-
-      if (name === 'HorizontalRule') {
-        const active = isCursorOnLine(state, from, to)
-        ranges.push(Decoration.line({ class: 'cm-lp-hr' }).range(state.doc.lineAt(from).from))
-        addHideOrSyntax(from, to, active)
-        return false
-      }
-
-      if (name === 'FencedCode') {
-        const openLine = state.doc.lineAt(from)
-        const closeLine = state.doc.lineAt(to)
-        for (let n = openLine.number; n <= closeLine.number; n++) {
-          const lineFrom = state.doc.line(n).from
-          const cls = [
-            'cm-lp-codeblock',
-            n === openLine.number ? 'cm-lp-codeblock-start' : '',
-            n === closeLine.number ? 'cm-lp-codeblock-end' : '',
-          ].filter(Boolean).join(' ')
-          ranges.push(Decoration.line({ class: cls }).range(lineFrom))
-        }
-
-        const active = isCursorInRange(state, from, to)
-        if (!active) {
-          const infoNode = node.getChild('CodeInfo')
-          const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
-          const bodyStart = openLine.to < closeLine.from ? openLine.to + 1 : openLine.to
-          const bodyEnd = closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart
-          const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
-          ranges.push(
-            Decoration.replace({ widget: new CodeHeaderWidget(lang, codeBody) }).range(openLine.from, openLine.to),
-          )
-          if (closeLine.number > openLine.number) {
-            ranges.push(Decoration.line({ class: 'cm-lp-codeblock-end-hidden' }).range(closeLine.from))
-            ranges.push(HIDE_DECO.range(closeLine.from, closeLine.to))
-          }
-          return false
-        }
-        for (const mark of node.getChildren('CodeMark')) {
-          ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(mark.from, mark.to))
-        }
-        if (node.getChild('CodeInfo')) {
-          const info = node.getChild('CodeInfo')!
-          ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(info.from, info.to))
-        }
-        return
-      }
-
-      if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough') {
-        const active = isCursorInRange(state, from, to)
-        const markName = name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
-        const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
-        ranges.push(Decoration.mark({ class: cls }).range(from, to))
-        for (const mark of node.getChildren(markName)) {
-          addHideOrSyntax(mark.from, mark.to, active)
-        }
-        return
-      }
-
-      if (name === 'InlineCode') {
-        const active = isCursorInRange(state, from, to)
-        ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(from, to))
-        for (const mark of node.getChildren('CodeMark')) {
-          addHideOrSyntax(mark.from, mark.to, active)
-        }
-        return
-      }
-
-      if (name === 'Escape') {
-        const active = isCursorInRange(state, from, to)
-        addHideOrSyntax(from, from + 1, active)
-        return
-      }
-
-      if (name === 'Link') {
-        const marks = node.getChildren('LinkMark')
-        if (marks.length < 3) return
-        const active = isCursorInRange(state, from, to)
-        const href = extractLinkHref(state, node)
-        const labelFrom = marks[0].to
-        const labelTo = marks[1].from
-        if (labelFrom < labelTo) {
-          ranges.push(
-            Decoration.mark({
-              class: 'cm-lp-link',
-              attributes: {
-                'data-lp-href': href,
-                title: href ? `${href} (Ctrl+Click to open)` : 'Ctrl+Click to open',
-              },
-            }).range(labelFrom, labelTo),
-          )
-        }
-        addHideOrSyntax(marks[0].from, marks[0].to, active)
-        addHideOrSyntax(marks[1].from, to, active)
-        return
-      }
-
-      if (name === 'Image') {
-        const parsed = parseImageSyntax(state.sliceDoc(from, to))
-        if (!parsed || !options.resolveImageSrc(parsed.src)) return
-        if (!isCursorOnLine(state, from, to)) {
-          ranges.push(HIDE_DECO.range(from, to))
-          return false
-        }
-        ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
-        return false
-      }
-
-      if (name === 'ListMark') {
-        const parent = node.parent
-        const raw = state.sliceDoc(from, to)
-        if (!/^[-+*]$/.test(raw)) return
-        const hasTaskSibling = parent?.name === 'ListItem' && parent.getChild('Task') !== null
-        if (hasTaskSibling) {
-          if (!isCursorOnLine(state, from, to)) {
-            const trail = state.sliceDoc(to, to + 1) === ' ' ? 1 : 0
-            ranges.push(HIDE_DECO.range(from, to + trail))
+        if (name.startsWith('ATXHeading')) {
+          const level = Number(name.slice(10))
+          if (level >= 1 && level <= 6) {
+            const firstLine = Math.max(state.doc.lineAt(from).number, visibleFirstLine)
+            const lastLine = Math.min(state.doc.lineAt(to).number, visibleLastLine)
+            for (let n = firstLine; n <= lastLine; n++) {
+              ranges.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(state.doc.line(n).from))
+            }
+            const mark = node.getChild('HeaderMark')
+            if (mark) {
+              const active = isCursorOnLine(state, from, to)
+              const trail = state.sliceDoc(mark.to, mark.to + 1) === ' ' ? 1 : 0
+              addHideOrSyntax(mark.from, mark.to + trail, active)
+            }
           }
           return
         }
-        if (!isCursorInRange(state, from, to)) {
-          ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(from, to))
-        }
-        return
-      }
 
-      if (name === 'TaskMarker') {
-        const markerText = state.sliceDoc(from, to)
-        const checked = /^\[[xX]\]$/.test(markerText)
-        if (checked) {
-          ranges.push(Decoration.line({ class: 'cm-lp-task-done' }).range(state.doc.lineAt(from).from))
+        if (name === 'Blockquote') {
+          const firstLine = Math.max(state.doc.lineAt(from).number, visibleFirstLine)
+          const lastLine = Math.min(state.doc.lineAt(to).number, visibleLastLine)
+          for (let n = firstLine; n <= lastLine; n++) {
+            ranges.push(Decoration.line({ class: 'cm-lp-blockquote' }).range(state.doc.line(n).from))
+          }
+          return
         }
-        if (!isCursorInRange(state, from, to)) {
-          ranges.push(Decoration.replace({ widget: new TaskCheckboxWidget(checked, from) }).range(from, to))
-        } else {
+
+        if (name === 'QuoteMark') {
+          const active = isCursorOnLine(state, from, to)
+          const trail = state.sliceDoc(to, to + 1) === ' ' ? 1 : 0
+          addHideOrSyntax(from, to + trail, active)
+          return
+        }
+
+        if (name === 'HorizontalRule') {
+          const active = isCursorOnLine(state, from, to)
+          ranges.push(Decoration.line({ class: 'cm-lp-hr' }).range(state.doc.lineAt(from).from))
+          addHideOrSyntax(from, to, active)
+          return false
+        }
+
+        if (name === 'FencedCode') {
+          const openLine = state.doc.lineAt(from)
+          const closeLine = state.doc.lineAt(to)
+          const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
+          const hasClosingFence = closeMark !== undefined
+          const firstVisible = Math.max(openLine.number, visibleFirstLine)
+          const lastVisible = Math.min(closeLine.number, visibleLastLine)
+          for (let n = firstVisible; n <= lastVisible; n++) {
+            const lineFrom = state.doc.line(n).from
+            const cls = [
+              'cm-lp-codeblock',
+              n === openLine.number ? 'cm-lp-codeblock-start' : '',
+              n === closeLine.number ? 'cm-lp-codeblock-end' : '',
+            ].filter(Boolean).join(' ')
+            ranges.push(Decoration.line({ class: cls }).range(lineFrom))
+          }
+
+          const active = isCursorInRange(state, from, to)
+          if (!active) {
+            const infoNode = node.getChild('CodeInfo')
+            const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
+            const bodyStart = openLine.to < to ? openLine.to + 1 : openLine.to
+            const bodyEnd = hasClosingFence ? (closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart) : to
+            const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
+            if (openLine.number >= visibleFirstLine && openLine.number <= visibleLastLine) {
+              ranges.push(
+                Decoration.replace({ widget: new CodeHeaderWidget(lang, codeBody) }).range(openLine.from, openLine.to),
+              )
+            }
+            if (hasClosingFence && closeLine.number >= visibleFirstLine && closeLine.number <= visibleLastLine) {
+              ranges.push(Decoration.line({ class: 'cm-lp-codeblock-end-hidden' }).range(closeLine.from))
+              ranges.push(HIDE_DECO.range(closeLine.from, closeLine.to))
+            }
+            return false
+          }
+          for (const mark of node.getChildren('CodeMark')) {
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(mark.from, mark.to))
+          }
+          if (node.getChild('CodeInfo')) {
+            const info = node.getChild('CodeInfo')!
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(info.from, info.to))
+          }
+          return
+        }
+
+        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough') {
+          const active = isCursorInRange(state, from, to)
+          const markName = name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
+          const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
+          ranges.push(Decoration.mark({ class: cls }).range(from, to))
+          for (const mark of node.getChildren(markName)) {
+            addHideOrSyntax(mark.from, mark.to, active)
+          }
+          return
+        }
+
+        if (name === 'InlineCode') {
+          const active = isCursorInRange(state, from, to)
+          ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(from, to))
+          for (const mark of node.getChildren('CodeMark')) {
+            addHideOrSyntax(mark.from, mark.to, active)
+          }
+          return
+        }
+
+        if (name === 'Escape') {
+          const active = isCursorInRange(state, from, to)
+          addHideOrSyntax(from, from + 1, active)
+          return
+        }
+
+        if (name === 'Link') {
+          const marks = node.getChildren('LinkMark')
+          if (marks.length < 3) return
+          const active = isCursorInRange(state, from, to)
+          const href = extractLinkHref(state, node)
+          const labelFrom = marks[0].to
+          const labelTo = marks[1].from
+          if (labelFrom < labelTo) {
+            ranges.push(
+              Decoration.mark({
+                class: 'cm-lp-link',
+                attributes: {
+                  'data-lp-href': href,
+                  title: href ? `${href} (Ctrl+Click to open)` : 'Ctrl+Click to open',
+                },
+              }).range(labelFrom, labelTo),
+            )
+          }
+          addHideOrSyntax(marks[0].from, marks[0].to, active)
+          addHideOrSyntax(marks[1].from, to, active)
+          return
+        }
+
+        if (name === 'Image') {
+          const parsed = parseImageSyntax(state.sliceDoc(from, to))
+          if (!parsed || !options.resolveImageSrc(parsed.src)) return
+          if (!isCursorOnLine(state, from, to)) {
+            ranges.push(HIDE_DECO.range(from, to))
+            return false
+          }
           ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
+          return false
         }
-      }
-    },
-  })
 
-  supplementMidTypingEmphasis(state, ranges)
+        if (name === 'ListMark') {
+          const parent = node.parent
+          const raw = state.sliceDoc(from, to)
+          if (!/^[-+*]$/.test(raw)) return
+          const hasTaskSibling = parent?.name === 'ListItem' && parent.getChild('Task') !== null
+          if (hasTaskSibling) {
+            if (!isCursorOnLine(state, from, to)) {
+              const trail = state.sliceDoc(to, to + 1) === ' ' ? 1 : 0
+              ranges.push(HIDE_DECO.range(from, to + trail))
+            }
+            return
+          }
+          if (!isCursorInRange(state, from, to)) {
+            ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(from, to))
+          }
+          return
+        }
+
+        if (name === 'TaskMarker') {
+          const markerText = state.sliceDoc(from, to)
+          const checked = /^\[[xX]\]$/.test(markerText)
+          if (checked) {
+            ranges.push(Decoration.line({ class: 'cm-lp-task-done' }).range(state.doc.lineAt(from).from))
+          }
+          if (!isCursorInRange(state, from, to)) {
+            ranges.push(Decoration.replace({ widget: new TaskCheckboxWidget(checked, from) }).range(from, to))
+          } else {
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
+          }
+        }
+      },
+    })
+  }
+
+  supplementMidTypingEmphasis(state, tree, visibleRanges, ranges)
   return Decoration.set(ranges, true)
 }
 
@@ -615,7 +708,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || treeGrew || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }

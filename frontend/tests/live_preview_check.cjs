@@ -48,6 +48,16 @@ async function maybeScreenshot(page, filename) {
     });
 
     await page.addInitScript((mediaEndpoint) => {
+      window.__copiedText = null;
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text) => {
+            window.__copiedText = text;
+          },
+        },
+        configurable: true,
+      });
+
       const state = new EventTarget();
       const notes = new Map([
         [
@@ -88,6 +98,22 @@ async function maybeScreenshot(page, filename) {
             has_bom: false,
           },
         ],
+        [
+          'edge.md',
+          {
+            content: [
+              '**one** middle **two**',
+              '',
+              '`a * b * c`',
+              '',
+              '```js',
+              'const a = 1',
+              'const b = 2',
+            ].join('\n'),
+            version: '1',
+            has_bom: false,
+          },
+        ],
       ]);
 
       const treeSnapshot = {
@@ -100,6 +126,7 @@ async function maybeScreenshot(page, filename) {
           items: [
             { name: 'live.md', is_directory: false, modified_time: null },
             { name: 'target.md', is_directory: false, modified_time: null },
+            { name: 'edge.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -226,6 +253,47 @@ async function maybeScreenshot(page, filename) {
 
     await panel.getByRole('button', { name: 'Live', exact: true }).click();
     await panel.locator('.note-content.live-preview .cm-content').waitFor();
+
+    // 8. Regression checks on edge.md: unclosed fenced code block & mid-typing emphasis
+    await page.getByRole('button', { name: 'edge.md', exact: true }).click();
+    const edgePanel = page.locator('.note-panel[data-note-path="edge.md"]');
+    await edgePanel.locator('.note-content.live-preview .cm-content').waitFor();
+
+    // Place cursor at start of line 1 ("**one** middle **two**"), outside the code block
+    const firstLine = edgePanel.locator('.cm-line').first();
+    await firstLine.click();
+    await page.keyboard.press('Home');
+    await page.waitForTimeout(150);
+
+    // 8a. Unclosed fenced code block at EOF keeps last line visible and copies full body
+    assert.equal(await edgePanel.locator('.cm-lp-codeblock-end-hidden').count(), 0);
+    const codeLinesText = await edgePanel.locator('.cm-lp-codeblock').allTextContents();
+    assert.ok(
+      codeLinesText.some((t) => t.includes('const b = 2')),
+      `Expected last line "const b = 2" to remain visible, got: ${JSON.stringify(codeLinesText)}`,
+    );
+    await edgePanel.locator('.cm-lp-code-copy').click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => window.__copiedText), 'const a = 1\nconst b = 2');
+
+    // 8b. Cursor inside "middle" of "**one** middle **two**" must NOT bold "middle"
+    await firstLine.click();
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 11; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+    const strongTexts = await firstLine.locator('.cm-lp-strong').allTextContents();
+    assert.ok(
+      !strongTexts.some((t) => t.includes('middle')),
+      `Expected "middle" not to be bolded, got strong spans: ${JSON.stringify(strongTexts)}`,
+    );
+
+    // 8c. Cursor on "b" inside "`a * b * c`" must NOT italicize "b"
+    const codeLine = edgePanel.locator('.cm-line', { hasText: 'a * b * c' });
+    await codeLine.click();
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+    assert.equal(await codeLine.locator('.cm-lp-em').count(), 0);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

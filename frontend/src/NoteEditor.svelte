@@ -192,6 +192,7 @@
   $effect(() => {
     const currentMode = mode
     const _endpoint = mediaUrl
+    void session.path
     const currentView = view
     if (!currentView) return
     currentView.dispatch({

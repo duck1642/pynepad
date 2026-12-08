@@ -11,6 +11,7 @@
     EditorPreferences,
     MarkdownAppearance,
     MarkdownColorRole,
+    NoteMode,
     SupportedDeletionMode,
     ThemeId,
   } from './sharedTypes'
@@ -35,6 +36,9 @@
     settingsMessage,
     creationFolderInput = $bindable(),
     folderSettingsMessage,
+    defaultNoteMode,
+    defaultNoteModeSaving,
+    defaultNoteModeError,
     deletionMode = 'recycle_bin',
     deletionModeSaving = false,
     deletionModeMessage = '',
@@ -46,6 +50,7 @@
     onSetAppearance,
     onSetEditorPreference,
     onSaveCreationFolder,
+    onSetDefaultNoteMode,
     onSetDeletionMode,
     onUpdateBlockedExtensions,
     onPing,
@@ -68,6 +73,9 @@
     settingsMessage: string
     creationFolderInput: string
     folderSettingsMessage: string
+    defaultNoteMode: NoteMode
+    defaultNoteModeSaving: boolean
+    defaultNoteModeError: string
     deletionMode?: DeletionMode
     deletionModeSaving?: boolean
     deletionModeMessage?: string
@@ -79,6 +87,7 @@
     onSetAppearance: (patch: AppearancePatch) => void | Promise<void>
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
+    onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSetDeletionMode?: (mode: SupportedDeletionMode) => void | Promise<void>
     onUpdateBlockedExtensions: (transform: (current: string[]) => string[]) => Promise<boolean>
     onPing: () => void | Promise<void>
@@ -315,7 +324,11 @@
 
   let showNewItemsFolder = $derived(matches('new items folder', 'workspace files', 'default folder', 'create', 'root'))
   let showDeletionMode = $derived(matches('deletion mode', 'delete', 'recycle bin', 'trash', 'permanent', 'workspace files'))
-  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showDeletionMode))
+  const noteModeLabels: Record<NoteMode, string> = { live: 'Live', source: 'Source', read: 'Read' }
+  const noteModes: NoteMode[] = ['live', 'source', 'read']
+  let noteModeMenuOpen = $state(false)
+  let showDefaultNoteMode = $derived(matches('default markdown note mode', 'live preview', 'source', 'read mode', 'workspace files'))
+  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showDeletionMode || showDefaultNoteMode))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
@@ -838,6 +851,36 @@
                 <button class="text-button" onclick={onSaveCreationFolder} disabled={!workspaceId}>Save folder</button>
               </div>
             </div>
+            {#if showDefaultNoteMode}
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-label">Default Markdown note mode</span>
+                  <span class="setting-desc">Choose how Markdown notes open in this workspace.</span>
+                  {#if defaultNoteModeError}<span role="alert" class="setting-feedback">{defaultNoteModeError}</span>{/if}
+                </div>
+                <div class="setting-control">
+                  <details class="setting-select" bind:open={noteModeMenuOpen}>
+                    <summary aria-label="Default Markdown note mode" aria-disabled={!workspaceId || defaultNoteModeSaving} onclick={(event) => { if (!workspaceId || defaultNoteModeSaving) event.preventDefault() }}>
+                      <span>{noteModeLabels[defaultNoteMode]}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Default Markdown note mode">
+                      {#each noteModes as mode (mode)}
+                        {@const selected = defaultNoteMode === mode}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={selected}
+                          disabled={!workspaceId || defaultNoteModeSaving}
+                          onclick={() => { noteModeMenuOpen = false; void onSetDefaultNoteMode(mode) }}
+                        >
+                          {noteModeLabels[mode]}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                </div>
+              </div>
+            {/if}
             {#if showDeletionMode}
               <div class="setting-row">
                 <div class="setting-info">

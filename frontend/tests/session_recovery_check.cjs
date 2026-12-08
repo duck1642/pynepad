@@ -96,9 +96,10 @@ const net = require('node:net');
             blocked_extensions: [],
             editor: { autosave: false, auto_reload: true, reload_notice: true },
           }),
-          get_workspace_settings: async () => ({
+          get_workspace_settings: async (workspace) => ({
             automatic_link_update: true,
             new_notes_folder: '.',
+            default_note_mode: workspace === 'test' ? 'source' : 'live',
             deletion_mode: 'recycle_bin',
             appearance,
           }),
@@ -150,6 +151,8 @@ const net = require('node:net');
     const rightTabs = page.locator('.document-tabs[data-pane="right"] .document-tab-select');
     await leftTabs.filter({ hasText: 'beta.md' }).waitFor();
     await rightTabs.filter({ hasText: 'gamma.md' }).waitFor();
+    await page.locator('.note-panel[data-note-path="beta.md"]').getByRole('button', { name: 'Source', pressed: true }).waitFor();
+    await page.locator('.note-panel[data-note-path="gamma.md"]').getByRole('button', { name: 'Source', pressed: true }).waitFor();
     assert.deepEqual((await leftTabs.allTextContents()).map((text) => text.trim()), ['alpha.md', 'helper.py', 'beta.md']);
     assert.deepEqual((await rightTabs.allTextContents()).map((text) => text.trim()), ['gamma.md']);
     assert.equal(await leftTabs.filter({ hasText: 'beta.md' }).getAttribute('aria-selected'), 'true');

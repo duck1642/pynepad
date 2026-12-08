@@ -327,6 +327,14 @@ class Bridge:
                 raise ValueError("Folder must be inside the workspace")
             save_workspace_settings(tree.root, settings)
 
+    def set_default_note_mode(self, workspace_id: str, mode: str) -> None:
+        """Save the initial Markdown editor mode for the active workspace."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            settings = load_workspace_settings(tree.root)
+            settings["default_note_mode"] = mode
+            save_workspace_settings(tree.root, settings)
+
     def set_deletion_mode(self, workspace_id: str, mode: str) -> None:
         """Save the deletion mode for the active workspace."""
         if mode not in ("recycle_bin", "permanent"):

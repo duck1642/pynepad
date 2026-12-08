@@ -33,6 +33,26 @@ class WorkspaceSettingsTests(unittest.TestCase):
             bridge.set_new_items_folder(workspace_id, "../outside")
         self.assertEqual(load_workspace_settings(root)["new_notes_folder"], "nested")
 
+    def test_default_markdown_note_mode_can_be_changed_per_workspace(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        bridge = Bridge()
+        self.addCleanup(bridge._close)
+        workspace_id = bridge.open_workspace(str(root))["workspace_id"]
+        self.addCleanup(lambda: bridge.close_workspace(workspace_id))
+
+        settings = bridge.get_workspace_settings(str(root))
+        self.assertEqual(settings["default_note_mode"], "live")
+        for mode in ("source", "read", "live"):
+            with self.subTest(mode=mode):
+                bridge.set_default_note_mode(workspace_id, mode)
+                settings = load_workspace_settings(root)
+                self.assertEqual(settings["default_note_mode"], mode)
+
+        with self.assertRaisesRegex(ValueError, "default_note_mode"):
+            bridge.set_default_note_mode(workspace_id, "preview")
+        self.assertEqual(load_workspace_settings(root)["default_note_mode"], "live")
+
     def test_defaults_include_workspace_appearance(self) -> None:
         settings = default_workspace_settings()
         appearance = settings["appearance"]

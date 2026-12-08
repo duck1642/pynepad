@@ -96,6 +96,7 @@ const net = require('node:net');
         directories: [{ workspace_id: 'w', path: '', items, loading: false, stale: false, error: null }],
       });
       window.blockedSaveCalls = [];
+      let defaultNoteMode = 'live';
       window.releaseSettings = () => releaseSettings();
       window.holdBlockedSave = () => { holdBlocked = true; };
       window.releaseBlockedSave = () => { holdBlocked = false; releaseBlocked?.(); releaseBlocked = undefined; };
@@ -143,7 +144,9 @@ const net = require('node:net');
             automatic_link_update: true,
             appearance: window.appearance,
             new_notes_folder: '.',
+            default_note_mode: defaultNoteMode,
           }),
+          set_default_note_mode: async (_id, mode) => { defaultNoteMode = mode; },
           set_workspace_appearance: async (id, patch) => { Object.assign(window.appearance, patch); },
           open_workspace: async () => snap(),
           get_tree: async () => snap(),
@@ -440,6 +443,20 @@ const net = require('node:net');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-style').trim()), 'normal');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-font').trim()), '');
+
+    const modePicker = page.locator('summary[aria-label="Default Markdown note mode"]');
+    assert.equal((await modePicker.innerText()).trim(), 'Live');
+    for (const mode of ['Source', 'Read', 'Live']) {
+      await modePicker.click();
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      await modePicker.getByText(mode, { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Close styled.md', exact: true }).click();
+      await styledPanel.waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'styled.md', exact: true }).click();
+      const activeMode = styledPanel.getByRole('button', { name: mode, exact: true, pressed: true });
+      await activeMode.waitFor();
+      await page.getByRole('tab', { name: 'Settings' }).click();
+    }
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
 

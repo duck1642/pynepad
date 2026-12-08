@@ -19,6 +19,7 @@
     LinkResult,
     LoadedFileSnapshot,
     MarkdownAppearance,
+    NoteMode,
     PageWidthPreset,
     RecoveryDraft,
     SearchSnapshot,
@@ -78,8 +79,9 @@
     remove_workspace: (path: string) => Promise<string[]>
     relocate_workspace: (oldPath: string, newPath: string) => Promise<string[]>
     set_editor_preference: (name: string, value: boolean) => Promise<void>
-    get_workspace_settings: (path: string) => Promise<{ automatic_link_update: boolean; appearance: WorkspaceAppearance; new_notes_folder: string; deletion_mode?: DeletionMode }>
+    get_workspace_settings: (path: string) => Promise<{ automatic_link_update: boolean; appearance: WorkspaceAppearance; new_notes_folder: string; default_note_mode: NoteMode; deletion_mode?: DeletionMode }>
     set_new_items_folder: (id: string, folder: string) => Promise<void>
+    set_default_note_mode: (id: string, mode: NoteMode) => Promise<void>
     set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
     delete_entry?: (id: string, path: string, expectedMode: SupportedDeletionMode) => Promise<{ path: string; is_directory: boolean; mode: string; warning: string | null }>
     search_workspace: (id: string, query: string) => Promise<{ items: { path: string; is_directory: boolean }[]; truncated: boolean; error: string | null }>
@@ -402,6 +404,9 @@
   let creationFolder = $state('')
   let creationFolderInput = $state('.')
   let folderSettingsMessage = $state('')
+  let defaultNoteMode = $state<NoteMode>('live')
+  let defaultNoteModeSaving = $state(false)
+  let defaultNoteModeError = $state('')
   let deletionMode = $state<DeletionMode>('recycle_bin')
   let deletionModeSaving = $state(false)
   let deletionModeMessage = $state('')
@@ -1585,7 +1590,7 @@
   async function selectWorkspace(path: string) {
     return serializeTabAction(async () => {
       const api = window.pywebview?.api
-      if (!api || appearanceSaving || deletionModeSaving || moving) return
+      if (!api || appearanceSaving || deletionModeSaving || defaultNoteModeSaving || moving) return
       const previousId = workspaceId
       const previousSession = previousId
         ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio)
@@ -1623,6 +1628,8 @@
       expandedFolders = []
       creationFolder = ''
       creationFolderInput = '.'
+      defaultNoteMode = 'live'
+      defaultNoteModeError = ''
       deletionMode = 'recycle_bin'
       deletionModeSaving = false
       deletionModeMessage = ''
@@ -1636,6 +1643,7 @@
         automaticLinkUpdate = preferences.automatic_link_update !== false
         creationFolder = !preferences.new_notes_folder || preferences.new_notes_folder === '.' ? '' : preferences.new_notes_folder
         creationFolderInput = preferences.new_notes_folder || '.'
+        defaultNoteMode = preferences.default_note_mode ?? 'live'
         deletionMode = preferences.deletion_mode === 'permanent' || preferences.deletion_mode === 'custom_folder'
           ? preferences.deletion_mode
           : 'recycle_bin'
@@ -2061,6 +2069,23 @@
     }
   }
 
+  async function setDefaultNoteMode(mode: NoteMode) {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api || !id || loadingWorkspace || defaultNoteModeSaving || mode === defaultNoteMode) return
+    defaultNoteModeSaving = true
+    defaultNoteModeError = ''
+    try {
+      await api.set_default_note_mode(id, mode)
+      if (id === workspaceId) defaultNoteMode = mode
+    } catch (error) {
+      if (id === workspaceId) defaultNoteModeError = 'Could not save the default Markdown note mode.'
+      console.error(error)
+    } finally {
+      defaultNoteModeSaving = false
+    }
+  }
+
   async function setDeletionMode(mode: SupportedDeletionMode) {
     const api = window.pywebview?.api
     const id = workspaceId
@@ -2428,6 +2453,7 @@
                   bind:this={editors[tab.key]}
                   tabKey={tab.key}
                   notePath={tab.path}
+                  defaultMode={defaultNoteMode}
                   active={visible}
                   freezeEditors={tabsLocked}
                   workspaceId={workspaceId ?? ''}
@@ -2506,6 +2532,9 @@
                 {settingsMessage}
                 bind:creationFolderInput
                 {folderSettingsMessage}
+                {defaultNoteMode}
+                {defaultNoteModeSaving}
+                {defaultNoteModeError}
                 {deletionMode}
                 {deletionModeSaving}
                 {deletionModeMessage}
@@ -2517,6 +2546,7 @@
                 onSetAppearance={setAppearance}
                 onSetEditorPreference={setEditorPreference}
                 onSaveCreationFolder={saveCreationFolder}
+                onSetDefaultNoteMode={setDefaultNoteMode}
                 onSetDeletionMode={setDeletionMode}
                 onUpdateBlockedExtensions={updateBlockedExtensions}
                 onPing={ping}

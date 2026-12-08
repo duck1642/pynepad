@@ -14,6 +14,7 @@ def default_workspace_settings() -> dict[str, object]:
         "appearance": default_workspace_appearance(),
         "attachment_folder": ".attachments",
         "new_notes_folder": ".",
+        "default_note_mode": "live",
         "deletion_mode": "recycle_bin",
         "trash_bin_folder": None,
         "automatic_link_update": True,
@@ -134,6 +135,8 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
         raise ValueError("A custom trash folder is required")
     if settings["startup_view"] not in ("empty", "homepage", "last_opened"):
         raise ValueError("Unknown startup view")
+    if settings["default_note_mode"] not in ("live", "source", "read"):
+        raise ValueError("default_note_mode must be live, source, or read")
 
     if not isinstance(settings["automatic_link_update"], bool):
         raise ValueError("automatic_link_update must be a boolean")

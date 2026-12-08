@@ -323,15 +323,32 @@
       const label = document.createElement('span')
       label.className = 'read-code-lang'
       label.textContent = lang || 'code'
+      const actions = document.createElement('span')
+      actions.className = 'read-code-actions'
+      const wrapButton = document.createElement('button')
+      wrapButton.type = 'button'
+      wrapButton.className = 'read-code-wrap'
+      wrapButton.setAttribute('aria-label', 'Toggle word wrap')
+      wrapButton.setAttribute('aria-pressed', 'false')
+      wrapButton.title = 'Toggle word wrap'
+      wrapButton.appendChild(makeIconSvg('wrap-text', 14))
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'read-code-copy'
       button.setAttribute('aria-label', 'Copy code')
       button.title = 'Copy'
       button.appendChild(makeIconSvg('copy', 13))
-      header.append(label, button)
+      actions.append(wrapButton, button)
+      header.append(label, actions)
       pre.parentNode?.insertBefore(wrapper, pre)
       wrapper.append(header, pre)
+    }
+    for (const table of template.content.querySelectorAll('table')) {
+      if (table.parentElement?.classList.contains('read-table-wrap')) continue
+      const wrap = document.createElement('div')
+      wrap.className = 'read-table-wrap'
+      table.parentNode?.insertBefore(wrap, table)
+      wrap.appendChild(table)
     }
     return template.innerHTML
   }
@@ -358,6 +375,15 @@
 
   async function handleReadClick(event: MouseEvent) {
     const element = event.target as Element
+    const wrapButton = element.closest<HTMLButtonElement>('.read-code-wrap')
+    if (wrapButton && event.type === 'click') {
+      event.preventDefault()
+      const block = wrapButton.closest('.read-code-block')
+      const wrapped = block ? block.classList.toggle('wrapped') : false
+      wrapButton.classList.toggle('active', wrapped)
+      wrapButton.setAttribute('aria-pressed', String(wrapped))
+      return
+    }
     const copyButton = element.closest<HTMLButtonElement>('.read-code-copy')
     if (copyButton && event.type === 'click') {
       event.preventDefault()

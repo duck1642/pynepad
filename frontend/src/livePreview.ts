@@ -31,6 +31,28 @@ const TREE_GROWTH_THRESHOLD = 8192
 
 const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
+const toggleCodeWrapEffect = StateEffect.define<number>()
+
+const wrappedCodeBlocksField = StateField.define<Set<number>>({
+  create: () => new Set<number>(),
+  update(wrapped, tr) {
+    let next = wrapped
+    if (tr.docChanged && wrapped.size > 0) {
+      const mapped = new Set<number>()
+      for (const pos of wrapped) mapped.add(tr.changes.mapPos(pos, 1))
+      next = mapped
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(toggleCodeWrapEffect)) {
+        const updated = new Set(next)
+        if (updated.has(effect.value)) updated.delete(effect.value)
+        else updated.add(effect.value)
+        next = updated
+      }
+    }
+    return next
+  },
+})
 
 const previewFrozenField = StateField.define<boolean>({
   create: () => false,
@@ -131,20 +153,50 @@ class TaskCheckboxWidget extends WidgetType {
 }
 
 class CodeHeaderWidget extends WidgetType {
-  constructor(readonly lang: string, readonly code: string) {
+  constructor(
+    readonly lang: string,
+    readonly code: string,
+    readonly blockFrom: number,
+    readonly wrapped: boolean,
+  ) {
     super()
   }
 
   eq(other: CodeHeaderWidget): boolean {
-    return other.lang === this.lang && other.code === this.code
+    return (
+      other.lang === this.lang
+      && other.code === this.code
+      && other.blockFrom === this.blockFrom
+      && other.wrapped === this.wrapped
+    )
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const bar = document.createElement('span')
     bar.className = 'cm-lp-code-header'
     const label = document.createElement('span')
     label.className = 'cm-lp-code-lang'
     label.textContent = this.lang || 'code'
+
+    const actions = document.createElement('span')
+    actions.className = 'cm-lp-code-actions'
+
+    const wrapButton = document.createElement('button')
+    wrapButton.type = 'button'
+    wrapButton.className = this.wrapped ? 'cm-lp-code-wrap active' : 'cm-lp-code-wrap'
+    wrapButton.setAttribute('aria-label', 'Toggle word wrap')
+    wrapButton.setAttribute('aria-pressed', String(this.wrapped))
+    wrapButton.title = 'Toggle word wrap'
+    wrapButton.appendChild(makeIconSvg('wrap-text', 14))
+    wrapButton.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    wrapButton.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      view.dispatch({ effects: toggleCodeWrapEffect.of(this.blockFrom) })
+    })
 
     const button = document.createElement('button')
     button.type = 'button'
@@ -171,8 +223,293 @@ class CodeHeaderWidget extends WidgetType {
       }).catch(console.error)
     })
 
-    bar.append(label, button)
+    actions.append(wrapButton, button)
+    bar.append(label, actions)
     return bar
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+type TableAlignment = 'left' | 'center' | 'right' | null
+
+interface ParsedMarkdownTable {
+  headers: string[]
+  alignments: TableAlignment[]
+  rows: string[][]
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  let trimmed = line.trim()
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1)
+  const cells: string[] = []
+  let current = ''
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === '|') {
+      current += '|'
+      i++
+      continue
+    }
+    if (ch === '|') {
+      cells.push(current.trim())
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+function parseTableAlignment(cell: string): TableAlignment | undefined {
+  const trimmed = cell.trim()
+  if (!/^:?-{1,}:?$/.test(trimmed)) return undefined
+  const left = trimmed.startsWith(':')
+  const right = trimmed.endsWith(':')
+  if (left && right) return 'center'
+  if (right) return 'right'
+  if (left) return 'left'
+  return null
+}
+
+function parseMarkdownTable(raw: string): ParsedMarkdownTable | null {
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0)
+  if (lines.length < 2) return null
+  const headers = splitMarkdownTableRow(lines[0])
+  if (headers.length === 0) return null
+  const delimCells = splitMarkdownTableRow(lines[1])
+  if (delimCells.length !== headers.length) return null
+  const alignments: TableAlignment[] = []
+  for (const cell of delimCells) {
+    const align = parseTableAlignment(cell)
+    if (align === undefined) return null
+    alignments.push(align)
+  }
+  const rows = lines.slice(2).map((line) => {
+    const parsed = splitMarkdownTableRow(line)
+    return Array.from({ length: headers.length }, (_, idx) => parsed[idx] ?? '')
+  })
+  return { headers, alignments, rows }
+}
+
+function serializeTableCell(text: string): string {
+  return text.replace(/\r?\n+/g, ' ').replace(/(?<!\\)\|/g, '\\|').trim()
+}
+
+function serializeMarkdownTable(
+  headers: string[],
+  alignments: TableAlignment[],
+  rows: string[][],
+): string {
+  const headerLine = `| ${headers.map(serializeTableCell).join(' | ')} |`
+  const delimLine = `| ${alignments
+    .map((align) => {
+      if (align === 'center') return ':---:'
+      if (align === 'right') return '---:'
+      if (align === 'left') return ':---'
+      return '---'
+    })
+    .join(' | ')} |`
+  const bodyLines = rows.map(
+    (row) => `| ${Array.from({ length: headers.length }, (_, i) => serializeTableCell(row[i] ?? '')).join(' | ')} |`,
+  )
+  return [headerLine, delimLine, ...bodyLines].join('\n')
+}
+
+class TableBlockWidget extends WidgetType {
+  constructor(
+    readonly raw: string,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super()
+  }
+
+  eq(other: TableBlockWidget): boolean {
+    return other.raw === this.raw && other.from === this.from && other.to === this.to
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const parsed = parseMarkdownTable(this.raw)
+    const block = document.createElement('div')
+    block.className = 'cm-lp-table-block'
+    if (!parsed) {
+      const fallback = document.createElement('pre')
+      fallback.textContent = this.raw
+      block.appendChild(fallback)
+      return block
+    }
+
+    const headers = [...parsed.headers]
+    const alignments = [...parsed.alignments]
+    const rows = parsed.rows.map((r) => [...r])
+
+    const commit = () => {
+      const nextRaw = serializeMarkdownTable(headers, alignments, rows)
+      if (nextRaw === this.raw) return
+      if (this.from < 0 || this.to > view.state.doc.length) return
+      view.dispatch({
+        changes: { from: this.from, to: this.to, insert: nextRaw },
+      })
+    }
+
+    const rowWrap = document.createElement('div')
+    rowWrap.className = 'cm-lp-table-row-wrap'
+
+    const scrollBox = document.createElement('div')
+    scrollBox.className = 'cm-lp-table-scroll'
+
+    const table = document.createElement('table')
+    table.className = 'cm-lp-table'
+
+    const thead = document.createElement('thead')
+    const headRow = document.createElement('tr')
+    const cellElements: HTMLElement[][] = []
+    const headCells: HTMLElement[] = []
+
+    const focusCell = (rIdx: number, cIdx: number) => {
+      const target = cellElements[rIdx]?.[cIdx]
+      if (!target) return
+      target.focus()
+      const sel = window.getSelection()
+      if (sel) {
+        const range = document.createRange()
+        range.selectNodeContents(target)
+        range.collapse(false)
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+    }
+
+    const bindCellEvents = (cell: HTMLElement, isHeader: boolean, rowIdx: number, colIdx: number) => {
+      cell.contentEditable = 'true'
+      cell.spellcheck = true
+      const align = alignments[colIdx]
+      if (align) cell.style.textAlign = align
+
+      cell.addEventListener('input', () => {
+        const value = (cell.textContent ?? '').replace(/\u00a0/g, ' ')
+        if (isHeader) headers[colIdx] = value
+        else rows[rowIdx][colIdx] = value
+      })
+
+      cell.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          commit()
+          return
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          const flatRow = isHeader ? 0 : rowIdx + 1
+          if (flatRow + 1 < cellElements.length) {
+            focusCell(flatRow + 1, colIdx)
+          } else {
+            cell.blur()
+          }
+          return
+        }
+        if (event.key === 'Tab') {
+          event.preventDefault()
+          const flatRow = isHeader ? 0 : rowIdx + 1
+          const totalCols = headers.length
+          if (event.shiftKey) {
+            if (colIdx > 0) focusCell(flatRow, colIdx - 1)
+            else if (flatRow > 0) focusCell(flatRow - 1, totalCols - 1)
+          } else {
+            if (colIdx + 1 < totalCols) focusCell(flatRow, colIdx + 1)
+            else if (flatRow + 1 < cellElements.length) focusCell(flatRow + 1, 0)
+            else {
+              rows.push(Array(headers.length).fill(''))
+              commit()
+            }
+          }
+        }
+      })
+
+      cell.addEventListener('blur', (event) => {
+        const nextTarget = event.relatedTarget
+        if (nextTarget instanceof Node && table.contains(nextTarget)) return
+        commit()
+      })
+    }
+
+    headers.forEach((text, cIdx) => {
+      const th = document.createElement('th')
+      th.textContent = text
+      bindCellEvents(th, true, 0, cIdx)
+      headRow.appendChild(th)
+      headCells.push(th)
+    })
+    cellElements.push(headCells)
+    thead.appendChild(headRow)
+    table.appendChild(thead)
+
+    const tbody = document.createElement('tbody')
+    rows.forEach((row, rIdx) => {
+      const tr = document.createElement('tr')
+      const bodyCells: HTMLElement[] = []
+      row.forEach((text, cIdx) => {
+        const td = document.createElement('td')
+        td.textContent = text
+        bindCellEvents(td, false, rIdx, cIdx)
+        tr.appendChild(td)
+        bodyCells.push(td)
+      })
+      cellElements.push(bodyCells)
+      tbody.appendChild(tr)
+    })
+    table.appendChild(tbody)
+
+    scrollBox.appendChild(table)
+
+    const addColZone = document.createElement('div')
+    addColZone.className = 'cm-lp-table-add-col-zone'
+    const addColBtn = document.createElement('button')
+    addColBtn.type = 'button'
+    addColBtn.className = 'cm-lp-table-add-col'
+    addColBtn.setAttribute('aria-label', 'Add column')
+    addColBtn.title = 'Add column'
+    addColBtn.textContent = '+'
+    addColBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    addColBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      headers.push(`Column ${headers.length + 1}`)
+      alignments.push(null)
+      for (const row of rows) row.push('')
+      commit()
+    })
+    addColZone.appendChild(addColBtn)
+
+    rowWrap.append(scrollBox, addColZone)
+
+    const addRowZone = document.createElement('div')
+    addRowZone.className = 'cm-lp-table-add-row-zone'
+    const addRowBtn = document.createElement('button')
+    addRowBtn.type = 'button'
+    addRowBtn.className = 'cm-lp-table-add-row'
+    addRowBtn.setAttribute('aria-label', 'Add row')
+    addRowBtn.title = 'Add row'
+    addRowBtn.textContent = '+'
+    addRowBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    addRowBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      rows.push(Array(headers.length).fill(''))
+      commit()
+    })
+    addRowZone.appendChild(addRowBtn)
+
+    block.append(rowWrap, addRowZone)
+    return block
   }
 
   ignoreEvent(): boolean { return true }
@@ -233,7 +570,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-card, .cm-lp-fm-raw-bar, .cm-lp-fm-invalid-banner')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -497,17 +834,23 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           return false
         }
 
+        if (name === 'Table') {
+          return false
+        }
+
         if (name === 'FencedCode') {
           const openLine = state.doc.lineAt(from)
           const closeLine = state.doc.lineAt(to)
           const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
           const hasClosingFence = closeMark !== undefined
+          const wrapped = state.field(wrappedCodeBlocksField, false)?.has(from) ?? false
           const firstVisible = Math.max(openLine.number, visibleFirstLine)
           const lastVisible = Math.min(closeLine.number, visibleLastLine)
           for (let n = firstVisible; n <= lastVisible; n++) {
             const lineFrom = state.doc.line(n).from
             const cls = [
               'cm-lp-codeblock',
+              wrapped ? 'cm-lp-codeblock-wrapped' : '',
               n === openLine.number ? 'cm-lp-codeblock-start' : '',
               n === closeLine.number ? 'cm-lp-codeblock-end' : '',
             ].filter(Boolean).join(' ')
@@ -523,7 +866,7 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
             const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
             if (openLine.number >= visibleFirstLine && openLine.number <= visibleLastLine) {
               ranges.push(
-                Decoration.replace({ widget: new CodeHeaderWidget(lang, codeBody) }).range(openLine.from, openLine.to),
+                Decoration.replace({ widget: new CodeHeaderWidget(lang, codeBody, from, wrapped) }).range(openLine.from, openLine.to),
               )
             }
             if (hasClosingFence && closeLine.number >= visibleFirstLine && closeLine.number <= visibleLastLine) {
@@ -687,6 +1030,50 @@ function changeAffectsImages(tr: Transaction, existing: DecorationSet): boolean 
   return affected
 }
 
+function buildTableBlocks(state: EditorView['state']): DecorationSet {
+  const ranges: Range<Decoration>[] = []
+  const tree = ensureSyntaxTree(state, state.doc.length, 120) ?? syntaxTree(state)
+  tree.iterate({
+    enter(nodeRef) {
+      if (nodeRef.name !== 'Table') return
+      const raw = state.sliceDoc(nodeRef.from, nodeRef.to)
+      if (!parseMarkdownTable(raw)) return false
+      ranges.push(
+        Decoration.replace({
+          widget: new TableBlockWidget(raw, nodeRef.from, nodeRef.to),
+          block: true,
+        }).range(nodeRef.from, nodeRef.to),
+      )
+      return false
+    },
+  })
+  return Decoration.set(ranges, true)
+}
+
+function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean {
+  let affected = false
+  tr.changes.iterChanges((fromA, toA) => {
+    if (affected) return
+    existing.between(Math.max(0, fromA - 1), toA + 1, () => {
+      affected = true
+      return false
+    })
+  })
+  if (affected) return true
+  tr.changes.iterChanges((_fromA, _toA, fromB, toB) => {
+    if (affected) return
+    const startLine = tr.state.doc.lineAt(fromB)
+    const endLine = toB > startLine.to ? tr.state.doc.lineAt(toB) : startLine
+    for (let n = startLine.number; n <= endLine.number; n++) {
+      if (tr.state.doc.line(n).text.includes('|')) {
+        affected = true
+        break
+      }
+    }
+  })
+  return affected
+}
+
 export function createLivePreviewExtensions(options: LivePreviewOptions): Extension[] {
   const inlinePlugin = ViewPlugin.fromClass(
     class {
@@ -706,9 +1093,10 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
           return
         }
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
+        const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || wrapToggled || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }
@@ -724,6 +1112,18 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
       const mapped = deco.map(tr.changes)
       if (!changeAffectsImages(tr, deco)) return mapped
       return buildImageBlocks(tr.state, options)
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  })
+
+  const tableBlocksField = StateField.define<DecorationSet>({
+    create: (state) => buildTableBlocks(state),
+    update(deco, tr) {
+      if (tr.effects.some((e) => e.is(treeGrowthEffect))) return buildTableBlocks(tr.state)
+      if (!tr.docChanged) return deco
+      const mapped = deco.map(tr.changes)
+      if (!changeAffectsTables(tr, deco)) return mapped
+      return buildTableBlocks(tr.state)
     },
     provide: (field) => EditorView.decorations.from(field),
   })
@@ -768,10 +1168,12 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
 
   return [
     previewFrozenField,
+    wrappedCodeBlocksField,
     freezeMousePlugin,
     treeProgressPlugin,
     inlinePlugin,
     imageBlocksField,
+    tableBlocksField,
     linkClickHandlers,
   ]
 }

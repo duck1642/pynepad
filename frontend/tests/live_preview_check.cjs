@@ -84,6 +84,11 @@ async function maybeScreenshot(page, filename) {
               '',
               '![Sample](sample.png)',
               '',
+              '| Name | Role |',
+              '| --- | --- |',
+              '| Alpha | Editor |',
+              '| Beta | Reader |',
+              '',
               'Tail line',
             ].join('\n'),
             version: '1',
@@ -195,6 +200,16 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await panel.locator('.cm-lp-checkbox').count(), 2);
     assert.equal(await panel.locator('.cm-lp-code-header .cm-lp-code-lang').textContent(), 'ts');
     assert.equal((await panel.locator('.cm-lp-code-header .cm-lp-code-copy').textContent()).trim(), '');
+    const liveWrapBtn = panel.locator('.cm-lp-code-header .cm-lp-code-wrap');
+    assert.equal(await liveWrapBtn.getAttribute('aria-pressed'), 'false');
+    await liveWrapBtn.click();
+    await page.waitForTimeout(80);
+    assert.equal(await panel.locator('.cm-lp-code-header .cm-lp-code-wrap').getAttribute('aria-pressed'), 'true');
+    assert.ok((await panel.locator('.cm-lp-codeblock.cm-lp-codeblock-wrapped').count()) > 0);
+    await panel.locator('.cm-lp-code-header .cm-lp-code-wrap').click();
+    await page.waitForTimeout(80);
+    assert.equal(await panel.locator('.cm-lp-code-header .cm-lp-code-wrap').getAttribute('aria-pressed'), 'false');
+    assert.equal(await panel.locator('.cm-lp-codeblock.cm-lp-codeblock-wrapped').count(), 0);
     assert.equal(await panel.locator('.cm-lp-image-block img').count(), 1);
 
     await maybeScreenshot(page, 'live_preview_idle.png');
@@ -219,6 +234,7 @@ async function maybeScreenshot(page, filename) {
 
     // 5. Pointerdown freeze check on Heading One
     const h1Line = panel.locator('.cm-lp-h1');
+    await h1Line.scrollIntoViewIfNeeded();
     const h1Box = await h1Line.boundingBox();
     await page.mouse.move(h1Box.x + 12, h1Box.y + h1Box.height / 2);
     await page.mouse.down();
@@ -245,6 +261,11 @@ async function maybeScreenshot(page, filename) {
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
     await panel.locator('.note-read .read-code-copy').waitFor();
     assert.equal((await panel.locator('.note-read .read-code-copy').textContent()).trim(), '');
+    const readWrapBtn = panel.locator('.note-read .read-code-wrap');
+    assert.equal(await readWrapBtn.getAttribute('aria-pressed'), 'false');
+    await readWrapBtn.click();
+    assert.equal(await readWrapBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(await panel.locator('.note-read .read-code-block.wrapped').count(), 1);
 
     await panel.getByRole('button', { name: 'Source', exact: true }).click();
     await panel.locator('.cm-content').waitFor();
@@ -294,6 +315,72 @@ async function maybeScreenshot(page, filename) {
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(150);
     assert.equal(await codeLine.locator('.cm-lp-em').count(), 0);
+
+    // 9. Table checks on live.md: rounded content-fit grid, cell editing, hover-only + add row/col, wide scroll, Read parity
+    await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.locator('.cm-lp-table').waitFor();
+    const tableMetrics = await panel.evaluate((root) => {
+      const tbl = root.querySelector('.cm-lp-table');
+      const editor = root.querySelector('.cm-content');
+      const addCol = root.querySelector('.cm-lp-table-add-col');
+      const addRow = root.querySelector('.cm-lp-table-add-row');
+      return {
+        borderRadius: getComputedStyle(tbl).borderRadius,
+        tableWidth: tbl.getBoundingClientRect().width,
+        editorWidth: editor.getBoundingClientRect().width,
+        addColOpacity: getComputedStyle(addCol).opacity,
+        addRowOpacity: getComputedStyle(addRow).opacity,
+      };
+    });
+    assert.equal(tableMetrics.borderRadius, '8px');
+    assert.ok(tableMetrics.tableWidth < tableMetrics.editorWidth, 'Short table should be content-fit, narrower than editor');
+    assert.equal(tableMetrics.addColOpacity, '0');
+    assert.equal(tableMetrics.addRowOpacity, '0');
+
+    // Edit first body cell and blur to commit
+    const firstTableCell = panel.locator('.cm-lp-table tbody td').first();
+    await firstTableCell.click();
+    await firstTableCell.fill('EditedCell');
+    await panel.locator('.cm-line').last().click();
+    await page.waitForTimeout(120);
+
+    // Hover add-col zone to add columns until wide, then hover add-row zone
+    const addColZone = panel.locator('.cm-lp-table-add-col-zone');
+    for (let i = 0; i < 6; i++) {
+      await addColZone.hover();
+      await panel.locator('.cm-lp-table-add-col').click();
+      await page.waitForTimeout(60);
+    }
+    assert.equal(await panel.locator('.cm-lp-table thead th').count(), 8);
+    const wideMetrics = await panel.evaluate((root) => {
+      const scroll = root.querySelector('.cm-lp-table-scroll');
+      const tbl = root.querySelector('.cm-lp-table');
+      const addColBtn = root.querySelector('.cm-lp-table-add-col');
+      const block = root.querySelector('.cm-lp-table-block');
+      return {
+        scrollClientW: scroll.clientWidth,
+        tableW: tbl.getBoundingClientRect().width,
+        addColRight: addColBtn.getBoundingClientRect().right,
+        blockRight: block.getBoundingClientRect().right,
+      };
+    });
+    assert.ok(wideMetrics.tableW > wideMetrics.scrollClientW, 'Wide table should overflow horizontally inside .cm-lp-table-scroll');
+    assert.ok(wideMetrics.addColRight <= wideMetrics.blockRight + 2, 'Add-column button must stay inside table block bounds');
+
+    await panel.locator('.cm-lp-table-add-row-zone').hover();
+    await panel.locator('.cm-lp-table-add-row').click();
+    await page.waitForTimeout(80);
+    assert.equal(await panel.locator('.cm-lp-table tbody tr').count(), 3);
+
+    // Verify Read mode renders the updated table with rounded full-grid borders and matching content-fit behavior
+    await panel.getByRole('button', { name: 'Read', exact: true }).click();
+    await panel.locator('.note-read .read-table-wrap table').waitFor();
+    assert.equal(await panel.locator('.note-read .read-table-wrap table tbody td').first().textContent(), 'EditedCell');
+    assert.equal(await panel.locator('.note-read .read-table-wrap table thead th').count(), 8);
+    assert.equal(
+      await panel.locator('.note-read .read-table-wrap table').evaluate((el) => getComputedStyle(el).borderRadius),
+      '8px',
+    );
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

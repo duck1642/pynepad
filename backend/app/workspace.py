@@ -50,6 +50,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "heading_italic": False,
             "blockquote_weight": None,
             "blockquote_italic": False,
+            "table_striped": False,
         },
         "theme_overrides": {},
         "custom_themes": {},
@@ -199,9 +200,10 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         "heading_italic",
         "blockquote_weight",
         "blockquote_italic",
+        "table_striped",
     }:
         raise ValueError(
-            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, and blockquote_italic"
+            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, blockquote_italic, and table_striped"
         )
     heading_font = markdown["heading_font"]
     if heading_font is not None:
@@ -224,7 +226,7 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
             raise ValueError(
                 f"appearance.markdown.{weight_key} must be null or an integer between 300 and 800"
             )
-    for bool_key in ("heading_italic", "blockquote_italic"):
+    for bool_key in ("heading_italic", "blockquote_italic", "table_striped"):
         if not isinstance(markdown[bool_key], bool):
             raise ValueError(f"appearance.markdown.{bool_key} must be a boolean")
 

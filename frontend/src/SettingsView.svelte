@@ -147,6 +147,7 @@
     { id: 'italic', label: 'Italic', role: '*Emphasis text*' },
     { id: 'inline_code', label: 'Inline code', role: '`monospace` text color' },
     { id: 'blockquote', label: 'Blockquote', role: '> Quote text color' },
+    { id: 'table_border', label: 'Table grid', role: '| Grid & outer border |' },
   ]
 
   function defaultThemeHex(theme: ThemeId, role: MarkdownColorRole): string {
@@ -154,11 +155,13 @@
       if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#6f685e'
       if (role === 'h6') return '#928a7e'
       if (role === 'inline_code') return '#a66321'
+      if (role === 'table_border') return '#ddd6c7'
       return '#26231f'
     }
     if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#9d9588'
     if (role === 'h6') return '#746e63'
     if (role === 'inline_code') return '#d69a52'
+    if (role === 'table_border') return '#36322c'
     return '#e7e2d7'
   }
 
@@ -213,6 +216,7 @@
         heading_italic: false,
         blockquote_weight: null,
         blockquote_italic: false,
+        table_striped: false,
       },
     })
   }
@@ -272,7 +276,8 @@
     || appearance.markdown.heading_weight !== null
     || appearance.markdown.heading_italic
     || appearance.markdown.blockquote_weight !== null
-    || appearance.markdown.blockquote_italic,
+    || appearance.markdown.blockquote_italic
+    || appearance.markdown.table_striped,
   )
   let blockedList = $derived(blockedExtensions.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean))
   let normalizedQuery = $derived(query.trim().toLowerCase())
@@ -335,7 +340,7 @@
   let showMonoFont = $derived(matches('editor font', 'code font', 'monospace', 'typography', 'font', 'size', 'weight', 'cascadia', 'jetbrains'))
   let showTypographyGroup = $derived((searching || scope === 'workspace') && (showUiFont || showBodyFont || showMonoFont))
 
-  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'color', 'weight'))
+  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'table', 'grid', 'zebra', 'stripe', 'color', 'weight'))
   let showMarkdownStylesGroup = $derived((searching || scope === 'workspace') && showMarkdownStyles)
 
   let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch'))
@@ -725,6 +730,32 @@
                     aria-label="Reset blockquote styles"
                     disabled={appearanceDisabled || (appearance.markdown.blockquote_weight === null && !appearance.markdown.blockquote_italic)}
                     onclick={() => updateMarkdown({ blockquote_weight: null, blockquote_italic: false })}
+                  >Reset</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-label">Tables</span>
+                  <span class="setting-desc">Optional alternating row shading (zebra) on top of the tinted header.</span>
+                </div>
+                <div class="setting-control setting-control-wrap">
+                  <label class="setting-inline-toggle">
+                    <input
+                      type="checkbox"
+                      aria-label="Table striped rows"
+                      checked={appearance.markdown.table_striped}
+                      disabled={appearanceDisabled}
+                      onchange={(event) => updateMarkdown({ table_striped: event.currentTarget.checked })}
+                    />
+                    <span>Alternating rows</span>
+                  </label>
+                  <button
+                    class="text-button text-button-compact"
+                    type="button"
+                    aria-label="Reset table styles"
+                    disabled={appearanceDisabled || !appearance.markdown.table_striped}
+                    onclick={() => updateMarkdown({ table_striped: false })}
                   >Reset</button>
                 </div>
               </div>

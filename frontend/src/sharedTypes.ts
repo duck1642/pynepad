@@ -23,6 +23,7 @@ export type MarkdownColorRole =
   | 'italic'
   | 'inline_code'
   | 'blockquote'
+  | 'table_border'
 
 export type ThemeOverrides = Record<string, Record<string, string>>
 
@@ -32,6 +33,7 @@ export type MarkdownAppearance = {
   heading_italic: boolean
   blockquote_weight: number | null
   blockquote_italic: boolean
+  table_striped: boolean
 }
 
 export type AppearancePatch = {

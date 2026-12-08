@@ -175,6 +175,7 @@
     heading_italic: false,
     blockquote_weight: null,
     blockquote_italic: false,
+    table_striped: false,
   }
   const defaultAppearance: AppearanceState = {
     theme: 'warm-charcoal',
@@ -198,6 +199,7 @@
     ['italic', '--md-italic-color'],
     ['inline_code', '--md-inline-code-color'],
     ['blockquote', '--md-blockquote-color'],
+    ['table_border', '--md-table-border-color'],
   ]
   const genericFontFamilies = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', '-apple-system', 'ui-sans-serif', 'ui-serif', 'ui-monospace'])
   const defaultCssFonts: Record<keyof AppearanceFonts, string> = {
@@ -464,6 +466,10 @@
       root.style.removeProperty('--md-blockquote-weight')
     }
     root.style.setProperty('--md-blockquote-style', md.blockquote_italic ? 'italic' : 'normal')
+    root.style.setProperty(
+      '--md-table-stripe-bg',
+      md.table_striped ? 'color-mix(in srgb, var(--ink) 3.5%, transparent)' : 'transparent',
+    )
   })
 
   function applySnapshot(snapshot: TreeSnapshot) {
@@ -1732,6 +1738,7 @@
         heading_italic: typeof value.markdown?.heading_italic === 'boolean' ? value.markdown.heading_italic : false,
         blockquote_weight: normalizeMarkdownWeight(value.markdown?.blockquote_weight),
         blockquote_italic: typeof value.markdown?.blockquote_italic === 'boolean' ? value.markdown.blockquote_italic : false,
+        table_striped: typeof value.markdown?.table_striped === 'boolean' ? value.markdown.table_striped : false,
       },
       file_icons: value.file_icons,
     }

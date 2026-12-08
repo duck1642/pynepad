@@ -357,6 +357,10 @@ const net = require('node:net');
     await setColorPicker('Italic color', '#ee55aa');
     await setColorPicker('Inline code color', '#cc8800');
     await setColorPicker('Blockquote color', '#66cc99');
+    await setColorPicker('Table grid color', '#887766');
+    await page.getByLabel('Table striped rows').check();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-table-border-color').trim()), '#887766');
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-table-stripe-bg').trim()), 'transparent');
 
     // Open styled.md and move cursor to Tail line so Live Preview renders idle nodes.
     await page.getByRole('button', { name: 'styled.md', exact: true }).click();

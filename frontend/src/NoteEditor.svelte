@@ -196,7 +196,16 @@
     void session.path
     const currentView = view
     if (!currentView) return
+    const fm = currentMode === 'live' ? parseFrontmatter(currentView.state.doc.toString()) : null
+    const moveBelowFrontmatter =
+      fm &&
+      fm.kind === 'valid' &&
+      fm.bodyStart > fm.blockTo &&
+      fm.bodyStart <= currentView.state.doc.length &&
+      currentView.state.selection.main.empty &&
+      currentView.state.selection.main.head <= fm.blockTo
     currentView.dispatch({
+      ...(moveBelowFrontmatter ? { selection: { anchor: fm.bodyStart } } : {}),
       effects: livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []),
     })
   })
@@ -532,6 +541,12 @@
   function setDocument(content: string, reason: DocumentLoadReason) {
     const outerScroller = panel?.querySelector<HTMLElement>('.note-scroll') ?? null
     replaceEditorDocument(view, content, extensions(content), reason, outerScroller)
+    if (reason === 'initial' && mode === 'live') {
+      const fm = parseFrontmatter(view.state.doc.toString())
+      if (fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
+        view.dispatch({ selection: { anchor: fm.bodyStart } })
+      }
+    }
     cursor = editorCursor(view.state)
   }
 

@@ -552,7 +552,7 @@ class TableBlockWidget extends WidgetType {
     addColBtn.className = 'cm-lp-table-add-col'
     addColBtn.setAttribute('aria-label', 'Add column')
     addColBtn.title = 'Add column'
-    addColBtn.textContent = '+'
+    addColBtn.appendChild(makeIconSvg('plus', 14))
     addColBtn.addEventListener('mousedown', (event) => {
       event.preventDefault()
       event.stopPropagation()
@@ -576,7 +576,7 @@ class TableBlockWidget extends WidgetType {
     addRowBtn.className = 'cm-lp-table-add-row'
     addRowBtn.setAttribute('aria-label', 'Add row')
     addRowBtn.title = 'Add row'
-    addRowBtn.textContent = '+'
+    addRowBtn.appendChild(makeIconSvg('plus', 14))
     addRowBtn.addEventListener('mousedown', (event) => {
       event.preventDefault()
       event.stopPropagation()
@@ -630,18 +630,18 @@ class FrontmatterCardWidget extends WidgetType {
       btn.type = 'button'
       btn.className = 'cm-lp-fm-link'
       btn.textContent = seg.label
-      btn.title = `${seg.href} (Ctrl+Click to open)`
+      btn.title = seg.href
       btn.addEventListener('mousedown', (event) => {
-        if (event.button === 1 || ((event.ctrlKey || event.metaKey) && event.button === 0)) {
+        if (event.button === 0 || event.button === 1) {
           event.preventDefault()
         }
         event.stopPropagation()
       })
       btn.addEventListener('click', (event) => {
         event.stopPropagation()
-        if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+        if (event.button === 0) {
           event.preventDefault()
-          this.options.onOpenLink(seg.href, { newTab: event.shiftKey })
+          this.options.onOpenLink(seg.href, { newTab: event.ctrlKey || event.metaKey || event.shiftKey })
         }
       })
       btn.addEventListener('auxclick', (event) => {
@@ -831,7 +831,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-card, .cm-lp-fm-raw-bar, .cm-lp-fm-invalid-banner')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-card, .cm-lp-fm-raw-bar, .cm-lp-fm-invalid-banner, .cm-lp-link:not(.cm-lp-link-editing)')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -1193,13 +1193,14 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           const labelFrom = marks[0].to
           const labelTo = marks[1].from
           if (labelFrom < labelTo) {
+            const attributes: Record<string, string> = { 'data-lp-href': href }
+            if (href) {
+              attributes.title = active ? `${href} (Ctrl+Click to open)` : href
+            }
             ranges.push(
               Decoration.mark({
-                class: 'cm-lp-link',
-                attributes: {
-                  'data-lp-href': href,
-                  title: href ? `${href} (Ctrl+Click to open)` : 'Ctrl+Click to open',
-                },
+                class: active ? 'cm-lp-link cm-lp-link-editing' : 'cm-lp-link',
+                attributes,
               }).range(labelFrom, labelTo),
             )
           }
@@ -1449,11 +1450,8 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
       if (!(event.target instanceof Element)) return false
       const linkEl = event.target.closest<HTMLElement>('.cm-lp-link')
       if (!linkEl) return false
-      if ((event.ctrlKey || event.metaKey) && event.button === 0) {
-        event.preventDefault()
-        return true
-      }
-      if (event.button === 1) {
+      const editing = linkEl.classList.contains('cm-lp-link-editing')
+      if (event.button === 1 || (event.button === 0 && (!editing || event.ctrlKey || event.metaKey))) {
         event.preventDefault()
         return true
       }
@@ -1462,12 +1460,13 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     click(event) {
       if (!(event.target instanceof Element)) return false
       const linkEl = event.target.closest<HTMLElement>('.cm-lp-link')
-      if (!linkEl) return false
-      if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false
+      if (!linkEl || event.button !== 0) return false
+      const editing = linkEl.classList.contains('cm-lp-link-editing')
+      if (editing && !event.ctrlKey && !event.metaKey) return false
       const href = linkEl.getAttribute('data-lp-href') ?? ''
       if (!href) return false
       event.preventDefault()
-      options.onOpenLink(href, { newTab: event.shiftKey })
+      options.onOpenLink(href, { newTab: event.ctrlKey || event.metaKey || event.shiftKey })
       return true
     },
     auxclick(event) {

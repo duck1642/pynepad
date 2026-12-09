@@ -233,6 +233,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_weight": None,
                 "blockquote_italic": False,
                 "table_striped": False,
+                "frontmatter_font": "ui",
             },
         )
         del appearance["markdown"]
@@ -252,6 +253,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_weight": None,
                 "blockquote_italic": False,
                 "table_striped": False,
+                "frontmatter_font": "ui",
             },
         )
 
@@ -269,6 +271,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_weight": None,
                 "blockquote_italic": False,
                 "table_striped": False,
+                "frontmatter_font": "ui",
             },
         )
 
@@ -287,6 +290,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                     "blockquote_weight": 500,
                     "blockquote_italic": True,
                     "table_striped": True,
+                    "frontmatter_font": "body",
                 },
             },
         )
@@ -302,22 +306,24 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_weight": 500,
                 "blockquote_italic": True,
                 "table_striped": True,
+                "frontmatter_font": "body",
             },
         )
 
         invalid_patches: list[dict[str, object]] = [
             {"theme_overrides": {"warm-charcoal": {"h1": "red"}}},
             {"theme_overrides": {"warm-charcoal": {"h1": "#fff"}}},
-            {"markdown": {"heading_font": [], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": [""], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": 200, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": 900, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": True, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": "yes", "blockquote_weight": None, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": 100, "blockquote_italic": False, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": 1, "table_striped": False}},
-            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": "yes"}},
-            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "extra": 1}},
+            {"markdown": {"heading_font": [], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": [""], "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": 200, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": 900, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": True, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": "yes", "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": 100, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": 1, "table_striped": False, "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": "yes", "frontmatter_font": "ui"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "serif"}},
+            {"markdown": {"heading_font": None, "heading_weight": None, "heading_italic": False, "blockquote_weight": None, "blockquote_italic": False, "table_striped": False, "frontmatter_font": "ui", "extra": 1}},
         ]
         for bad_patch in invalid_patches:
             with self.assertRaises(ValueError):

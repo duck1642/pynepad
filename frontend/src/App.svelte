@@ -176,6 +176,7 @@
     blockquote_weight: null,
     blockquote_italic: false,
     table_striped: false,
+    frontmatter_font: 'ui',
   }
   const defaultAppearance: AppearanceState = {
     theme: 'warm-charcoal',
@@ -468,7 +469,15 @@
     root.style.setProperty('--md-blockquote-style', md.blockquote_italic ? 'italic' : 'normal')
     root.style.setProperty(
       '--md-table-stripe-bg',
-      md.table_striped ? 'color-mix(in srgb, var(--ink) 3.5%, transparent)' : 'transparent',
+      md.table_striped ? 'color-mix(in srgb, var(--ink) 4.5%, transparent)' : 'transparent',
+    )
+    root.style.setProperty(
+      '--md-frontmatter-font',
+      md.frontmatter_font === 'body'
+        ? 'var(--font-body)'
+        : md.frontmatter_font === 'mono'
+          ? 'var(--font-mono)'
+          : 'var(--font-ui)',
     )
   })
 
@@ -1739,6 +1748,10 @@
         blockquote_weight: normalizeMarkdownWeight(value.markdown?.blockquote_weight),
         blockquote_italic: typeof value.markdown?.blockquote_italic === 'boolean' ? value.markdown.blockquote_italic : false,
         table_striped: typeof value.markdown?.table_striped === 'boolean' ? value.markdown.table_striped : false,
+        frontmatter_font:
+          value.markdown?.frontmatter_font === 'body' || value.markdown?.frontmatter_font === 'mono'
+            ? value.markdown.frontmatter_font
+            : 'ui',
       },
       file_icons: value.file_icons,
     }

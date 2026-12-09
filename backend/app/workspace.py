@@ -51,6 +51,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "blockquote_weight": None,
             "blockquote_italic": False,
             "table_striped": False,
+            "frontmatter_font": "ui",
         },
         "theme_overrides": {},
         "custom_themes": {},
@@ -201,9 +202,10 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         "blockquote_weight",
         "blockquote_italic",
         "table_striped",
+        "frontmatter_font",
     }:
         raise ValueError(
-            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, blockquote_italic, and table_striped"
+            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, blockquote_italic, table_striped, and frontmatter_font"
         )
     heading_font = markdown["heading_font"]
     if heading_font is not None:
@@ -229,6 +231,10 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
     for bool_key in ("heading_italic", "blockquote_italic", "table_striped"):
         if not isinstance(markdown[bool_key], bool):
             raise ValueError(f"appearance.markdown.{bool_key} must be a boolean")
+    if markdown["frontmatter_font"] not in ("ui", "body", "mono"):
+        raise ValueError(
+            "appearance.markdown.frontmatter_font must be one of 'ui', 'body', or 'mono'"
+        )
 
     overrides = _object_with_string_keys(appearance["theme_overrides"])
     if overrides is None:

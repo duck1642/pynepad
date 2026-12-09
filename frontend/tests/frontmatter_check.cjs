@@ -135,8 +135,25 @@ const net = require('node:net');
     const fmPanel = page.locator('.note-panel[data-note-path="fm.md"]');
     await fmPanel.locator('.cm-lp-fm-card').waitFor();
 
-    // 1. Live Preview card: top-right toggle, comma-free 15px-gap horizontal list, no pill chips
+    // 0. Initial selection in Live Preview starts below frontmatter (normal line height, not card height)
+    const initialCaret = await fmPanel.evaluate((panel) => {
+      const active = panel.querySelector('.cm-activeLine');
+      const card = panel.querySelector('.cm-lp-fm-card');
+      const cardRect = card ? card.getBoundingClientRect() : null;
+      const activeRect = active ? active.getBoundingClientRect() : null;
+      return {
+        hasActiveOutsideCard: Boolean(active && (!card || !card.contains(active))),
+        activeBelowCard: Boolean(cardRect && activeRect && activeRect.top >= cardRect.bottom - 2),
+        activeHeight: activeRect ? activeRect.height : 0,
+      };
+    });
+    assert.ok(initialCaret.hasActiveOutsideCard, 'Initial active line should be outside frontmatter card');
+    assert.ok(initialCaret.activeBelowCard, 'Initial active line should be below frontmatter card');
+    assert.ok(initialCaret.activeHeight > 0 && initialCaret.activeHeight < 45, `Expected normal line height, got ${initialCaret.activeHeight}`);
+
+    // 1. Live Preview card: top-right toggle, comma-free 15px-gap horizontal list, no pill chips, pointer cursor on link
     assert.equal(await fmPanel.locator('.cm-lp-fm-toggle').textContent(), 'frontmatter');
+    assert.equal(await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).evaluate((el) => getComputedStyle(el).cursor), 'pointer');
     const listLayout = await fmPanel.locator('.cm-lp-fm-list').nth(1).evaluate((el) => {
       const style = getComputedStyle(el);
       return { display: style.display, columnGap: style.columnGap, text: el.textContent };
@@ -144,6 +161,12 @@ const net = require('node:net');
     assert.equal(listLayout.display, 'flex');
     assert.equal(listLayout.columnGap, '15px');
     assert.ok(!listLayout.text.includes(','), `Expected comma-free list, got: ${listLayout.text}`);
+
+    // 1b. Plain left-click on Live Preview frontmatter link opens target note directly
+    await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).click();
+    await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
+    await page.getByRole('button', { name: 'fm.md', exact: true }).click();
+    await fmPanel.locator('.cm-lp-fm-card').waitFor();
 
     // 2. Contents outline excludes frontmatter keys (update_date must NOT become Setext H2)
     assert.deepEqual(await page.locator('.note-outline a').allInnerTexts(), ['Heading One']);
@@ -158,8 +181,35 @@ const net = require('node:net');
     await fmPanel.locator('.cm-lp-fm-raw-bar').waitFor();
     assert.equal(await fmPanel.locator('.cm-lp-fm-card').count(), 0);
     assert.ok((await fmPanel.locator('.cm-content').textContent()).includes('creation_date: 2026-04-12'));
+    const rawStyle = await fmPanel.locator('.cm-lp-fm-raw-line span').first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { fontSize: parseFloat(style.fontSize), fontWeight: style.fontWeight };
+    });
+    assert.ok(rawStyle.fontSize < 16, `Expected normal mono font size (< 16px) in raw YAML, got ${rawStyle.fontSize}`);
+    assert.equal(rawStyle.fontWeight, '400', `Expected normal font weight (400) in raw YAML, got ${rawStyle.fontWeight}`);
     await fmPanel.locator('.cm-lp-fm-raw-bar .cm-lp-fm-toggle').click();
     await fmPanel.locator('.cm-lp-fm-card').waitFor();
+
+    // 4b. Narrow pane/window keeps frontmatter values readable (no 1-char collapse) and avoids toggle overlap
+    const originalViewport = page.viewportSize();
+    await page.setViewportSize({ width: 380, height: 700 });
+    await page.waitForTimeout(80);
+    const narrowMetrics = await fmPanel.evaluate((panel) => {
+      const val = panel.querySelector('.cm-lp-fm-val');
+      const toggle = panel.querySelector('.cm-lp-fm-toggle');
+      const valRect = val ? val.getBoundingClientRect() : null;
+      const toggleRect = toggle ? toggle.getBoundingClientRect() : null;
+      return {
+        valWidth: valRect ? valRect.width : 0,
+        nonOverlapping: Boolean(valRect && toggleRect && valRect.top >= toggleRect.bottom - 2),
+      };
+    });
+    assert.ok(narrowMetrics.valWidth > 120, `Expected readable value width (> 120px) at 380px viewport, got ${narrowMetrics.valWidth}`);
+    assert.ok(narrowMetrics.nonOverlapping, 'Expected frontmatter grid to clear top-right toggle on narrow viewport');
+    if (originalViewport) {
+      await page.setViewportSize(originalViewport);
+      await page.waitForTimeout(80);
+    }
 
     // 5. Read mode card + single-click link opening
     await fmPanel.getByRole('button', { name: 'Read', exact: true }).click();

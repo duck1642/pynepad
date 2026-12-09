@@ -259,15 +259,26 @@ async function maybeScreenshot(page, filename) {
     // After release, "# " reveals
     assert.equal(await h1Line.textContent(), '# Heading One');
 
-    // 6. Plain click on link edits (stays on live.md), Ctrl+Click opens target.md
+    // 6. Idle link has pointer cursor and plain left-click opens target.md; moving cursor inside reveals syntax with text cursor
     const linkEl = panel.locator('.cm-lp-link', { hasText: 'Target Note' });
+    assert.equal(await linkEl.evaluate((el) => getComputedStyle(el).cursor), 'pointer');
     await linkEl.click();
-    await page.waitForTimeout(180);
-    assert.equal(await page.locator('.note-panel:not(.inactive)').getAttribute('data-note-path'), 'live.md');
-    assert.ok((await panel.locator('.cm-line', { hasText: 'Target Note' }).textContent()).includes('(target.md)'));
-
-    await panel.locator('.cm-lp-link', { hasText: 'Target Note' }).click({ modifiers: ['Control'] });
     await page.locator('.note-panel[data-note-path="target.md"]:not(.inactive)').waitFor();
+
+    await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.locator('.cm-content').waitFor();
+    const linkLine = panel.locator('.cm-line', { hasText: 'Target Note' });
+    await linkLine.click({ position: { x: 4, y: 10 } });
+    await page.keyboard.press('End');
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('ArrowLeft');
+    }
+    await page.waitForTimeout(180);
+    assert.ok((await linkLine.textContent()).includes('(target.md)'));
+    assert.equal(
+      await panel.locator('.cm-lp-link', { hasText: 'Target Note' }).evaluate((el) => getComputedStyle(el).cursor),
+      'text',
+    );
 
     // 7. Switch back to live.md, test Read mode icon-only copy button and Source mode preservation
     await page.getByRole('button', { name: 'live.md', exact: true }).click();

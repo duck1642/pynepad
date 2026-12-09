@@ -27,6 +27,8 @@ export type MarkdownColorRole =
 
 export type ThemeOverrides = Record<string, Record<string, string>>
 
+export type FrontmatterFontRole = 'ui' | 'body' | 'mono'
+
 export type MarkdownAppearance = {
   heading_font: string[] | null
   heading_weight: number | null
@@ -34,6 +36,7 @@ export type MarkdownAppearance = {
   blockquote_weight: number | null
   blockquote_italic: boolean
   table_striped: boolean
+  frontmatter_font: FrontmatterFontRole
 }
 
 export type AppearancePatch = {

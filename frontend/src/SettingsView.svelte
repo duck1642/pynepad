@@ -9,6 +9,7 @@
     AppearanceView,
     DeletionMode,
     EditorPreferences,
+    FrontmatterFontRole,
     MarkdownAppearance,
     MarkdownColorRole,
     NoteMode,
@@ -217,6 +218,7 @@
         blockquote_weight: null,
         blockquote_italic: false,
         table_striped: false,
+        frontmatter_font: 'ui',
       },
     })
   }
@@ -266,7 +268,16 @@
   let headingFontMenuOpen = $state(false)
   let headingWeightMenuOpen = $state(false)
   let blockquoteWeightMenuOpen = $state(false)
+  let frontmatterFontMenuOpen = $state(false)
   let themeColorsOpen = $state(false)
+  const frontmatterFontOptions: { value: FrontmatterFontRole; label: string }[] = [
+    { value: 'ui', label: 'Interface font' },
+    { value: 'body', label: 'Reading font' },
+    { value: 'mono', label: 'Editor font' },
+  ]
+  let frontmatterFontLabel = $derived(
+    frontmatterFontOptions.find((option) => option.value === appearance.markdown.frontmatter_font)?.label ?? 'Interface font',
+  )
   let appearanceDisabled = $derived(!workspaceId || appearanceSaving)
   let currentThemeLabel = $derived(themeOptions.find((option) => option.value === appearance.theme)?.label ?? appearance.theme)
   let activeThemeOverrides = $derived(appearance.theme_overrides[appearance.theme] ?? {})
@@ -277,7 +288,8 @@
     || appearance.markdown.heading_italic
     || appearance.markdown.blockquote_weight !== null
     || appearance.markdown.blockquote_italic
-    || appearance.markdown.table_striped,
+    || appearance.markdown.table_striped
+    || appearance.markdown.frontmatter_font !== 'ui',
   )
   let blockedList = $derived(blockedExtensions.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean))
   let normalizedQuery = $derived(query.trim().toLowerCase())
@@ -340,7 +352,7 @@
   let showMonoFont = $derived(matches('editor font', 'code font', 'monospace', 'typography', 'font', 'size', 'weight', 'cascadia', 'jetbrains'))
   let showTypographyGroup = $derived((searching || scope === 'workspace') && (showUiFont || showBodyFont || showMonoFont))
 
-  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'table', 'grid', 'zebra', 'stripe', 'color', 'weight'))
+  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'table', 'grid', 'zebra', 'stripe', 'frontmatter', 'color', 'weight'))
   let showMarkdownStylesGroup = $derived((searching || scope === 'workspace') && showMarkdownStyles)
 
   let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch'))
@@ -756,6 +768,41 @@
                     aria-label="Reset table styles"
                     disabled={appearanceDisabled || !appearance.markdown.table_striped}
                     onclick={() => updateMarkdown({ table_striped: false })}
+                  >Reset</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-label">Frontmatter</span>
+                  <span class="setting-desc">Font family used in the frontmatter metadata card.</span>
+                </div>
+                <div class="setting-control setting-control-wrap">
+                  <details class="setting-select" bind:open={frontmatterFontMenuOpen}>
+                    <summary aria-label="Frontmatter font" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                      <span>{frontmatterFontLabel}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Frontmatter font">
+                      {#each frontmatterFontOptions as option (option.value)}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={appearance.markdown.frontmatter_font === option.value}
+                          disabled={appearanceDisabled}
+                          onclick={() => { frontmatterFontMenuOpen = false; updateMarkdown({ frontmatter_font: option.value }) }}
+                        >
+                          <span>{option.label}</span>
+                          {#if appearance.markdown.frontmatter_font === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                  <button
+                    class="text-button text-button-compact"
+                    type="button"
+                    aria-label="Reset frontmatter font"
+                    disabled={appearanceDisabled || appearance.markdown.frontmatter_font === 'ui'}
+                    onclick={() => updateMarkdown({ frontmatter_font: 'ui' })}
                   >Reset</button>
                 </div>
               </div>

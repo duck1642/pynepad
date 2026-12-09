@@ -42,6 +42,7 @@ export const icons = {
   "collapse": "<path d=\"m7 20 5-5 5 5\" />\n  <path d=\"m7 4 5 5 5-5\" />",
   "expand": "<path d=\"m7 15 5 5 5-5\" />\n  <path d=\"m7 9 5-5 5 5\" />",
   "ellipsis": "<circle cx=\"12\" cy=\"12\" r=\"1\" />\n  <circle cx=\"19\" cy=\"12\" r=\"1\" />\n  <circle cx=\"5\" cy=\"12\" r=\"1\" />",
+  "plus": "<path d=\"M12 5v14\" />\n  <path d=\"M5 12h14\" />",
   "wrap-text": "<path d=\"M3 6h18\" />\n  <path d=\"M3 12h15a3 3 0 1 1 0 6h-4\" />\n  <polyline points=\"16 16 14 18 16 20\" />\n  <path d=\"M3 18h7\" />"
 } as const
 

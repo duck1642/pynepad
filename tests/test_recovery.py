@@ -248,6 +248,29 @@ class RecoveryStorageTests(unittest.TestCase):
         )
         self.assertEqual(list(draft_file.parent.iterdir()), [draft_file])
 
+    def test_bridge_check_session_paths(self) -> None:
+        from backend.app.bridge import Bridge
+        from backend.modules.notes import TEXT_FILE_MAX_BYTES
+
+        (self.workspace / "present.md").write_text("# Present\n", encoding="utf-8")
+        (self.workspace / "good.txt").write_text("hello\n", encoding="utf-8")
+        (self.workspace / "bin.txt").write_bytes(b"abc\x00def")
+        (self.workspace / "huge.txt").write_bytes(b"x" * (TEXT_FILE_MAX_BYTES + 1))
+        (self.workspace / "folder").mkdir()
+        bridge = Bridge()
+        ws_id = ""
+        try:
+            snap = bridge.open_workspace(str(self.workspace))
+            ws_id = snap["workspace_id"]
+            result = bridge.check_session_paths(
+                ws_id,
+                ["present.md", "good.txt", "bin.txt", "huge.txt", "missing.md", "folder", "../outside.md"],
+            )
+            self.assertEqual(result, ["present.md", "good.txt"])
+        finally:
+            if ws_id:
+                bridge.close_workspace(ws_id)
+
 
 if __name__ == "__main__":
     unittest.main()

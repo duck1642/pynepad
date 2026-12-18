@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 import threading
@@ -24,8 +25,10 @@ from backend.modules.notes import (
     NoteConflictError,
     NoteSnapshot,
     NoteVersion,
+    TEXT_FILE_MAX_BYTES,
     TextFileReadResult,
     TextFileSnapshot,
+    UTF16_UTF32_BOMS,
     list_markdown_notes,
     markdown_name,
     note_path,
@@ -998,6 +1001,33 @@ class Bridge:
             self._open_notes_registered = True
             if self._active_note not in open_files:
                 self._active_note = None
+
+    def check_session_paths(self, workspace_id: str, paths: list[str]) -> list[str]:
+        """Return workspace-relative session paths that exist as openable regular files without reading full contents."""
+        if not isinstance(paths, list) or any(
+            not isinstance(path, str) for path in paths
+        ):
+            raise ValueError("Expected a list of workspace-relative file paths")
+        existing: list[str] = []
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            for rel in paths:
+                try:
+                    target = workspace_file_path(root, rel)
+                    info = target.stat()
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    if not rel.lower().endswith(".md"):
+                        if info.st_size > TEXT_FILE_MAX_BYTES:
+                            continue
+                        with target.open("rb") as handle:
+                            head = handle.read(8192)
+                        if head.startswith(UTF16_UTF32_BOMS) or b"\x00" in head:
+                            continue
+                    existing.append(rel)
+                except (ValueError, OSError):
+                    continue
+        return existing
 
     def set_open_notes(self, workspace_id: str, paths: list[str]) -> None:
         """Compatibility alias for replacing the set of watched open tabs."""

@@ -127,6 +127,7 @@
     save_text_file?: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<LoadedFileSnapshot>
     set_open_files?: (id: string, paths: string[]) => Promise<void>
     set_open_notes?: (id: string, paths: string[]) => Promise<void>
+    check_session_paths?: (id: string, paths: string[]) => Promise<string[]>
     get_session?: (id: string) => Promise<WorkspaceSession | null>
     save_session?: (id: string, session: WorkspaceSession) => Promise<void>
     finish_close: () => Promise<void>
@@ -139,7 +140,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte'
@@ -148,7 +149,7 @@
   import { fileIconFor as classifyFileIcon, isFileIconId } from './fileIcons'
   import { setFileIconColors } from './fileIconColors'
   import NoteEditor from './NoteEditor.svelte'
-  import { readTextFileResultFast } from './fastFileRead'
+  import { readNoteFast, readTextFileResultFast } from './fastFileRead'
   import TextEditor from './TextEditor.svelte'
   import DraftRecovery from './DraftRecovery.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
@@ -309,7 +310,31 @@
   let documentInfo = $state<Record<string, DocumentInfo>>({})
   let activeDocumentInfo = $derived(activeTabKey ? documentInfo[activeTabKey] : undefined)
   let editors: Record<string, DocumentEditorHandle | undefined> = {}
+  let mountedTabKeys = $state<Set<string>>(new Set())
   const pendingInitialSnapshots = new Map<string, LoadedFileSnapshot>()
+  function markTabMounted(key: string) {
+    if (mountedTabKeys.has(key)) return
+    const next = new Set(mountedTabKeys)
+    next.add(key)
+    mountedTabKeys = next
+  }
+  $effect(() => {
+    const validKeys = new Set(noteTabs.map((tab) => tab.key))
+    const current = untrack(() => mountedTabKeys)
+    let changed = false
+    const next = new Set<string>()
+    for (const key of current) {
+      if (validKeys.has(key)) next.add(key)
+      else changed = true
+    }
+    for (const tab of noteTabs) {
+      if (isTabVisible(tab.key) && !next.has(tab.key)) {
+        next.add(tab.key)
+        changed = true
+      }
+    }
+    if (changed) mountedTabKeys = next
+  })
   function takeInitialSnapshot(key: string): LoadedFileSnapshot | undefined {
     const snapshot = pendingInitialSnapshots.get(key)
     pendingInitialSnapshots.delete(key)
@@ -877,6 +902,7 @@
       const pathKey = notePathKey(path)
       const existing = noteTabs.find((tab) => notePathKey(tab.path) === pathKey)
       if (existing) {
+        markTabMounted(existing.key)
         splitLayout = activateTab(splitLayout, existing.key)
         if (historyIndex === undefined) recordNavigation(existing.path)
         else navIndex = historyIndex
@@ -1243,21 +1269,22 @@
     return serializeTabAction(async () => {
       if (tabsLocked || requestedWorkspaceId !== workspaceId) return
       const tab = noteTabs.find((item) => item.key === key)
+      if (!tab) return
       const instance = editors[key]
-      if (!tab || !instance) return
       tabsLocked = true
       const pane = findTabPane(splitLayout, key)
       const previousFocusedPane = splitLayout.focusedPane
       const previousPaneActive = pane ? splitLayout.panes[pane].activeKey : null
-      const needsPrompt = instance.hasUnsavedWork() || Boolean(tabStatuses[key]?.dirty || tabStatuses[key]?.saving)
+      const needsPrompt = Boolean(instance && (instance.hasUnsavedWork() || tabStatuses[key]?.dirty || tabStatuses[key]?.saving))
       if (needsPrompt) {
         splitLayout = activateTab(splitLayout, key)
         await tick()
       }
       try {
-        if (!(await instance.prepareClose())) return
+        if (instance && !(await instance.prepareClose())) return
         const next = noteTabs.filter((item) => item.key !== key)
-        if (!(await updateOpenNotes(next))) { instance.resumeAfterFailedClose(); return }
+        if (!(await updateOpenNotes(next))) { instance?.resumeAfterFailedClose(); return }
+        pendingInitialSnapshots.delete(key)
         noteTabs = next
         const nextStatuses = { ...tabStatuses }
         delete documentInfo[key]
@@ -1528,13 +1555,14 @@
     if (!api) return null
     const kind = fileOpenKind(path)
     if (kind === 'external') return null
+    const readUrl = workspaceId === id ? workspaceFileReadUrl : ''
     try {
       if (kind === 'markdown') {
-        const snapshot = await api.read_note(id, path)
+        const snapshot = await readNoteFast(readUrl, id, path, () => api.read_note(id, path))
         return { path, kind, initialSnapshot: snapshot }
       }
       if (!api.read_text_file) return null
-      const result = await api.read_text_file(id, path)
+      const result = await readTextFileResultFast(readUrl, id, path, () => api.read_text_file!(id, path))
       if (!result.ok) return null
       return {
         path,
@@ -1561,25 +1589,86 @@
 
       const paths = [...session.panes.left.paths, ...session.panes.right.paths]
       const requested = [...new Map(paths.map((path) => [notePathKey(path), path])).values()]
-      const loaded: (PreloadedSessionTab | null)[] = []
-      for (let start = 0; start < requested.length; start += 4) {
-        const batch = requested.slice(start, start + 4)
-        loaded.push(...await Promise.all(batch.map((path) => preloadSessionTab(id, path))))
-      }
-
       const tabs: DocumentTab[] = []
       const snapshots: { key: string; snapshot: LoadedFileSnapshot }[] = []
-      for (const item of loaded) {
-        if (!item) continue
-        const key = `tab-${++nextTabId}`
-        tabs.push({ key, path: item.path, kind: item.kind })
-        snapshots.push({ key, snapshot: item.initialSnapshot })
+      const initialMountedKeys = new Set<string>()
+
+      if (api.check_session_paths) {
+        const [existingList, draftList] = await Promise.all([
+          api.check_session_paths(id, requested),
+          api.list_draft_paths?.(id).catch(() => [] as string[]) ?? Promise.resolve([] as string[]),
+        ])
+        const existingSet = new Set(existingList.map((p) => notePathKey(p)))
+        const draftSet = new Set(draftList.map((p) => notePathKey(p)))
+        const validPaths = requested.filter(
+          (path) => existingSet.has(notePathKey(path)) && fileOpenKind(path) !== 'external',
+        )
+        const visibleKeys = new Set<string>()
+        const leftValid = session.panes.left.paths.filter(
+          (p) => existingSet.has(notePathKey(p)) && fileOpenKind(p) !== 'external',
+        )
+        const leftClaimed = new Set(leftValid.map((p) => notePathKey(p)))
+        const leftActive = session.panes.left.activePath && leftClaimed.has(notePathKey(session.panes.left.activePath))
+          ? session.panes.left.activePath
+          : leftValid[leftValid.length - 1]
+        if (leftActive) visibleKeys.add(notePathKey(leftActive))
+        if (session.splitOpen) {
+          const rightValid = session.panes.right.paths.filter(
+            (p) => existingSet.has(notePathKey(p)) && fileOpenKind(p) !== 'external' && !leftClaimed.has(notePathKey(p)),
+          )
+          const rightClaimed = new Set(rightValid.map((p) => notePathKey(p)))
+          const rightActive = session.panes.right.activePath && rightClaimed.has(notePathKey(session.panes.right.activePath))
+            ? session.panes.right.activePath
+            : rightValid[rightValid.length - 1]
+          if (rightActive) visibleKeys.add(notePathKey(rightActive))
+        }
+        const eagerSet = new Set<string>()
+        const eagerPaths = validPaths.filter((path) => {
+          const key = notePathKey(path)
+          const eager = visibleKeys.has(key) || draftSet.has(key)
+          if (eager) eagerSet.add(key)
+          return eager
+        })
+        const preloadedMap = new Map<string, PreloadedSessionTab>()
+        for (let start = 0; start < eagerPaths.length; start += 4) {
+          const batch = eagerPaths.slice(start, start + 4)
+          const results = await Promise.all(batch.map((path) => preloadSessionTab(id, path)))
+          for (const item of results) {
+            if (item) preloadedMap.set(notePathKey(item.path), item)
+          }
+        }
+        for (const path of validPaths) {
+          const kind = fileOpenKind(path) as DocumentKind
+          const normKey = notePathKey(path)
+          const preloaded = preloadedMap.get(normKey)
+          if (eagerSet.has(normKey) && !preloaded) continue
+          const key = `tab-${++nextTabId}`
+          tabs.push({ key, path, kind })
+          if (preloaded) {
+            snapshots.push({ key, snapshot: preloaded.initialSnapshot })
+            if (draftSet.has(normKey)) initialMountedKeys.add(key)
+          }
+        }
+      } else {
+        const loaded: (PreloadedSessionTab | null)[] = []
+        for (let start = 0; start < requested.length; start += 4) {
+          const batch = requested.slice(start, start + 4)
+          loaded.push(...await Promise.all(batch.map((path) => preloadSessionTab(id, path))))
+        }
+        for (const item of loaded) {
+          if (!item) continue
+          const key = `tab-${++nextTabId}`
+          tabs.push({ key, path: item.path, kind: item.kind })
+          snapshots.push({ key, snapshot: item.initialSnapshot })
+        }
       }
+
       if (tabs.length > 0 && !(await updateOpenNotes(tabs, id))) {
         sessionReadyWorkspaceId = null
         return
       }
       for (const { key, snapshot } of snapshots) pendingInitialSnapshots.set(key, snapshot)
+      mountedTabKeys = initialMountedKeys
       noteTabs = tabs
       let restoredLayout = layoutFromSession(session, tabs, notePathKey)
       if (settingsTabOpen) {
@@ -1999,7 +2088,9 @@
         noteTabs = noteTabs.map((tab) => {
           if (!isPathUnderMove(tab.path, source)) return tab
           const nextPath = rebaseMovedPath(tab.path, source, result.destination)
-          editors[tab.key]?.relocatePath(nextPath)
+          const editor = editors[tab.key]
+          if (editor) editor.relocatePath(nextPath)
+          else pendingInitialSnapshots.delete(tab.key)
           return { ...tab, path: nextPath }
         })
         navHistory = navHistory.map((path) => rebaseMovedPath(path, source, result.destination))
@@ -2035,7 +2126,9 @@
         for (const tab of noteTabs) {
           const key = notePathKey(tab.path)
           if (updatedKeys.has(key)) {
-            await editors[tab.key]?.reloadAfterMove(rewrittenByKey.get(key))
+            const editor = editors[tab.key]
+            if (editor) await editor.reloadAfterMove(rewrittenByKey.get(key))
+            else pendingInitialSnapshots.delete(tab.key)
           }
         }
         if (!(await syncTree())) {
@@ -2476,6 +2569,7 @@
           {#each noteTabs as tab (tab.key)}
             {@const pane = findTabPane(splitLayout, tab.key) ?? 'left'}
             {@const visible = isTabVisible(tab.key)}
+            {@const mounted = visible || mountedTabKeys.has(tab.key)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="pane-editor-slot"
@@ -2487,6 +2581,7 @@
               onpointerdown={() => handleFocusPane(pane)}
               onfocusin={() => handleFocusPane(pane)}
             >
+              {#if mounted}
               {#if tab.kind === 'markdown'}
                 <NoteEditor
                   bind:this={editors[tab.key]}
@@ -2540,6 +2635,7 @@
                   onStatusChange={updateTabStatus}
                   onDocumentInfo={updateDocumentInfo}
                 />
+              {/if}
               {/if}
             </div>
           {/each}

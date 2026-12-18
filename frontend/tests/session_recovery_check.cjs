@@ -63,6 +63,7 @@ const net = require('node:net');
       let revision = 0;
       window.sessionSaveCalls = [];
       window.helperReadCount = 0;
+      window.alphaReadCount = 0;
       window.didFinishClose = false;
       window.failDraftDiscard = false;
       window.draftWrites = [];
@@ -107,6 +108,7 @@ const net = require('node:net');
           get_tree: async (id) => snap(id),
           refresh_tree: async (id) => snap(id),
           set_open_files: async () => {},
+          check_session_paths: async (_id, paths) => paths.filter((p) => notes.has(p) || textFiles.has(p)),
           get_session: async (id) => sessions.get(id) ?? null,
           save_session: async (id, session) => {
             const saved = JSON.parse(JSON.stringify(session));
@@ -125,6 +127,7 @@ const net = require('node:net');
           },
           finish_close: async () => { window.didFinishClose = true; },
           read_note: async (_id, notePath) => {
+            if (notePath === 'alpha.md') window.alphaReadCount += 1;
             const entry = notes.get(notePath);
             if (!entry) throw Error(`Missing: ${notePath}`);
             return { path: notePath, ...entry };
@@ -158,7 +161,11 @@ const net = require('node:net');
     assert.equal(await leftTabs.filter({ hasText: 'beta.md' }).getAttribute('aria-selected'), 'true');
     assert.equal(await rightTabs.filter({ hasText: 'gamma.md' }).getAttribute('aria-selected'), 'true');
     assert.equal(await page.getByRole('separator', { name: 'Resize split view' }).getAttribute('aria-valuenow'), '67');
-    assert.equal(await page.evaluate(() => window.helperReadCount), 1, 'Text session preloads should be reused by the editor.');
+    // Lazy-mount check: inactive tabs must NOT be mounted or read from disk at session restore.
+    assert.equal(await page.locator('.note-panel[data-note-path="alpha.md"]').count(), 0, 'Inactive tab alpha.md should not mount on restore.');
+    assert.equal(await page.locator('.text-editor-panel[data-note-path="helper.py"]').count(), 0, 'Inactive tab helper.py should not mount on restore.');
+    assert.equal(await page.evaluate(() => window.alphaReadCount), 0, 'Inactive tab alpha.md should not be read on restore.');
+    assert.equal(await page.evaluate(() => window.helperReadCount), 0, 'Inactive tab helper.py should not be read on restore.');
 
     await page.getByRole('button', { name: 'Review drafts (1)' }).click();
     const recoveryDialog = page.locator('.recovery-dialog');
@@ -168,6 +175,12 @@ const net = require('node:net');
     await recoveryDialog.waitFor({ state: 'hidden' });
 
     await page.locator('.status-bar').getByText('gamma.md', { exact: true }).waitFor();
+    await leftTabs.filter({ hasText: 'alpha.md' }).click();
+    await page.locator('.note-panel[data-note-path="alpha.md"]').waitFor();
+    assert.equal(await page.evaluate(() => window.alphaReadCount), 1, 'Clicking inactive tab alpha.md should read it once.');
+    await leftTabs.filter({ hasText: 'helper.py' }).click();
+    await page.locator('.text-editor-panel[data-note-path="helper.py"]').waitFor();
+    assert.equal(await page.evaluate(() => window.helperReadCount), 1, 'Clicking inactive tab helper.py should read it once.');
     await leftTabs.filter({ hasText: 'alpha.md' }).click();
     await page.waitForFunction(() => window.sessionSaveCalls.some((call) => call.id === 'w-test'));
     await page.waitForFunction(() => window.sessionSaveCalls.some((call) => call.id === 'w-test' && call.session.panes.left.activePath === 'alpha.md'));

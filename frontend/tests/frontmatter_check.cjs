@@ -39,8 +39,11 @@ const net = require('node:net');
             'topics:',
             '  - "[Python](topics/python.md)"',
             '  - "[Desktop Apps](topics/desktop-apps.md)"',
-            'creation_date: 2026-04-12',
+            'creation_date: 2026-04-12 # keep comment',
             'update_date: 2026-12-08',
+            'notes: |',
+            '  line one',
+            '  line two',
             '---',
             '',
             '# Heading One',
@@ -119,6 +122,12 @@ const net = require('node:net');
           refresh_tree: async () => treeSnapshot,
           set_open_files: async () => {},
           read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
+          save_note: async (_id, p, content) => {
+            const nextVer = String(Number(notes.get(p)?.version ?? '1') + 1);
+            notes.set(p, { content, version: nextVer, has_bom: false });
+            window.__lastSaved = { path: p, content };
+            return { ok: true, version: nextVer };
+          },
           resolve_note_link: async (_id, _from, href) => ({ path: href, fragment: '' }),
           media_url: async () => 'http://127.0.0.1:12345/mock-media',
           get_index_status: async () => ({ state: 'ready', processed: 3, total: 3, error: null }),
@@ -211,6 +220,115 @@ const net = require('node:net');
       await page.waitForTimeout(80);
     }
 
+    // 4c. Phase 2 inline editing: scalar edit + comment preservation + dirty state + undo
+    const saveBtn = fmPanel.getByRole('button', { name: 'Save', exact: true });
+    assert.equal(await saveBtn.isDisabled(), true, 'Save should start disabled before frontmatter edit');
+
+    // Non-editable block scalar stays read-only with hint
+    const notesRowVal = fmPanel.locator('.cm-lp-fm-key', { hasText: 'notes' }).locator('xpath=following-sibling::div[1]');
+    assert.equal(await notesRowVal.getAttribute('title'), 'Edit in raw YAML');
+    await notesRowVal.click();
+    assert.equal(await fmPanel.locator('.cm-lp-fm-input').count(), 0);
+
+    // Edit scalar value
+    const creationVal = fmPanel.locator('.cm-lp-fm-key', { hasText: 'creation_date' }).locator('xpath=following-sibling::div[1]');
+    await creationVal.click();
+    const scalarInput = creationVal.locator('.cm-lp-fm-input');
+    await scalarInput.waitFor();
+    assert.equal(await scalarInput.inputValue(), '2026-04-12');
+    await scalarInput.fill('2026-05-01');
+    await scalarInput.press('Enter');
+    await page.waitForTimeout(80);
+
+    assert.equal(await saveBtn.isDisabled(), false, 'Save must become enabled after inline scalar edit');
+    assert.ok((await creationVal.textContent()).includes('2026-05-01'));
+    await fmPanel.locator('.cm-lp-fm-toggle').click();
+    await fmPanel.locator('.cm-lp-fm-raw-bar').waitFor();
+    assert.ok((await fmPanel.locator('.cm-content').textContent()).includes('creation_date: 2026-05-01 # keep comment'));
+    await fmPanel.locator('.cm-lp-fm-raw-bar .cm-lp-fm-toggle').click();
+    await fmPanel.locator('.cm-lp-fm-card').waitFor();
+
+    // Undo restores original scalar value
+    await fmPanel.locator('.cm-line', { hasText: 'Heading One' }).click();
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.ok((await fmPanel.locator('.cm-lp-fm-key', { hasText: 'creation_date' }).locator('xpath=following-sibling::div[1]').textContent()).includes('2026-04-12'));
+
+    // Add and remove a list item on topics
+    const topicsVal = fmPanel.locator('.cm-lp-fm-key', { hasText: 'topics' }).locator('xpath=following-sibling::div[1]');
+    assert.equal(await topicsVal.locator('.cm-lp-fm-list-item').count(), 2);
+    await topicsVal.locator('.cm-lp-fm-item-add').click();
+    const addItemInput = topicsVal.locator('.cm-lp-fm-input');
+    await addItemInput.waitFor();
+    await addItemInput.fill('Rust');
+    await addItemInput.press('Enter');
+    await page.waitForTimeout(80);
+    assert.equal(await topicsVal.locator('.cm-lp-fm-list-item').count(), 3);
+    assert.ok((await topicsVal.textContent()).includes('Rust'));
+
+    const rustItem = topicsVal.locator('.cm-lp-fm-list-item', { hasText: 'Rust' });
+    await rustItem.hover();
+    await rustItem.locator('.cm-lp-fm-item-remove').click();
+    await page.waitForTimeout(80);
+    assert.equal(await topicsVal.locator('.cm-lp-fm-list-item').count(), 2);
+    assert.ok(!(await topicsVal.textContent()).includes('Rust'));
+
+    // Add property: duplicate key rejected, new key succeeds
+    await fmPanel.locator('.cm-lp-fm-add-prop').click();
+    const addForm = fmPanel.locator('.cm-lp-fm-add-form');
+    await addForm.waitFor();
+    await addForm.locator('.cm-lp-fm-add-key').fill('creation_date');
+    await addForm.locator('.cm-lp-fm-add-value').fill('dup');
+    await addForm.locator('.cm-lp-fm-add-value').press('Enter');
+    assert.ok((await addForm.locator('.cm-lp-fm-add-error').textContent()).includes('already exists'));
+    await addForm.locator('.cm-lp-fm-add-key').fill('status');
+    await addForm.locator('.cm-lp-fm-add-value').fill('draft');
+    await addForm.locator('.cm-lp-fm-add-value').press('Enter');
+    await page.waitForTimeout(80);
+    assert.equal(await fmPanel.locator('.cm-lp-fm-key', { hasText: 'status' }).count(), 1);
+    assert.ok((await fmPanel.locator('.cm-lp-fm-key', { hasText: 'status' }).locator('xpath=following-sibling::div[1]').textContent()).includes('draft'));
+
+    // Hover edit button on link-only list item opens inline input without triggering link navigation
+    const firstTopicItem = topicsVal.locator('.cm-lp-fm-list-item').first();
+    await firstTopicItem.hover();
+    const editBtn = firstTopicItem.locator('.cm-lp-fm-item-edit');
+    await editBtn.waitFor({ state: 'visible' });
+    assert.equal(await editBtn.getAttribute('aria-label'), 'Edit value');
+    assert.equal(await editBtn.getAttribute('title'), 'Edit value');
+    await editBtn.click();
+    const linkEditInput = firstTopicItem.locator('.cm-lp-fm-input');
+    await linkEditInput.waitFor();
+    assert.equal(await linkEditInput.inputValue(), '[Python](topics/python.md)');
+    await linkEditInput.press('Escape');
+    await page.waitForTimeout(60);
+    assert.equal(await fmPanel.locator('.cm-lp-fm-card').isVisible(), true);
+
+    // Ctrl+S inside frontmatter inline input propagates to App.svelte save handler and saves edited value
+    await page.evaluate(() => {
+      window.__lastSaved = null;
+      window.__ctrlSSeen = false;
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') window.__ctrlSSeen = true;
+      }, { once: true });
+    });
+    const statusVal = fmPanel.locator('.cm-lp-fm-key', { hasText: 'status' }).locator('xpath=following-sibling::div[1]');
+    await statusVal.click();
+    const statusInput = statusVal.locator('.cm-lp-fm-input');
+    await statusInput.waitFor();
+    await statusInput.fill('published');
+    await statusInput.press('Control+s');
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => window.__ctrlSSeen), true, 'Expected Ctrl+S to propagate to window');
+    const saved = await page.evaluate(() => window.__lastSaved);
+    assert.ok(saved && saved.path === 'fm.md', 'Expected Ctrl+S to invoke save_note for fm.md');
+    assert.ok(saved.content.includes('status: published'), `Expected saved content to include status: published, got:\n${saved.content}`);
+
+    // Verify links inside the card still navigate on click after inline edits
+    await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).click();
+    await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
+    await page.getByRole('button', { name: 'fm.md', exact: true }).click();
+    await fmPanel.locator('.cm-lp-fm-card').waitFor();
+
     // 5. Read mode card + single-click link opening
     await fmPanel.getByRole('button', { name: 'Read', exact: true }).click();
     await fmPanel.locator('.read-fm-card').waitFor();
@@ -223,7 +341,7 @@ const net = require('node:net');
     await fmPanel.getByRole('button', { name: 'Source', exact: true }).click();
     await fmPanel.locator('.cm-content').waitFor();
     assert.equal(await fmPanel.locator('.cm-lp-fm-card').count(), 0);
-    assert.ok((await fmPanel.locator('.cm-content').textContent()).includes('creation_date: 2026-04-12'));
+    assert.ok((await fmPanel.locator('.cm-content').textContent()).includes('status: published'));
 
     // 7. Invalid YAML note shows Invalid YAML warning in Live & Read, and stays out of Contents
     await page.getByRole('button', { name: 'invalid.md', exact: true }).click();

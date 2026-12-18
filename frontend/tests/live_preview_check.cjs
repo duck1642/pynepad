@@ -131,6 +131,19 @@ async function maybeScreenshot(page, filename) {
             has_bom: false,
           },
         ],
+        [
+          'table_delete.md',
+          {
+            content: [
+              '| Col1 | Col2 | Col3 |',
+              '| --- | --- | --- |',
+              '| A1 | B1 | C1 |',
+              '| A2 | B2 | C2 |',
+            ].join('\n'),
+            version: '1',
+            has_bom: false,
+          },
+        ],
       ]);
 
       const treeSnapshot = {
@@ -145,6 +158,7 @@ async function maybeScreenshot(page, filename) {
             { name: 'target.md', is_directory: false, modified_time: null },
             { name: 'edge.md', is_directory: false, modified_time: null },
             { name: 'extra_table.md', is_directory: false, modified_time: null },
+            { name: 'table_delete.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -430,6 +444,98 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await extraPanel.locator('.cm-lp-table').count(), 0);
     const extraText = await extraPanel.locator('.cm-content').textContent();
     assert.ok(extraText.includes('KeepThirdCell'), `Expected extra 3rd cell preserved, got: ${extraText}`);
+
+    // 11. Table row & column deletion via right-click context menu + undo + 1-column disable
+    await page.getByRole('button', { name: 'table_delete.md', exact: true }).click();
+    const delPanel = page.locator('.note-panel[data-note-path="table_delete.md"]');
+    await delPanel.locator('.cm-lp-table').waitFor();
+
+    // Right-click body cell -> verify keyboard focus & navigation -> Escape
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    const tableMenu = page.locator('.cm-lp-table-menu');
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete row' }).isDisabled(), false);
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete column' }).isDisabled(), false);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('Home');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // Right-click body cell -> Delete row -> Delete last remaining body row -> undo both
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete row' }).click();
+    await page.waitForTimeout(550);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 1);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A2');
+
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete row' }).click();
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 0);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col2', 'Col3']);
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 1);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 2);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A1');
+
+    // Right-click header cell -> only Delete column -> verify thead & tbody -> undo
+    await delPanel.locator('.cm-lp-table thead th').nth(1).click({ button: 'right' });
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete row' }).count(), 0);
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['A1', 'C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['A2', 'C2']);
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col2', 'Col3']);
+
+    // Delete columns from body and header down to 1 column -> verify tbody cells & 1-column disable
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col2', 'Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['B1', 'C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['B2', 'C2']);
+
+    await delPanel.locator('.cm-lp-table thead th').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['C2']);
+
+    await delPanel.locator('.cm-lp-table thead th').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete column' }).isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // Clicking outside also dismisses the menu
+    await delPanel.locator('.cm-lp-table tbody td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await page.mouse.click(20, 20);
+    await page.waitForTimeout(50);
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

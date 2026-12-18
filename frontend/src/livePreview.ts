@@ -25,6 +25,16 @@ import {
   type FrontmatterParseResult,
   type FrontmatterValue,
 } from './frontmatter'
+import {
+  inspectEditableFrontmatter,
+  planAddListItem,
+  planAddProperty,
+  planEditListItem,
+  planEditScalarField,
+  planRemoveListItem,
+  type EditableFrontmatterField,
+  type EditableFrontmatterItem,
+} from './frontmatterEdits'
 
 export type LivePreviewOptions = {
   resolveImageSrc: (src: string) => string | null
@@ -376,6 +386,8 @@ interface TableWidgetState {
 }
 
 const tableWidgetStates = new WeakMap<HTMLElement, TableWidgetState>()
+const activeTableMenus = new WeakMap<HTMLElement, () => void>()
+let dismissActiveTableMenu: (() => void) | null = null
 
 class TableBlockWidget extends WidgetType {
   constructor(
@@ -399,6 +411,10 @@ class TableBlockWidget extends WidgetType {
       return true
     }
     return false
+  }
+
+  destroy(dom: HTMLElement): void {
+    activeTableMenus.get(dom)?.()
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -482,11 +498,144 @@ class TableBlockWidget extends WidgetType {
       }
     }
 
+    const openContextMenu = (event: MouseEvent, isHeader: boolean, rowIdx: number, colIdx: number) => {
+      if (view.state.readOnly) return
+      event.preventDefault()
+      event.stopPropagation()
+      dismissActiveTableMenu?.()
+
+      const menu = document.createElement('div')
+      menu.className = 'cm-lp-table-menu'
+      menu.setAttribute('role', 'menu')
+      menu.tabIndex = -1
+      let closed = false
+
+      const getEnabledItems = () =>
+        Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+
+      const close = () => {
+        if (closed) return
+        closed = true
+        document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+        document.removeEventListener('contextmenu', onOutsideContextMenu, true)
+        document.removeEventListener('keydown', onKeyDown, true)
+        window.removeEventListener('blur', close)
+        window.removeEventListener('scroll', close, true)
+        window.removeEventListener('resize', close)
+        menu.remove()
+        if (dismissActiveTableMenu === close) dismissActiveTableMenu = null
+        if (activeTableMenus.get(block) === close) activeTableMenus.delete(block)
+      }
+
+      const onOutsidePointerDown = (pointerEvent: PointerEvent) => {
+        if (pointerEvent.target instanceof Node && menu.contains(pointerEvent.target)) return
+        close()
+      }
+
+      const onOutsideContextMenu = (ctxEvent: MouseEvent) => {
+        if (ctxEvent.target instanceof Node && menu.contains(ctxEvent.target)) return
+        close()
+      }
+
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault()
+          keyEvent.stopPropagation()
+          close()
+          return
+        }
+        if (
+          keyEvent.key === 'ArrowDown'
+          || keyEvent.key === 'ArrowUp'
+          || keyEvent.key === 'Home'
+          || keyEvent.key === 'End'
+        ) {
+          keyEvent.preventDefault()
+          keyEvent.stopPropagation()
+          const items = getEnabledItems()
+          if (items.length === 0) return
+          const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+          if (keyEvent.key === 'Home') {
+            items[0].focus()
+          } else if (keyEvent.key === 'End') {
+            items[items.length - 1].focus()
+          } else if (keyEvent.key === 'ArrowDown') {
+            items[activeIdx === -1 ? 0 : (activeIdx + 1) % items.length].focus()
+          } else {
+            items[activeIdx === -1 ? items.length - 1 : (activeIdx - 1 + items.length) % items.length].focus()
+          }
+        }
+      }
+
+      const addMenuItem = (label: string, disabled: boolean, onAction: () => void) => {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'cm-lp-table-menu-item'
+        btn.setAttribute('role', 'menuitem')
+        btn.textContent = label
+        btn.disabled = disabled
+        btn.addEventListener('mousedown', (mouseEvent) => {
+          mouseEvent.preventDefault()
+          mouseEvent.stopPropagation()
+        })
+        btn.addEventListener('click', (clickEvent) => {
+          clickEvent.preventDefault()
+          clickEvent.stopPropagation()
+          if (disabled) return
+          close()
+          if (!block.isConnected || view.state.readOnly) return
+          onAction()
+          view.focus()
+        })
+        menu.appendChild(btn)
+      }
+
+      if (!isHeader) {
+        addMenuItem('Delete row', false, () => {
+          if (rowIdx < 0 || rowIdx >= rows.length) return
+          rows.splice(rowIdx, 1)
+          commit(true)
+        })
+      }
+      addMenuItem('Delete column', headers.length <= 1, () => {
+        if (headers.length <= 1 || colIdx < 0 || colIdx >= headers.length) return
+        headers.splice(colIdx, 1)
+        alignments.splice(colIdx, 1)
+        for (const row of rows) row.splice(colIdx, 1)
+        commit(true)
+      })
+
+      menu.style.left = `${event.clientX}px`
+      menu.style.top = `${event.clientY}px`
+      document.body.appendChild(menu)
+      const rect = menu.getBoundingClientRect()
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8)
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8)
+      menu.style.left = `${Math.max(8, Math.min(event.clientX, maxLeft))}px`
+      menu.style.top = `${Math.max(8, Math.min(event.clientY, maxTop))}px`
+
+      document.addEventListener('pointerdown', onOutsidePointerDown, true)
+      document.addEventListener('contextmenu', onOutsideContextMenu, true)
+      document.addEventListener('keydown', onKeyDown, true)
+      window.addEventListener('blur', close)
+      window.addEventListener('scroll', close, true)
+      window.addEventListener('resize', close)
+      dismissActiveTableMenu = close
+      activeTableMenus.set(block, close)
+      const firstEnabled = getEnabledItems()[0]
+      if (firstEnabled) firstEnabled.focus()
+      else menu.focus()
+    }
+
     const bindCellEvents = (cell: HTMLElement, isHeader: boolean, rowIdx: number, colIdx: number) => {
       cell.contentEditable = 'true'
       cell.spellcheck = true
       const align = alignments[colIdx]
       if (align) cell.style.textAlign = align
+
+      cell.addEventListener('contextmenu', (event) => {
+        openContextMenu(event, isHeader, rowIdx, colIdx)
+      })
 
       cell.addEventListener('input', () => {
         const value = (cell.textContent ?? '').replace(/\u00a0/g, ' ')
@@ -627,17 +776,86 @@ class TableBlockWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+function stopWidgetEvent(el: HTMLElement): void {
+  const stop = (event: Event) => {
+    event.stopPropagation()
+  }
+  const stopKeyDown = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') return
+    event.stopPropagation()
+  }
+  el.addEventListener('pointerdown', stop)
+  el.addEventListener('mousedown', stop)
+  el.addEventListener('click', stop)
+  el.addEventListener('dblclick', stop)
+  el.addEventListener('keydown', stopKeyDown)
+}
+
+function makePencilIcon(size = 11): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  // Static Lucide pencil SVG path, never workspace data.
+  svg.innerHTML = '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" />'
+  return svg
+}
+
+function createInlineEditButton(onTrigger: () => void): HTMLButtonElement {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'cm-lp-fm-item-edit'
+  btn.setAttribute('aria-label', 'Edit value')
+  btn.title = 'Edit value'
+  btn.appendChild(makePencilIcon(11))
+  btn.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  })
+  btn.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    onTrigger()
+  })
+  return btn
+}
+
+type ActiveFrontmatterEditor = {
+  commit: () => boolean
+}
+
+function frontmatterValueHasLinks(val: FrontmatterValue): boolean {
+  return val.kind === 'text' && parseFrontmatterInlineSegments(val.text).some((seg) => seg.kind === 'link')
+}
+
+function applyFrontmatterEdit(view: EditorView, plan: (docPrefix: string) => { from: number; to: number; insert: string } | null): boolean {
+  if (view.state.readOnly) return false
+  const prefix = extractFrontmatterPrefix(view.state.doc)
+  if (!prefix) return false
+  const edit = plan(prefix)
+  if (!edit || edit.from < 0 || edit.to > view.state.doc.length) return false
+  view.dispatch({ changes: edit })
+  return true
+}
+
 class FrontmatterCardWidget extends WidgetType {
   constructor(
     readonly rawBlock: string,
     readonly fields: FrontmatterField[],
     readonly options: LivePreviewOptions,
+    readonly readOnly: boolean,
   ) {
     super()
   }
 
   eq(other: FrontmatterCardWidget): boolean {
-    return other.rawBlock === this.rawBlock
+    return other.rawBlock === this.rawBlock && other.readOnly === this.readOnly
   }
 
   private createValueNode(val: FrontmatterValue): HTMLElement {
@@ -686,9 +904,75 @@ class FrontmatterCardWidget extends WidgetType {
     return item
   }
 
+  private openInlineInput(
+    activeState: { current: ActiveFrontmatterEditor | null },
+    initialValue: string,
+    ariaLabel: string,
+    extraClass: string,
+    mount: (input: HTMLInputElement) => void,
+    restore: () => void,
+    onCommit: (nextValue: string) => boolean,
+  ): void {
+    if (activeState.current?.commit()) return
+
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.className = extraClass ? `cm-lp-fm-input ${extraClass}` : 'cm-lp-fm-input'
+    input.value = initialValue
+    input.setAttribute('aria-label', ariaLabel)
+    stopWidgetEvent(input)
+
+    let finished = false
+    const controller: ActiveFrontmatterEditor = {
+      commit: () => finish(true),
+    }
+    const finish = (shouldCommit: boolean): boolean => {
+      if (finished) return false
+      finished = true
+      if (activeState.current === controller) activeState.current = null
+      if (shouldCommit) {
+        const committed = onCommit(input.value)
+        if (committed) {
+          if (input.isConnected) restore()
+          return true
+        }
+      }
+      restore()
+      return false
+    }
+    activeState.current = controller
+
+    input.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        finish(true)
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        finish(true)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        finish(false)
+      }
+    })
+    input.addEventListener('blur', () => {
+      finish(true)
+    })
+
+    mount(input)
+    input.focus()
+    input.select()
+  }
+
   toDOM(view: EditorView): HTMLElement {
     const card = document.createElement('div')
     card.className = 'cm-lp-fm-card'
+    const editableByKey = new Map<string, EditableFrontmatterField>()
+    for (const meta of inspectEditableFrontmatter(this.rawBlock)) {
+      editableByKey.set(meta.key, meta)
+    }
+    const readOnly = this.readOnly
+    const activeState: { current: ActiveFrontmatterEditor | null } = { current: null }
 
     const toggle = document.createElement('button')
     toggle.type = 'button'
@@ -702,6 +986,7 @@ class FrontmatterCardWidget extends WidgetType {
     toggle.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
+      activeState.current?.commit()
       const fm = parseDocFrontmatter(view.state.doc)
       if (
         fm.kind !== 'none' &&
@@ -721,6 +1006,7 @@ class FrontmatterCardWidget extends WidgetType {
     const grid = document.createElement('div')
     grid.className = 'cm-lp-fm-grid'
     for (const field of this.fields) {
+      const meta = editableByKey.get(field.key)
       const keyEl = document.createElement('div')
       keyEl.className = 'cm-lp-fm-key'
       keyEl.textContent = field.key
@@ -728,20 +1014,268 @@ class FrontmatterCardWidget extends WidgetType {
       const valEl = document.createElement('div')
       valEl.className = field.kind === 'list' ? 'cm-lp-fm-val cm-lp-fm-list' : 'cm-lp-fm-val'
       if (field.kind === 'scalar') {
-        valEl.appendChild(this.createValueNode(field.value))
-      } else if (field.items.length === 0) {
-        const emptyList = document.createElement('span')
-        emptyList.className = 'cm-lp-fm-muted'
-        emptyList.textContent = '[]'
-        valEl.appendChild(emptyList)
+        const displayNode = this.createValueNode(field.value)
+        valEl.appendChild(displayNode)
+        if (!meta?.editable) {
+          valEl.classList.add('cm-lp-fm-readonly')
+          valEl.title = 'Edit in raw YAML'
+        } else if (!readOnly) {
+          const hasLinks = frontmatterValueHasLinks(field.value)
+          let editBtn: HTMLButtonElement | null = null
+          valEl.classList.add('cm-lp-fm-editable')
+          if (hasLinks) valEl.classList.add('cm-lp-fm-has-links')
+          valEl.title = hasLinks ? 'Double-click to edit' : 'Click to edit'
+          const startScalarEdit = () => {
+            this.openInlineInput(
+              activeState,
+              meta.rawText,
+              `Edit ${field.key}`,
+              '',
+              (input) => valEl.replaceChildren(input),
+              () => {
+                if (!valEl.isConnected) return
+                valEl.replaceChildren(displayNode)
+                if (editBtn) valEl.appendChild(editBtn)
+              },
+              (nextValue) => {
+                if (nextValue === meta.rawText) return false
+                return applyFrontmatterEdit(view, (prefix) => planEditScalarField(prefix, field.key, nextValue))
+              },
+            )
+          }
+          if (hasLinks) {
+            editBtn = createInlineEditButton(startScalarEdit)
+            valEl.appendChild(editBtn)
+          }
+          valEl.addEventListener(hasLinks ? 'dblclick' : 'click', (event: MouseEvent) => {
+            if (event.target instanceof Element && event.target.closest('.cm-lp-fm-link, .cm-lp-fm-input, .cm-lp-fm-item-edit')) return
+            event.stopPropagation()
+            startScalarEdit()
+          })
+        }
       } else {
-        for (const item of field.items) {
-          valEl.appendChild(this.createValueNode(item))
+        if (field.items.length === 0) {
+          const emptyList = document.createElement('span')
+          emptyList.className = 'cm-lp-fm-muted'
+          emptyList.textContent = '[]'
+          valEl.appendChild(emptyList)
+        } else {
+          field.items.forEach((item, itemIdx) => {
+            const itemMeta: EditableFrontmatterItem | undefined = meta?.items?.[itemIdx]
+            const itemWrap = document.createElement('span')
+            itemWrap.className = 'cm-lp-fm-list-item'
+            const displayNode = this.createValueNode(item)
+            itemWrap.appendChild(displayNode)
+
+            let editBtn: HTMLButtonElement | null = null
+            let removeBtn: HTMLButtonElement | null = null
+            if (!itemMeta?.editable) {
+              displayNode.classList.add('cm-lp-fm-readonly')
+              displayNode.title = 'Edit in raw YAML'
+            } else if (!readOnly) {
+              const hasLinks = frontmatterValueHasLinks(item)
+              displayNode.classList.add('cm-lp-fm-editable')
+              displayNode.title = hasLinks ? 'Double-click to edit' : 'Click to edit'
+              const startItemEdit = () => {
+                this.openInlineInput(
+                  activeState,
+                  itemMeta.rawText,
+                  `Edit ${field.key} item ${itemIdx + 1}`,
+                  'cm-lp-fm-input-inline',
+                  (input) => itemWrap.replaceChildren(input),
+                  () => {
+                    if (!itemWrap.isConnected) return
+                    itemWrap.replaceChildren(displayNode)
+                    if (editBtn) itemWrap.appendChild(editBtn)
+                    if (removeBtn) itemWrap.appendChild(removeBtn)
+                  },
+                  (nextValue) => {
+                    if (nextValue === itemMeta.rawText) return false
+                    return applyFrontmatterEdit(view, (prefix) => planEditListItem(prefix, field.key, itemIdx, nextValue))
+                  },
+                )
+              }
+              if (hasLinks) {
+                editBtn = createInlineEditButton(startItemEdit)
+                itemWrap.appendChild(editBtn)
+              }
+              displayNode.addEventListener(hasLinks ? 'dblclick' : 'click', (event: MouseEvent) => {
+                if (event.target instanceof Element && event.target.closest('.cm-lp-fm-link, .cm-lp-fm-input, .cm-lp-fm-item-edit, .cm-lp-fm-item-remove')) return
+                event.stopPropagation()
+                startItemEdit()
+              })
+            }
+
+            if (itemMeta?.canRemoveItem && !readOnly) {
+              removeBtn = document.createElement('button')
+              removeBtn.type = 'button'
+              removeBtn.className = 'cm-lp-fm-item-remove'
+              removeBtn.setAttribute('aria-label', 'Remove item')
+              removeBtn.title = 'Remove item'
+              removeBtn.textContent = '×'
+              removeBtn.addEventListener('mousedown', (event) => {
+                event.preventDefault()
+                event.stopPropagation()
+              })
+              removeBtn.addEventListener('click', (event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                activeState.current?.commit()
+                applyFrontmatterEdit(view, (prefix) => planRemoveListItem(prefix, field.key, itemIdx))
+              })
+              itemWrap.appendChild(removeBtn)
+            }
+            valEl.appendChild(itemWrap)
+          })
+        }
+
+        if (meta?.canAddItem && !readOnly) {
+          const addBtn = document.createElement('button')
+          addBtn.type = 'button'
+          addBtn.className = 'cm-lp-fm-item-add'
+          addBtn.setAttribute('aria-label', 'Add item')
+          addBtn.title = 'Add item'
+          addBtn.textContent = '+'
+          addBtn.addEventListener('mousedown', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          })
+          addBtn.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            let createdInput: HTMLInputElement | null = null
+            this.openInlineInput(
+              activeState,
+              '',
+              `Add item to ${field.key}`,
+              'cm-lp-fm-input-inline',
+              (input) => {
+                createdInput = input
+                input.placeholder = 'New item'
+                addBtn.replaceWith(input)
+              },
+              () => {
+                if (createdInput?.isConnected) createdInput.replaceWith(addBtn)
+              },
+              (nextValue) => {
+                if (nextValue.trim() === '') return false
+                return applyFrontmatterEdit(view, (prefix) => planAddListItem(prefix, field.key, nextValue))
+              },
+            )
+          })
+          valEl.appendChild(addBtn)
         }
       }
       grid.append(keyEl, valEl)
     }
     card.appendChild(grid)
+
+    if (!readOnly) {
+      const footer = document.createElement('div')
+      footer.className = 'cm-lp-fm-footer'
+      const addPropBtn = document.createElement('button')
+      addPropBtn.type = 'button'
+      addPropBtn.className = 'cm-lp-fm-add-prop'
+      addPropBtn.textContent = '+ Property'
+      addPropBtn.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      })
+      addPropBtn.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (activeState.current?.commit()) return
+        const form = document.createElement('div')
+        form.className = 'cm-lp-fm-add-form'
+        stopWidgetEvent(form)
+
+        const keyInput = document.createElement('input')
+        keyInput.type = 'text'
+        keyInput.className = 'cm-lp-fm-input cm-lp-fm-add-key'
+        keyInput.placeholder = 'Key'
+        keyInput.setAttribute('aria-label', 'Property key')
+
+        const valueInput = document.createElement('input')
+        valueInput.type = 'text'
+        valueInput.className = 'cm-lp-fm-input cm-lp-fm-add-value'
+        valueInput.placeholder = 'Value'
+        valueInput.setAttribute('aria-label', 'Property value')
+
+        const submitBtn = document.createElement('button')
+        submitBtn.type = 'button'
+        submitBtn.className = 'cm-lp-fm-add-submit'
+        submitBtn.textContent = 'Add'
+
+        const cancelBtn = document.createElement('button')
+        cancelBtn.type = 'button'
+        cancelBtn.className = 'cm-lp-fm-add-cancel'
+        cancelBtn.textContent = 'Cancel'
+
+        const errorEl = document.createElement('span')
+        errorEl.className = 'cm-lp-fm-add-error'
+        errorEl.setAttribute('role', 'alert')
+        errorEl.hidden = true
+
+        const showError = (msg: string) => {
+          errorEl.textContent = msg
+          errorEl.hidden = false
+        }
+
+        const cancel = () => {
+          if (footer.isConnected) footer.replaceChildren(addPropBtn)
+        }
+
+        const submit = () => {
+          const key = keyInput.value.trim()
+          if (!key) {
+            showError('Key cannot be empty.')
+            keyInput.focus()
+            return
+          }
+          if (this.fields.some((f) => f.key === key)) {
+            showError(`Property "${key}" already exists.`)
+            keyInput.focus()
+            return
+          }
+          const ok = applyFrontmatterEdit(view, (prefix) => planAddProperty(prefix, key, valueInput.value))
+          if (!ok) {
+            showError('Could not add property.')
+            return
+          }
+          if (form.isConnected) cancel()
+        }
+
+        const handleKey = (keyEvent: KeyboardEvent) => {
+          if (keyEvent.key === 'Enter') {
+            keyEvent.preventDefault()
+            submit()
+          } else if (keyEvent.key === 'Escape') {
+            keyEvent.preventDefault()
+            cancel()
+          }
+        }
+        keyInput.addEventListener('keydown', handleKey)
+        valueInput.addEventListener('keydown', handleKey)
+        keyInput.addEventListener('input', () => {
+          errorEl.hidden = true
+        })
+        submitBtn.addEventListener('click', (clickEvent) => {
+          clickEvent.preventDefault()
+          submit()
+        })
+        cancelBtn.addEventListener('click', (clickEvent) => {
+          clickEvent.preventDefault()
+          cancel()
+        })
+
+        form.append(keyInput, valueInput, submitBtn, cancelBtn, errorEl)
+        footer.replaceChildren(form)
+        keyInput.focus()
+      })
+      footer.appendChild(addPropBtn)
+      card.appendChild(footer)
+    }
+
     return card
   }
 
@@ -1394,7 +1928,7 @@ function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreview
     if (!rawOpen) {
       return Decoration.set([
         Decoration.replace({
-          widget: new FrontmatterCardWidget(fm.rawBlock, fm.fields, options),
+          widget: new FrontmatterCardWidget(fm.rawBlock, fm.fields, options, state.readOnly),
           block: true,
         }).range(fm.blockFrom, fm.blockTo),
       ])
@@ -1516,7 +2050,10 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const frontmatterBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildFrontmatterBlocks(state, options),
     update(deco, tr) {
-      if (tr.effects.some((e) => e.is(toggleFrontmatterRawEffect))) {
+      if (
+        tr.effects.some((e) => e.is(toggleFrontmatterRawEffect)) ||
+        tr.state.readOnly !== tr.startState.readOnly
+      ) {
         return buildFrontmatterBlocks(tr.state, options)
       }
       if (!tr.docChanged) return deco

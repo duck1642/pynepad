@@ -110,6 +110,7 @@ function nextLineBreak(text: string, from: number): { lineEnd: number; nextStart
 export interface FrontmatterBounds {
   blockFrom: number
   openEnd: number
+  closeFrom: number
   blockTo: number
   bodyStart: number
   innerYaml: string
@@ -152,6 +153,7 @@ export function findFrontmatterBounds(text: string): FrontmatterBounds | null {
   return {
     blockFrom,
     openEnd: first.nextStart,
+    closeFrom,
     blockTo,
     bodyStart,
     innerYaml,

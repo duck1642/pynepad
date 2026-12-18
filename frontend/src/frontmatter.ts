@@ -107,15 +107,23 @@ function nextLineBreak(text: string, from: number): { lineEnd: number; nextStart
   return { lineEnd, nextStart: lf + 1 }
 }
 
-export function parseFrontmatter(text: string): FrontmatterParseResult {
+export interface FrontmatterBounds {
+  blockFrom: number
+  openEnd: number
+  blockTo: number
+  bodyStart: number
+  innerYaml: string
+}
+
+export function findFrontmatterBounds(text: string): FrontmatterBounds | null {
   const blockFrom = text.startsWith('\uFEFF') ? 1 : 0
   const first = nextLineBreak(text, blockFrom)
   if (first.nextStart === first.lineEnd && first.lineEnd === text.length) {
-    return { kind: 'none', bodyStart: 0 }
+    return null
   }
   const openLine = text.slice(blockFrom, first.lineEnd)
   if (!/^---[ \t]*$/.test(openLine)) {
-    return { kind: 'none', bodyStart: 0 }
+    return null
   }
 
   let cursor = first.nextStart
@@ -137,10 +145,25 @@ export function parseFrontmatter(text: string): FrontmatterParseResult {
   }
 
   if (closeFrom === -1) {
-    return { kind: 'none', bodyStart: 0 }
+    return null
   }
 
   const innerYaml = text.slice(first.nextStart, closeFrom).replace(/\r?\n$/, '')
+  return {
+    blockFrom,
+    openEnd: first.nextStart,
+    blockTo,
+    bodyStart,
+    innerYaml,
+  }
+}
+
+export function parseFrontmatter(text: string): FrontmatterParseResult {
+  const bounds = findFrontmatterBounds(text)
+  if (!bounds) {
+    return { kind: 'none', bodyStart: 0 }
+  }
+  const { blockFrom, blockTo, bodyStart, innerYaml } = bounds
   const rawBlock = text.slice(blockFrom, blockTo)
   const doc = parseDocument(innerYaml, { schema: 'core', uniqueKeys: true })
 

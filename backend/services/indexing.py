@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import queue
+import re
 import sqlite3
 import stat
 import threading
@@ -14,10 +15,19 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Literal, TypedDict
 
+from backend.modules.frontmatter import (
+    extract_frontmatter_string_scalars,
+    split_frontmatter,
+)
 from backend.modules.notes import resolve_note_link
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
+INDEX_SCHEMA_VERSION = 2
+_LEADING_WS_RE = re.compile(r"^[ \t]+")
+_YAML_PROPERTY_PREFIX_RE = re.compile(
+    r"\A(?:(?:&[^\s,\[\]{}]+|!<[^>]*>|![^\s,\[\]{}]*)[ \t\r\n]+)+"
+)
 
 
 class IndexStatus(TypedDict):
@@ -118,6 +128,13 @@ class WorkspaceIndex:
                     ON links (source_key, line, column_number);
                 """
             )
+            version_row = connection.execute("PRAGMA user_version").fetchone()
+            schema_version = int(version_row[0]) if version_row is not None else 0
+            if schema_version != INDEX_SCHEMA_VERSION:
+                connection.execute("DELETE FROM links")
+                connection.execute("DELETE FROM notes")
+                connection.execute(f"PRAGMA user_version = {INDEX_SCHEMA_VERSION}")
+                connection.commit()
 
     def start(self) -> None:
         """Start background reconciliation of the persisted index and workspace."""
@@ -645,7 +662,83 @@ class WorkspaceIndex:
                 "The Markdown link extension is not built; "
                 "build it with maturin before starting indexing."
             ) from error
-        return extract_links(markdown)
+        split = split_frontmatter(markdown)
+        if split is None:
+            return extract_links(markdown)
+
+        body_byte_offset = len(markdown[: split.body_start_char].encode("utf-8"))
+        frontmatter_links: list[tuple[str, int, int]] = []
+        scalars = extract_frontmatter_string_scalars(split.inner_yaml)
+        if scalars is not None:
+            last_fm_start = -1
+            for scalar in scalars:
+                leading_match = _LEADING_WS_RE.match(scalar.value)
+                leading_ws = leading_match.group(0) if leading_match else ""
+                strip_leading = len(leading_ws) >= 4 or "\t" in leading_ws
+                strip_offset = len(leading_ws) if strip_leading else 0
+                scalar_text = (
+                    scalar.value[strip_offset:] if strip_leading else scalar.value
+                )
+                scalar_links = extract_links(scalar_text)
+                if not scalar_links:
+                    continue
+
+                node_start_char = split.inner_start_char + scalar.start_char
+                node_end_char = split.inner_start_char + scalar.end_char
+                node_byte_start = len(markdown[:node_start_char].encode("utf-8"))
+                node_byte_end = len(markdown[:node_end_char].encode("utf-8"))
+                quote_offset = 1 if scalar.style in ('"', "'") else 0
+                raw_node_text = markdown[node_start_char:node_end_char]
+                prefix_match = _YAML_PROPERTY_PREFIX_RE.match(raw_node_text)
+                if prefix_match is not None and prefix_match.end() < len(raw_node_text):
+                    prefix_text = prefix_match.group(0)
+                    token_byte_start = node_byte_start + len(
+                        prefix_text.encode("utf-8")
+                    )
+                    raw_node_bytes = raw_node_text[prefix_match.end() :].encode("utf-8")
+                else:
+                    token_byte_start = node_byte_start
+                    raw_node_bytes = raw_node_text.encode("utf-8")
+                exact_raw = (
+                    scalar.style in ("", '"', "'")
+                    and len(raw_node_bytes) >= 2 * quote_offset
+                    and raw_node_bytes[
+                        quote_offset : len(raw_node_bytes) - quote_offset
+                    ]
+                    == scalar.value.encode("utf-8")
+                )
+
+                for destination, link_start, link_end in scalar_links:
+                    raw_start = (
+                        token_byte_start + quote_offset + strip_offset + link_start
+                    )
+                    byte_start = min(
+                        raw_start,
+                        max(token_byte_start, node_byte_end - 1),
+                    )
+                    if byte_start <= last_fm_start:
+                        byte_start = last_fm_start + 1
+                    if byte_start >= body_byte_offset:
+                        continue
+                    last_fm_start = byte_start
+
+                    span_end = byte_start + (link_end - link_start)
+                    candidate_end = (
+                        span_end if exact_raw else max(node_byte_end, span_end)
+                    )
+                    byte_end = max(
+                        byte_start + 1,
+                        min(body_byte_offset, candidate_end),
+                    )
+                    frontmatter_links.append((destination, byte_start, byte_end))
+
+        body_links = [
+            (destination, start + body_byte_offset, end + body_byte_offset)
+            for destination, start, end in extract_links(
+                markdown[split.body_start_char :]
+            )
+        ]
+        return frontmatter_links + body_links
 
     @staticmethod
     def _line_starts(source: bytes) -> list[int]:

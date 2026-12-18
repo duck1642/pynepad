@@ -1,5 +1,6 @@
 """Exercise saved Markdown link indexing and workspace reconciliation."""
 
+import hashlib
 import sqlite3
 import tempfile
 import threading
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.modules.notes import UTF8_BOM
-from backend.services.indexing import IndexStatus, WorkspaceIndex
+from backend.services.indexing import INDEX_SCHEMA_VERSION, IndexStatus, WorkspaceIndex
 
 
 class WorkspaceIndexTests(unittest.TestCase):
@@ -210,6 +211,325 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.index.reconcile(rebuild=True)
         self.assertTrue(self.index.wait_until_ready())
         self.assertEqual(self.index.outgoing("source.md")[0]["target"], "New.md")
+
+    def test_frontmatter_extracts_valid_yaml_string_links_only(self) -> None:
+        for name in (
+            "Plain.md",
+            "Single.md",
+            "Double.md",
+            "Second.md",
+            "List.md",
+            "Nested.md",
+            "Indented.md",
+            "Tabbed.md",
+            "Block.md",
+            "Anchored.md",
+            "Body.md",
+        ):
+            (self.root / name).write_text("Target", encoding="utf-8")
+        content = (
+            "---\n"
+            "# [comment](Comment.md)\n"
+            '"[key](Key.md)": "ignored key"\n'
+            "plain: see [plain](Plain.md) here\n"
+            "single: '[single](Single.md)'\n"
+            'multi: "[double](Double.md) and [second](Second.md)"\n'
+            'indented: "    [ind](Indented.md)"\n'
+            'tabbed: "\t[tab](Tabbed.md)"\n'
+            "num: 42\n"
+            "bool: true\n"
+            "items:\n"
+            '  - "[list](List.md)"\n'
+            "  - nested:\n"
+            "      ref: '[nested](Nested.md)'\n"
+            "block: |\n"
+            "  ---\n"
+            "  [block](Block.md)\n"
+            'anchor: &anc "[anc](Anchored.md)"\n'
+            "alias: *anc\n"
+            "---\n"
+            "[body](Body.md)\n"
+        )
+        content_bytes = content.encode("utf-8")
+        (self.root / "source.md").write_bytes(content_bytes)
+
+        self._start()
+
+        outgoing = self.index.outgoing("source.md")
+        self.assertEqual(
+            [item["target"] for item in outgoing],
+            [
+                "Plain.md",
+                "Single.md",
+                "Double.md",
+                "Second.md",
+                "Indented.md",
+                "Tabbed.md",
+                "List.md",
+                "Nested.md",
+                "Block.md",
+                "Anchored.md",
+                "Body.md",
+            ],
+        )
+        self.assertTrue(all(item["resolved"] for item in outgoing))
+        byte_starts = [item["byte_start"] for item in outgoing]
+        self.assertEqual(byte_starts, sorted(set(byte_starts)))
+        for item in outgoing:
+            self.assertLess(item["byte_start"], item["byte_end"])
+            self.assertLessEqual(item["byte_end"], len(content_bytes))
+        by_target = {item["target"]: item for item in outgoing}
+        self.assertEqual(
+            content_bytes[
+                by_target["Double.md"]["byte_start"] : by_target["Double.md"][
+                    "byte_end"
+                ]
+            ],
+            b"[double](Double.md)",
+        )
+        self.assertEqual(
+            content_bytes[
+                by_target["Second.md"]["byte_start"] : by_target["Second.md"][
+                    "byte_end"
+                ]
+            ],
+            b"[second](Second.md)",
+        )
+        self.assertEqual(
+            content_bytes[
+                by_target["Indented.md"]["byte_start"] : by_target["Indented.md"][
+                    "byte_end"
+                ]
+            ],
+            b"[ind](Indented.md)",
+        )
+        self.assertEqual(
+            content_bytes[
+                by_target["Anchored.md"]["byte_start"] : by_target["Anchored.md"][
+                    "byte_end"
+                ]
+            ],
+            b"[anc](Anchored.md)",
+        )
+        self.assertEqual(by_target["Body.md"]["line"], 21)
+        self.assertEqual(by_target["Body.md"]["column"], 1)
+
+    def test_frontmatter_key_anchor_alias_and_cycles_do_not_collide(self) -> None:
+        for name in ("KeyVal.md", "Bomb.md", "Cyc.md", "Body.md"):
+            (self.root / name).write_text("Target", encoding="utf-8")
+
+        (self.root / "key_alias.md").write_text(
+            '---\n&k "[k](KeyVal.md)": "v [b](Body.md)"\nref: *k\n---\n',
+            encoding="utf-8",
+        )
+        bomb_lines = ['---\na0: &a0 ["[bomb](Bomb.md)"]']
+        for i in range(1, 25):
+            bomb_lines.append(f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]")
+        bomb_lines.append("---\n")
+        (self.root / "bomb.md").write_text("\n".join(bomb_lines), encoding="utf-8")
+        (self.root / "cyclic.md").write_text(
+            '---\n&root\nnext: *root\nlink: "[c](Cyc.md)"\n---\n',
+            encoding="utf-8",
+        )
+
+        self._start()
+
+        self.assertEqual(
+            [item["target"] for item in self.index.outgoing("key_alias.md")],
+            ["Body.md"],
+        )
+        self.assertEqual(
+            [item["target"] for item in self.index.outgoing("bomb.md")],
+            ["Bomb.md"],
+        )
+        self.assertEqual(
+            [item["target"] for item in self.index.outgoing("cyclic.md")],
+            ["Cyc.md"],
+        )
+
+    def test_invalid_empty_and_duplicate_frontmatter_skip_fm_but_keep_body(
+        self,
+    ) -> None:
+        (self.root / "Body.md").write_text("Body", encoding="utf-8")
+        cases = {
+            "invalid.md": "---\na: [broken [fm](Body.md)\n---\n[body](Body.md)\n",
+            "empty.md": "---\n---\n[body](Body.md)\n",
+            "dup.md": (
+                "---\n"
+                'a: "[first](Body.md)"\n'
+                'a: "[second](Body.md)"\n'
+                "---\n"
+                "[body](Body.md)\n"
+            ),
+            "deep.md": (
+                "---\n"
+                + "a: "
+                + "[" * 500
+                + '"[fm](Body.md)"'
+                + "]" * 500
+                + "\n---\n"
+                + "[body](Body.md)\n"
+            ),
+        }
+        for name, content in cases.items():
+            (self.root / name).write_text(content, encoding="utf-8")
+
+        self._start()
+
+        for name, content in cases.items():
+            with self.subTest(name=name):
+                outgoing = self.index.outgoing(name)
+                self.assertEqual(len(outgoing), 1)
+                self.assertEqual(outgoing[0]["target"], "Body.md")
+                self.assertEqual(outgoing[0]["line"], content.count("\n"))
+                self.assertEqual(outgoing[0]["column"], 1)
+
+    def test_frontmatter_crlf_bom_and_unicode_offsets(self) -> None:
+        (self.root / "Fm.md").write_text("FM", encoding="utf-8")
+        (self.root / "Body.md").write_text("Body", encoding="utf-8")
+        content = (
+            "---\r\n"
+            'title: "\U0001f600 caf\u00e9 [fm](Fm.md)"\r\n'
+            "---\r\n"
+            "\U0001f680 [body](Body.md)\r\n"
+        )
+        content_bytes = content.encode("utf-8")
+        (self.root / "unicode.md").write_bytes(UTF8_BOM + content_bytes)
+
+        self._start()
+
+        outgoing = self.index.outgoing("unicode.md")
+        self.assertEqual([item["target"] for item in outgoing], ["Fm.md", "Body.md"])
+        fm_link, body_link = outgoing
+        self.assertEqual(
+            content_bytes[fm_link["byte_start"] : fm_link["byte_end"]],
+            b"[fm](Fm.md)",
+        )
+        self.assertEqual(
+            content_bytes[body_link["byte_start"] : body_link["byte_end"]],
+            b"[body](Body.md)",
+        )
+        self.assertEqual(fm_link["line"], 2)
+        self.assertEqual(body_link["line"], 4)
+        self.assertEqual(body_link["column"], 4)
+
+    def test_frontmatter_inner_bom_and_property_prefixes_have_exact_ranges(
+        self,
+    ) -> None:
+        for name in ("X.md", "Y.md", "Z.md", "W.md", "B.md", "Body.md"):
+            (self.root / name).write_text("Target", encoding="utf-8")
+
+        prefixed = (
+            "---\n"
+            'a: &anc "[x](X.md)"\n'
+            'b: !!str "[y](Y.md)"\n'
+            'c: &anc2 !!str "[z](Z.md)"\n'
+            'd: !<tag:yaml.org,2002:str> "[w](W.md)"\n'
+            "---\n"
+            "[body](Body.md)\n"
+        )
+        prefixed_bytes = prefixed.encode("utf-8")
+        (self.root / "prefixed.md").write_bytes(prefixed_bytes)
+
+        bom_inner = '---\n\ufeffa: "[b](B.md)"\n---\n[body](Body.md)\n'
+        bom_inner_bytes = bom_inner.encode("utf-8")
+        (self.root / "bom_inner.md").write_bytes(bom_inner_bytes)
+
+        self._start()
+
+        prefixed_outgoing = self.index.outgoing("prefixed.md")
+        self.assertEqual(
+            [item["target"] for item in prefixed_outgoing],
+            ["X.md", "Y.md", "Z.md", "W.md", "Body.md"],
+        )
+        expected_prefixed = {
+            "X.md": (b"[x](X.md)", 2, 10),
+            "Y.md": (b"[y](Y.md)", 3, 11),
+            "Z.md": (b"[z](Z.md)", 4, 17),
+            "W.md": (b"[w](W.md)", 5, 30),
+        }
+        by_target = {item["target"]: item for item in prefixed_outgoing}
+        for target, (expected_slice, line, column) in expected_prefixed.items():
+            item = by_target[target]
+            with self.subTest(target=target):
+                self.assertEqual(
+                    prefixed_bytes[item["byte_start"] : item["byte_end"]],
+                    expected_slice,
+                )
+                self.assertEqual(item["line"], line)
+                self.assertEqual(item["column"], column)
+
+        bom_outgoing = self.index.outgoing("bom_inner.md")
+        self.assertEqual([item["target"] for item in bom_outgoing], ["B.md", "Body.md"])
+        bom_fm, bom_body = bom_outgoing
+        self.assertEqual(
+            bom_inner_bytes[bom_fm["byte_start"] : bom_fm["byte_end"]],
+            b"[b](B.md)",
+        )
+        self.assertEqual(bom_fm["line"], 2)
+        self.assertEqual(bom_fm["column"], 6)
+        self.assertEqual(
+            bom_inner_bytes[bom_body["byte_start"] : bom_body["byte_end"]],
+            b"[body](Body.md)",
+        )
+        self.assertEqual(bom_body["line"], 4)
+        self.assertEqual(bom_body["column"], 1)
+
+    def test_schema_version_upgrade_rebuilds_stale_index(self) -> None:
+        (self.root / "Body.md").write_text("Body", encoding="utf-8")
+        source = self.root / "note.md"
+        content = "---\n# [stale](Body.md)\n---\n[body](Body.md)\n"
+        source.write_text(content, encoding="utf-8")
+        raw = source.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        stat_info = source.stat()
+
+        self.index._initialize_database()
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute("PRAGMA user_version = 0")
+            connection.execute(
+                """
+                INSERT INTO notes (path_key, path, version, size_bytes, modified_ns)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                ("note.md", "note.md", digest, len(raw), stat_info.st_mtime_ns),
+            )
+            connection.execute(
+                """
+                INSERT INTO links (
+                    source_key, source, target_key, target, fragment, destination,
+                    line, column_number, byte_start, byte_end
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "note.md",
+                    "note.md",
+                    "body.md",
+                    "Body.md",
+                    "",
+                    "Body.md",
+                    2,
+                    3,
+                    6,
+                    21,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self._start()
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(version, INDEX_SCHEMA_VERSION)
+        outgoing = self.index.outgoing("note.md")
+        self.assertEqual(len(outgoing), 1)
+        self.assertEqual(outgoing[0]["line"], 4)
 
 
 if __name__ == "__main__":

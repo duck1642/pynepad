@@ -2134,10 +2134,22 @@
         if (!(await syncTree())) {
           syncErrors.push('Could not refresh the file tree.')
         }
+        const skippedItems = plan?.skipped ?? []
+        const shownSkipped = skippedItems.slice(0, 5)
+        const remainingSkipped = skippedItems.length - shownSkipped.length
+        const skippedNote = skippedItems.length
+          ? ` Skipped link updates: ${shownSkipped.map((item) => `${item.path}: ${item.reason}`).join('; ')}${remainingSkipped > 0 ? `; and ${remainingSkipped} more` : ''}.`
+          : ''
         const syncNote = syncErrors.length ? ` Interface sync issues: ${syncErrors.join(' ')}` : ''
         if (result.failures.length) {
           setWorkspaceMessage(
-            `Moved, but some notes could not be updated: ${result.failures.map((item) => `${item.path}: ${item.error}`).join('; ')}.${syncNote}`,
+            `Moved, but some notes could not be updated: ${result.failures.map((item) => `${item.path}: ${item.error}`).join('; ')}.${skippedNote}${syncNote}`,
+            'warning',
+          )
+        } else if (skippedItems.length) {
+          const updatedNote = result.updated.length > 0 ? ` Updated links in ${result.updated.length} notes.` : ''
+          setWorkspaceMessage(
+            `Moved.${updatedNote}${skippedNote}${syncNote}`,
             'warning',
           )
         } else if (syncErrors.length) {

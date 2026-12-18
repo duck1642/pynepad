@@ -100,6 +100,8 @@
     get_index_status?: (id: string) => Promise<IndexStatus>
     rebuild_backlink_index?: (id: string) => Promise<void>
     get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
+    get_outgoing_links?: (id: string, path: string) => Promise<LinkResult[]>
+    get_unresolved_links?: (id: string, path?: string | null) => Promise<LinkResult[]>
     query_note_metadata?: (id: string, query: string) => Promise<MetadataQueryResult>
     list_metadata_facets?: (id: string) => Promise<MetadataFacetsResult>
     set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
@@ -297,10 +299,30 @@
   let indexRevision = $state(0)
   let indexStatus = $state<IndexStatus>({ state: 'scanning', processed: 0, total: null, error: null })
   let backlinks = $state<LinkResult[]>([])
+  let outgoingLinks = $state<LinkResult[]>([])
+  let unresolvedLinks = $state<LinkResult[]>([])
   let backlinksForPath: string | null = null
+  let lastLinksWorkspaceId: string | null = null
+  let unresolvedLoadedForWorkspace: string | null = null
+  let unresolvedLoadedForRevision = -1
+  let unresolvedInFlightKey: string | null = null
   let backlinksLoading = $state(false)
+  let unresolvedLoading = $state(false)
   let backlinksError = $state('')
+  let outgoingError = $state('')
+  let unresolvedError = $state('')
   let backlinkRequestToken = 0
+  let unresolvedRequestToken = 0
+
+  function resetUnresolvedLinks() {
+    unresolvedRequestToken += 1
+    unresolvedLinks = []
+    unresolvedLoading = false
+    unresolvedError = ''
+    unresolvedLoadedForWorkspace = null
+    unresolvedLoadedForRevision = -1
+    unresolvedInFlightKey = null
+  }
   let workspacePicker: HTMLDetailsElement | undefined = $state()
   let noteTabs = $state<DocumentTab[]>([])
   let splitLayout = $state<SplitLayoutState>(createSplitLayout())
@@ -770,16 +792,24 @@
     const _revision = indexRevision
     const token = ++backlinkRequestToken
     const api = window.pywebview?.api
+    if (id !== lastLinksWorkspaceId) {
+      lastLinksWorkspaceId = id
+      resetUnresolvedLinks()
+    }
     if (notePath !== backlinksForPath) {
       backlinks = []
+      outgoingLinks = []
       backlinksForPath = null
     }
+    backlinksError = ''
+    outgoingError = ''
     if (!id || !api?.get_index_status) {
       indexStatus = { state: 'ready', processed: 0, total: 0, error: null }
       backlinks = []
+      outgoingLinks = []
       backlinksForPath = null
       backlinksLoading = false
-      backlinksError = ''
+      resetUnresolvedLinks()
       return
     }
     backlinksLoading = Boolean(notePath && backlinksForPath !== notePath)
@@ -788,23 +818,87 @@
         const status = await api.get_index_status!(id)
         if (token !== backlinkRequestToken || id !== workspaceId) return
         indexStatus = status
-        backlinksError = ''
-        if (status.state === 'ready' && notePath && api.get_backlinks) {
-          const items = await api.get_backlinks(id, notePath)
-          if (token !== backlinkRequestToken || id !== workspaceId || notePath !== activeMarkdownPath) return
-          backlinks = items
-          backlinksForPath = notePath
+        if (status.state === 'ready') {
+          const unresolvedKey = `${id}\0${_revision}`
+          const needsUnresolved =
+            (id !== unresolvedLoadedForWorkspace || _revision !== unresolvedLoadedForRevision)
+            && unresolvedInFlightKey !== unresolvedKey
+          if (needsUnresolved) {
+            const uToken = ++unresolvedRequestToken
+            unresolvedInFlightKey = unresolvedKey
+            unresolvedLoading = true
+            unresolvedError = ''
+            void (async () => {
+              try {
+                const result = api.get_unresolved_links ? await api.get_unresolved_links(id, null) : []
+                if (uToken !== unresolvedRequestToken || id !== workspaceId) return
+                unresolvedLinks = result
+                unresolvedLoadedForWorkspace = id
+                unresolvedLoadedForRevision = _revision
+              } catch (error) {
+                if (uToken !== unresolvedRequestToken || id !== workspaceId) return
+                unresolvedLinks = []
+                unresolvedError = 'Could not load unresolved links.'
+                unresolvedLoadedForWorkspace = id
+                unresolvedLoadedForRevision = _revision
+                console.error(error)
+              } finally {
+                if (uToken === unresolvedRequestToken) {
+                  unresolvedInFlightKey = null
+                  unresolvedLoading = false
+                }
+              }
+            })()
+          }
+          if (notePath && notePath === activeMarkdownPath) {
+            const [incomingResult, outgoingResult] = await Promise.allSettled([
+              api.get_backlinks ? api.get_backlinks(id, notePath) : Promise.resolve<LinkResult[]>([]),
+              api.get_outgoing_links ? api.get_outgoing_links(id, notePath) : Promise.resolve<LinkResult[]>([]),
+            ])
+            if (token !== backlinkRequestToken || id !== workspaceId || notePath !== activeMarkdownPath) return
+            if (incomingResult.status === 'fulfilled') {
+              backlinks = incomingResult.value
+              backlinksError = ''
+            } else {
+              backlinks = []
+              backlinksError = 'Could not load backlinks.'
+              console.error(incomingResult.reason)
+            }
+            if (outgoingResult.status === 'fulfilled') {
+              outgoingLinks = outgoingResult.value
+              outgoingError = ''
+            } else {
+              outgoingLinks = []
+              outgoingError = 'Could not load outgoing links.'
+              console.error(outgoingResult.reason)
+            }
+            backlinksForPath = incomingResult.status === 'fulfilled' && outgoingResult.status === 'fulfilled'
+              ? notePath
+              : null
+          } else {
+            backlinks = []
+            outgoingLinks = []
+            backlinksError = ''
+            outgoingError = ''
+            backlinksForPath = null
+          }
         } else {
           backlinks = []
+          outgoingLinks = []
           backlinksForPath = null
+          resetUnresolvedLinks()
         }
         backlinksLoading = false
       } catch (error) {
         if (token !== backlinkRequestToken || id !== workspaceId) return
         backlinks = []
+        outgoingLinks = []
         backlinksForPath = null
         backlinksLoading = false
+        resetUnresolvedLinks()
         backlinksError = 'Could not load backlinks.'
+        outgoingError = 'Could not load backlinks.'
+        unresolvedError = 'Could not load backlinks.'
         console.error(error)
       }
     })()
@@ -815,11 +909,17 @@
     const id = workspaceId
     if (!api?.rebuild_backlink_index || !id) return
     backlinksError = ''
+    outgoingError = ''
+    unresolvedError = ''
     try {
       await api.rebuild_backlink_index(id)
       indexRevision += 1
     } catch (error) {
-      if (id === workspaceId) backlinksError = 'Could not rebuild backlink index.'
+      if (id === workspaceId) {
+        backlinksError = 'Could not rebuild backlink index.'
+        outgoingError = 'Could not rebuild backlink index.'
+        unresolvedError = 'Could not rebuild backlink index.'
+      }
       console.error(error)
     }
   }
@@ -1731,9 +1831,13 @@
       indexRevision = 0
       indexStatus = { state: 'scanning', processed: 0, total: null, error: null }
       backlinks = []
+      outgoingLinks = []
       backlinksForPath = null
       backlinksLoading = false
       backlinksError = ''
+      outgoingError = ''
+      lastLinksWorkspaceId = null
+      resetUnresolvedLinks()
       navHistory = []
       navIndex = -1
       appearance = { ...defaultAppearance, file_icons: { set: 'minimal', extensions: {} } }
@@ -2757,12 +2861,21 @@
       headings={activeOutline}
       {indexStatus}
       {backlinks}
+      {outgoingLinks}
+      {unresolvedLinks}
       {backlinksLoading}
+      {unresolvedLoading}
       {backlinksError}
+      {outgoingError}
+      {unresolvedError}
       width={panelWidths.contents}
       onResize={(width) => resizePanel('right', width)}
       onJump={jumpToHeading}
       onOpenBacklink={(link, newTab) => openFile(link.source, undefined, { newTab, location: { line: link.line, column: link.column } })}
+      onOpenOutgoingLink={(link, newTab) =>
+        link.resolved
+          ? openFile(link.target, link.fragment || undefined, { newTab })
+          : openFile(link.source, undefined, { newTab, location: { line: link.line, column: link.column } })}
       onRebuildIndex={rebuildBacklinkIndex}
     />
   </div>

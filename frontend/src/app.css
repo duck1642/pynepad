@@ -1885,6 +1885,56 @@ a:focus-visible {
   flex-direction: column;
   overflow: hidden;
 }
+.links-subtabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 8px 6px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+}
+.links-subtab {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-muted));
+  font-size: 0.7143rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.links-subtab:hover {
+  color: var(--ink);
+  background: var(--bg-hover);
+}
+.links-subtab[aria-pressed='true'] {
+  background: var(--bg-active);
+  color: var(--ink);
+  font-weight: 600;
+}
+.links-subtab-count {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 0.6786rem;
+  line-height: 1.25;
+}
+.links-subtab[aria-pressed='true'] .links-subtab-count {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
 .backlinks-status,
 .backlinks-error {
   display: flex;
@@ -1937,6 +1987,22 @@ a:focus-visible {
   color: var(--ink);
   font-size: 0.8214rem;
   font-weight: 500;
+}
+.backlink-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.backlink-unresolved-badge {
+  padding: 1px 5px;
+  border: 1px solid var(--warn-border);
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 78%, var(--ink));
+  font-size: 0.6786rem;
+  font-weight: 600;
+  line-height: 1.2;
 }
 .backlink-line {
   flex: 0 0 auto;

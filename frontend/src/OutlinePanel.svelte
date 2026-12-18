@@ -16,12 +16,18 @@
     headings,
     indexStatus = defaultIndexStatus,
     backlinks = [],
+    outgoingLinks = [],
+    unresolvedLinks = [],
     backlinksLoading = false,
+    unresolvedLoading = false,
     backlinksError = '',
+    outgoingError = '',
+    unresolvedError = '',
     width,
     onResize,
     onJump,
     onOpenBacklink,
+    onOpenOutgoingLink,
     onRebuildIndex,
   }: {
     open: boolean
@@ -30,12 +36,18 @@
     headings: FlatOutlineHeading[] | undefined
     indexStatus?: IndexStatus
     backlinks?: LinkResult[]
+    outgoingLinks?: LinkResult[]
+    unresolvedLinks?: LinkResult[]
     backlinksLoading?: boolean
+    unresolvedLoading?: boolean
     backlinksError?: string
+    outgoingError?: string
+    unresolvedError?: string
     width: number
     onResize: (width: number) => void
     onJump: (id: string) => void
     onOpenBacklink?: (link: LinkResult, newTab: boolean) => void | Promise<void>
+    onOpenOutgoingLink?: (link: LinkResult, newTab: boolean) => void | Promise<void>
     onRebuildIndex?: () => void | Promise<void>
   } = $props()
 
@@ -176,9 +188,15 @@
         {notePath}
         status={indexStatus}
         links={backlinks}
+        {outgoingLinks}
+        {unresolvedLinks}
         loading={backlinksLoading}
+        {unresolvedLoading}
         error={backlinksError}
+        {outgoingError}
+        {unresolvedError}
         onOpenBacklink={(link, newTab) => onOpenBacklink?.(link, newTab)}
+        onOpenOutgoingLink={(link, newTab) => onOpenOutgoingLink?.(link, newTab)}
         onRebuildIndex={() => onRebuildIndex?.()}
       />
     {/if}

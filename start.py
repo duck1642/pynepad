@@ -41,8 +41,9 @@ def wait_for_vite(process: subprocess.Popen[bytes], address: str) -> None:
 def run_window(address: str, *, serve_files: bool = False) -> None:
     """Start PyWebView for the given local frontend."""
     bridge = Bridge()
-    media = MediaServer(bridge._resolve_media)
+    media = MediaServer(bridge._resolve_media, read_file=bridge._read_http_file)
     bridge._media_url = media.url
+    bridge._file_read_url = media.file_url
     try:
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]

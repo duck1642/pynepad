@@ -111,6 +111,7 @@ class Bridge:
         self._close_requested = False
         self._revision = 0
         self._media_url = ""
+        self._file_read_url = ""
         self._search_generation = 0
         self._content_search_cancel = threading.Event()
         self._content_search_generation = 0
@@ -940,6 +941,22 @@ class Bridge:
         with self._lock:
             self._require_tree(workspace_id)
             return self._media_url
+
+    def file_read_url(self, workspace_id: str) -> str:
+        """Return the local raw UTF-8 file read endpoint for the active workspace."""
+        with self._lock:
+            self._require_tree(workspace_id)
+            return self._file_read_url
+
+    def _read_http_file(self, workspace_id: str, path: str, kind: str) -> dict[str, object]:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+        if kind == "note":
+            snapshot = read_note(root, path)
+            return {**snapshot, "ok": True}
+        if kind == "text":
+            return dict(read_text_file(root, path))
+        raise ValueError(f"Unsupported file kind: {kind}")
 
     def open_external_link(self, url: str) -> None:
         """Open an ordinary web link in the user's default browser."""

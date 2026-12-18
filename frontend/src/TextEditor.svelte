@@ -17,6 +17,7 @@
     type DocumentLoadReason,
   } from './editorCore'
   import { FileSession } from './fileSession.svelte'
+  import { readTextFileFast } from './fastFileRead'
   import { noteLineEndings, noteText } from './noteLineEndings'
   import { documentCounts, editorCursor } from './documentInfo'
   import type {
@@ -30,6 +31,7 @@
   let {
     workspaceId,
     workspaceName = '',
+    workspaceFileReadUrl = '',
     tabKey,
     filePath,
     takeInitialSnapshot,
@@ -48,6 +50,7 @@
   }: {
     workspaceId: string
     workspaceName?: string
+    workspaceFileReadUrl?: string
     tabKey: string
     filePath: string
     takeInitialSnapshot?: () => LoadedFileSnapshot | undefined
@@ -78,6 +81,10 @@
 
   let loadedLanguage: LanguageSupport | null = null
   let languageRequest = 0
+  let prevReadOnly: boolean | undefined
+  let prevLineNumbers: boolean | undefined
+  let prevWordWrap: boolean | undefined
+  let prevLanguageKey: string | undefined
   const languageDesc = $derived(resolveLanguageByFilename(filePath))
   let languageLabel = $derived(languageDesc?.name ?? 'Plain text')
 
@@ -92,24 +99,7 @@
     read: async (targetPath) => {
       const api = window.pywebview?.api
       if (!api?.read_text_file) throw new Error('Backend unavailable')
-      const result = await api.read_text_file(workspaceId, targetPath)
-      if (!result.ok) {
-        return {
-          ok: false,
-          reason: result.reason,
-          sizeBytes: result.size_bytes,
-          maxBytes: result.max_bytes,
-        }
-      }
-      return {
-        ok: true,
-        file: {
-          path: result.path,
-          content: result.content,
-          version: result.version,
-          has_bom: result.has_bom,
-        },
-      }
+      return await readTextFileFast(workspaceFileReadUrl, workspaceId, targetPath, () => api.read_text_file!(workspaceId, targetPath))
     },
     save: async (targetPath, content, expectedVersion, hasBom) => {
       const api = window.pywebview?.api
@@ -147,7 +137,8 @@
   $effect(() => {
     const readOnly = editorReadOnly
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevReadOnly === undefined || prevReadOnly === readOnly) return
+    prevReadOnly = readOnly
     currentView.dispatch({ effects: [
       editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
       readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
@@ -157,25 +148,32 @@
   $effect(() => {
     const enabled = showLineNumbers
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevLineNumbers === undefined || prevLineNumbers === enabled) return
+    prevLineNumbers = enabled
     currentView.dispatch({ effects: lineNumbersCompartment.reconfigure(lineNumbersExtension(enabled)) })
   })
 
   $effect(() => {
     const enabled = wordWrap
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevWordWrap === undefined || prevWordWrap === enabled) return
+    prevWordWrap = enabled
     currentView.dispatch({ effects: wordWrapCompartment.reconfigure(wordWrapExtension(enabled)) })
   })
 
-  function syncLanguage(desc: ReturnType<typeof resolveLanguageByFilename>) {
+  function syncLanguage(desc: ReturnType<typeof resolveLanguageByFilename>, initialMount = false) {
     const currentView = view
     if (!currentView) return
+    const key = desc?.name ?? ''
+    if (!initialMount && prevLanguageKey === key) return
+    prevLanguageKey = key
     const token = ++languageRequest
-    currentView.dispatch({ effects: foldGutterCompartment.reconfigure(foldGutterExtension(desc !== null)) })
+    if (!initialMount) {
+      currentView.dispatch({ effects: foldGutterCompartment.reconfigure(foldGutterExtension(desc !== null)) })
+    }
     if (!desc) {
       loadedLanguage = null
-      currentView.dispatch({ effects: languageCompartment.reconfigure([]) })
+      if (!initialMount) currentView.dispatch({ effects: languageCompartment.reconfigure([]) })
       return
     }
     void desc.load().then((support) => {
@@ -186,7 +184,9 @@
   }
 
   $effect(() => {
-    syncLanguage(languageDesc)
+    const desc = languageDesc
+    if (!view || prevLanguageKey === undefined) return
+    syncLanguage(desc)
   })
 
   function setDocument(content: string, reason: DocumentLoadReason) {
@@ -226,10 +226,13 @@
   }
 
   onMount(() => {
+    prevReadOnly = editorReadOnly
+    prevLineNumbers = showLineNumbers
+    prevWordWrap = wordWrap
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
     cursor = editorCursor(view.state)
     session.start()
-    syncLanguage(languageDesc)
+    syncLanguage(languageDesc, true)
     return () => {
       session.dispose()
       view.destroy()

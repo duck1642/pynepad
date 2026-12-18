@@ -9,8 +9,10 @@
   import PopupMenu from './PopupMenu.svelte'
   import { buildBreadcrumb, isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import { FileSession } from './fileSession.svelte'
-  import { createLivePreviewExtensions } from './livePreview'
+  import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
+  import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
+  import { readNoteFast } from './fastFileRead'
   import {
     createMarkdownEditorExtensions,
     highlightCodeElement,
@@ -42,6 +44,8 @@
   let {
     workspaceId,
     workspaceName = '',
+    workspaceMediaUrl = '',
+    workspaceFileReadUrl = '',
     tabKey,
     notePath,
     takeInitialSnapshot,
@@ -68,6 +72,8 @@
   }: {
     workspaceId: string
     workspaceName?: string
+    workspaceMediaUrl?: string
+    workspaceFileReadUrl?: string
     tabKey: string
     notePath: string
     takeInitialSnapshot?: () => LoadedFileSnapshot | undefined
@@ -106,7 +112,15 @@
   let mode = $state<NoteMode>(untrack(() => defaultMode))
   let moreMenuOpen = $state(false)
   let outlineReady = $state(false)
-  let mediaUrl = $state('')
+  let fetchedMediaUrl = $state('')
+  let effectiveMediaUrl = $derived(workspaceMediaUrl || fetchedMediaUrl)
+  let outline = $state<FlatOutlineHeading[]>([])
+  let outlineTimer: ReturnType<typeof setTimeout> | undefined
+  let lastOutlinePath: string | null = null
+  let prevReadOnly: boolean | undefined
+  let prevLineNumbers: boolean | undefined
+  let prevWordWrap: boolean | undefined
+  let prevMode: NoteMode | undefined
 
   const session = new FileSession({
     entityLabel: 'note',
@@ -119,7 +133,7 @@
     read: async (targetPath) => {
       const api = window.pywebview?.api
       if (!api) throw new Error('Backend unavailable')
-      const note = await api.read_note(workspaceId, targetPath)
+      const note = await readNoteFast(workspaceFileReadUrl, workspaceId, targetPath, () => api.read_note(workspaceId, targetPath))
       return { ok: true, file: note }
     },
     save: async (targetPath, content, expectedVersion, hasBom) => {
@@ -138,9 +152,34 @@
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
-  let rendered = $derived(renderMarkdown(session.text, session.path, mediaUrl))
-  let outline = $derived(extractOutline(rendered))
+  let rendered = $derived(mode === 'read' ? renderMarkdown(session.text, session.path, effectiveMediaUrl) : '')
   let breadcrumb = $derived(buildBreadcrumb(session.path, workspaceName))
+
+  function refreshOutlineNow(text: string) {
+    if (outlineTimer !== undefined) {
+      clearTimeout(outlineTimer)
+      outlineTimer = undefined
+    }
+    outline = extractOutlineFromMarkdown(text)
+  }
+
+  $effect(() => {
+    const ready = outlineReady
+    const path = session.path
+    const text = session.text
+    const currentMode = mode
+    if (!ready) return
+    if (path !== lastOutlinePath || currentMode === 'read' || text.length < 32_768) {
+      lastOutlinePath = path
+      refreshOutlineNow(text)
+      return
+    }
+    if (outlineTimer !== undefined) clearTimeout(outlineTimer)
+    outlineTimer = setTimeout(() => {
+      outlineTimer = undefined
+      if (!session.isDisposed) outline = extractOutlineFromMarkdown(text)
+    }, 150)
+  })
 
   $effect(() => {
     const key = tabKey
@@ -169,7 +208,8 @@
   $effect(() => {
     const readOnly = editorReadOnly
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevReadOnly === undefined || prevReadOnly === readOnly) return
+    prevReadOnly = readOnly
     currentView.dispatch({ effects: [
       editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
       readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
@@ -179,24 +219,26 @@
   $effect(() => {
     const enabled = showLineNumbers
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevLineNumbers === undefined || prevLineNumbers === enabled) return
+    prevLineNumbers = enabled
     currentView.dispatch({ effects: lineNumbersCompartment.reconfigure(lineNumbersExtension(enabled)) })
   })
 
   $effect(() => {
     const enabled = wordWrap
     const currentView = view
-    if (!currentView) return
+    if (!currentView || prevWordWrap === undefined || prevWordWrap === enabled) return
+    prevWordWrap = enabled
     currentView.dispatch({ effects: wordWrapCompartment.reconfigure(wordWrapExtension(enabled)) })
   })
 
   $effect(() => {
     const currentMode = mode
-    const _endpoint = mediaUrl
-    void session.path
     const currentView = view
-    if (!currentView) return
-    const fm = currentMode === 'live' ? parseFrontmatter(currentView.state.doc.toString()) : null
+    if (!currentView || prevMode === undefined || prevMode === currentMode) return
+    prevMode = currentMode
+    const prefix = currentMode === 'live' ? extractFrontmatterPrefix(currentView.state.doc) : null
+    const fm = prefix ? parseFrontmatter(prefix) : null
     const moveBelowFrontmatter =
       fm &&
       fm.kind === 'valid' &&
@@ -209,16 +251,6 @@
       effects: livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []),
     })
   })
-
-  function extractOutline(html: string): FlatOutlineHeading[] {
-    if (!html) return []
-    const template = document.createElement('template')
-    template.innerHTML = html
-    return Array.from(template.content.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6'))
-      .filter((heading) => !heading.closest('li, blockquote'))
-      .map((heading) => ({ id: heading.id, label: heading.textContent?.trim() ?? '', level: Number(heading.tagName.slice(1)) }))
-      .filter((heading) => heading.id && heading.label)
-  }
 
   export function jumpToHeading(id: string) {
     if (mode === 'read') {
@@ -278,7 +310,7 @@
     view.focus()
   }
 
-  function resolveMediaSrc(src: string, note: string | null = session.path, endpoint: string = mediaUrl): string | null {
+  function resolveMediaSrc(src: string, note: string | null = session.path, endpoint: string = effectiveMediaUrl): string | null {
     if (!src) return null
     if (/^https?:\/\//i.test(src)) return src
     if (!note || !endpoint || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)) return null
@@ -309,7 +341,7 @@
     const headings = new Map<string, number>()
     const usedIds = new Set<string>()
     for (const heading of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
-      const slug = (heading.textContent ?? '').trim().toLowerCase().replace(/[^\p{L}\p{N}_\-\s]/gu, '').replace(/\s/g, '-') || 'section'
+      const slug = slugifyHeading(heading.textContent ?? '')
       let count = headings.get(slug) ?? 0
       let id = count ? `${slug}-${count}` : slug
       while (usedIds.has(id)) {
@@ -501,23 +533,48 @@
     if (event.button === 1 && (event.target as Element).closest('a')) event.preventDefault()
   }
 
-  function highlightReadCodeBlocks(node: HTMLElement) {
-    for (const codeEl of node.querySelectorAll<HTMLElement>('.read-code-block pre code')) {
-      const lang = extractCodeLanguage(codeEl)
-      if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
+  function observeReadCodeBlocks(node: HTMLElement): IntersectionObserver | null {
+    const codeElements = Array.from(node.querySelectorAll<HTMLElement>('.read-code-block pre code'))
+    if (codeElements.length === 0) return null
+    if (typeof IntersectionObserver === 'undefined') {
+      for (const codeEl of codeElements) {
+        const lang = extractCodeLanguage(codeEl)
+        if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
+      }
+      return null
     }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const codeEl = entry.target as HTMLElement
+          observer.unobserve(codeEl)
+          const lang = extractCodeLanguage(codeEl)
+          if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
+        }
+      },
+      { rootMargin: '400px 0px' },
+    )
+    for (const codeEl of codeElements) {
+      const lang = extractCodeLanguage(codeEl)
+      if (lang) observer.observe(codeEl)
+    }
+    return observer
   }
 
   function linkHandler(node: HTMLElement, _html: string) {
     node.addEventListener('click', handleReadClick)
     node.addEventListener('auxclick', handleReadClick)
     node.addEventListener('mousedown', linkMousedown)
-    highlightReadCodeBlocks(node)
+    let codeObserver = observeReadCodeBlocks(node)
     return {
       update() {
-        highlightReadCodeBlocks(node)
+        codeObserver?.disconnect()
+        codeObserver = observeReadCodeBlocks(node)
       },
       destroy: () => {
+        codeObserver?.disconnect()
+        codeObserver = null
         node.removeEventListener('click', handleReadClick)
         node.removeEventListener('auxclick', handleReadClick)
         node.removeEventListener('mousedown', linkMousedown)
@@ -542,8 +599,9 @@
     const outerScroller = panel?.querySelector<HTMLElement>('.note-scroll') ?? null
     replaceEditorDocument(view, content, extensions(content), reason, outerScroller)
     if (reason === 'initial' && mode === 'live') {
-      const fm = parseFrontmatter(view.state.doc.toString())
-      if (fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
+      const prefix = extractFrontmatterPrefix(view.state.doc)
+      const fm = prefix ? parseFrontmatter(prefix) : null
+      if (fm && fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
         view.dispatch({ selection: { anchor: fm.bodyStart } })
       }
     }
@@ -575,11 +633,23 @@
   }
 
   onMount(() => {
-    void window.pywebview?.api?.media_url?.(workspaceId).then((url) => { mediaUrl = url }).catch(console.error)
+    if (!workspaceMediaUrl) {
+      void window.pywebview?.api?.media_url?.(workspaceId).then((url) => {
+        fetchedMediaUrl = url
+        if (url && mode === 'live' && view && session.text.includes('![')) {
+          view.dispatch({ effects: refreshImagesEffect.of(null) })
+        }
+      }).catch(console.error)
+    }
+    prevReadOnly = editorReadOnly
+    prevLineNumbers = showLineNumbers
+    prevWordWrap = wordWrap
+    prevMode = mode
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
     cursor = editorCursor(view.state)
     session.start()
     return () => {
+      if (outlineTimer !== undefined) clearTimeout(outlineTimer)
       session.dispose()
       view.destroy()
     }

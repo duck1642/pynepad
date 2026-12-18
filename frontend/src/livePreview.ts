@@ -35,10 +35,33 @@ const FREEZE_RELEASE_MS = 100
 const TREE_TICK_BUDGET_MS = 30
 const TREE_GROWTH_THRESHOLD = 8192
 
+const INITIAL_BLOCK_PARSE_TARGET = 24_000
+const INITIAL_BLOCK_PARSE_BUDGET_MS = 25
+const MAX_FRONTMATTER_SCAN_LINES = 500
+const MAX_FRONTMATTER_SCAN_CHARS = 65_536
+
 const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
 const toggleCodeWrapEffect = StateEffect.define<number>()
 const toggleFrontmatterRawEffect = StateEffect.define<null>()
+export const refreshImagesEffect = StateEffect.define<null>()
+
+export function extractFrontmatterPrefix(doc: Text): string | null {
+  if (doc.lines < 2) return null
+  const firstLine = doc.line(1)
+  const openText = firstLine.text.startsWith('\uFEFF') ? firstLine.text.slice(1) : firstLine.text
+  if (!/^---[ \t]*$/.test(openText)) return null
+  const maxLine = Math.min(doc.lines, MAX_FRONTMATTER_SCAN_LINES)
+  for (let n = 2; n <= maxLine; n++) {
+    const line = doc.line(n)
+    if (line.to > MAX_FRONTMATTER_SCAN_CHARS) return null
+    if (/^---[ \t]*$/.test(line.text)) {
+      const end = n < doc.lines ? doc.line(n + 1).from : line.to
+      return doc.sliceString(0, end)
+    }
+  }
+  return null
+}
 
 const frontmatterRawOpenField = StateField.define<boolean>({
   create: () => false,
@@ -1258,9 +1281,15 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
   return Decoration.set(ranges, true)
 }
 
-function buildImageBlocks(state: EditorView['state'], options: LivePreviewOptions): DecorationSet {
+function getBlockSyntaxTree(state: EditorView['state'], fromGrowth: boolean): Tree {
+  if (fromGrowth) return syntaxTree(state)
+  const target = Math.min(state.doc.length, INITIAL_BLOCK_PARSE_TARGET)
+  return ensureSyntaxTree(state, target, INITIAL_BLOCK_PARSE_BUDGET_MS) ?? syntaxTree(state)
+}
+
+function buildImageBlocks(state: EditorView['state'], options: LivePreviewOptions, fromGrowth = false): DecorationSet {
   const ranges: Range<Decoration>[] = []
-  const tree = ensureSyntaxTree(state, state.doc.length, 120) ?? syntaxTree(state)
+  const tree = getBlockSyntaxTree(state, fromGrowth)
   tree.iterate({
     enter(nodeRef) {
       if (nodeRef.name !== 'Image') return
@@ -1305,9 +1334,9 @@ function changeAffectsImages(tr: Transaction, existing: DecorationSet): boolean 
   return affected
 }
 
-function buildTableBlocks(state: EditorView['state']): DecorationSet {
+function buildTableBlocks(state: EditorView['state'], fromGrowth = false): DecorationSet {
   const ranges: Range<Decoration>[] = []
-  const tree = ensureSyntaxTree(state, state.doc.length, 120) ?? syntaxTree(state)
+  const tree = getBlockSyntaxTree(state, fromGrowth)
   tree.iterate({
     enter(nodeRef) {
       if (nodeRef.name !== 'Table') return
@@ -1350,7 +1379,9 @@ function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean 
 }
 
 function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreviewOptions): DecorationSet {
-  const fm = parseFrontmatter(state.doc.toString())
+  const prefix = extractFrontmatterPrefix(state.doc)
+  if (!prefix) return Decoration.none
+  const fm = parseFrontmatter(prefix)
   if (fm.kind === 'none') return Decoration.none
   const rawOpen = state.field(frontmatterRawOpenField, false)
   if (fm.kind === 'valid') {
@@ -1377,6 +1408,28 @@ function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreview
       side: -1,
     }).range(fm.blockFrom),
   ])
+}
+
+function changeAffectsFrontmatter(tr: Transaction, existing: DecorationSet): boolean {
+  let oldEnd = tr.startState.doc.line(1).to
+  existing.between(0, tr.startState.doc.length, (from, to) => {
+    const lineEnd = tr.startState.doc.lineAt(to).to
+    if (lineEnd > oldEnd) oldEnd = lineEnd
+    if (from === 0 && to === 0) {
+      // Widget decoration at blockFrom has zero length; check the prefix end on startState.
+      const oldPrefix = extractFrontmatterPrefix(tr.startState.doc)
+      if (oldPrefix && oldPrefix.length > oldEnd) oldEnd = oldPrefix.length
+    }
+    return false
+  })
+  let touched = false
+  tr.changes.iterChanges((fromA, _toA, fromB) => {
+    if (touched) return
+    if (fromA <= oldEnd || fromB <= tr.state.doc.line(1).to) {
+      touched = true
+    }
+  })
+  return touched
 }
 
 export function createLivePreviewExtensions(options: LivePreviewOptions): Extension[] {
@@ -1413,7 +1466,9 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const imageBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildImageBlocks(state, options),
     update(deco, tr) {
-      if (tr.effects.some((e) => e.is(treeGrowthEffect))) return buildImageBlocks(tr.state, options)
+      if (tr.effects.some((e) => e.is(treeGrowthEffect) || e.is(refreshImagesEffect))) {
+        return buildImageBlocks(tr.state, options, tr.effects.some((e) => e.is(treeGrowthEffect)))
+      }
       if (!tr.docChanged) return deco
       const mapped = deco.map(tr.changes)
       if (!changeAffectsImages(tr, deco)) return mapped
@@ -1425,7 +1480,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const tableBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildTableBlocks(state),
     update(deco, tr) {
-      if (tr.effects.some((e) => e.is(treeGrowthEffect))) return buildTableBlocks(tr.state)
+      if (tr.effects.some((e) => e.is(treeGrowthEffect))) return buildTableBlocks(tr.state, true)
       if (!tr.docChanged) return deco
       const mapped = deco.map(tr.changes)
       if (!changeAffectsTables(tr, deco)) return mapped
@@ -1437,10 +1492,12 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const frontmatterBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildFrontmatterBlocks(state, options),
     update(deco, tr) {
-      if (tr.docChanged || tr.effects.some((e) => e.is(toggleFrontmatterRawEffect))) {
+      if (tr.effects.some((e) => e.is(toggleFrontmatterRawEffect))) {
         return buildFrontmatterBlocks(tr.state, options)
       }
-      return deco
+      if (!tr.docChanged) return deco
+      if (!changeAffectsFrontmatter(tr, deco)) return deco
+      return buildFrontmatterBlocks(tr.state, options)
     },
     provide: (field) => EditorView.decorations.from(field),
   })

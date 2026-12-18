@@ -121,6 +121,7 @@
     reveal_workspace_file: (id: string, path: string) => Promise<void>
     set_blocked_extensions: (extensions: string[]) => Promise<void>
     media_url: (id: string) => Promise<string>
+    file_read_url?: (id: string) => Promise<string>
     open_external_link: (url: string) => Promise<void>
     save_note: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<NoteSnapshot>
     save_text_file?: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<LoadedFileSnapshot>
@@ -147,6 +148,7 @@
   import { fileIconFor as classifyFileIcon, isFileIconId } from './fileIcons'
   import { setFileIconColors } from './fileIconColors'
   import NoteEditor from './NoteEditor.svelte'
+  import { readTextFileResultFast } from './fastFileRead'
   import TextEditor from './TextEditor.svelte'
   import DraftRecovery from './DraftRecovery.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
@@ -263,6 +265,8 @@
   let loadingWorkspace = $state(false)
   let selectedWorkspace = $state<string | null>(null)
   let workspaceId = $state<string | null>(null)
+  let workspaceMediaUrl = $state('')
+  let workspaceFileReadUrl = $state('')
   let appearance = $state<AppearanceState>(defaultAppearance)
   let committedAppearance: AppearanceState = defaultAppearance
   let pendingAppearancePatches: { id: string; patch: AppearancePatch }[] = []
@@ -897,7 +901,12 @@
             return
           }
           try {
-            const result = await api.read_text_file(requestedWorkspaceId, path)
+            const result = await readTextFileResultFast(
+              workspaceFileReadUrl,
+              requestedWorkspaceId,
+              path,
+              () => api.read_text_file!(requestedWorkspaceId, path),
+            )
             if (requestedWorkspaceId !== workspaceId) return
             if (!result.ok) {
               unopenableFile = { path, message: formatUnopenableFileMessage(path, result) }
@@ -1654,6 +1663,16 @@
         const preferences = await api.get_workspace_settings(path)
         const snapshot = await api.open_workspace(path)
         workspaceId = snapshot.workspace_id
+        workspaceMediaUrl = ''
+        workspaceFileReadUrl = ''
+        void Promise.all([
+          api.media_url?.(snapshot.workspace_id).catch(() => '') ?? Promise.resolve(''),
+          api.file_read_url?.(snapshot.workspace_id).catch(() => '') ?? Promise.resolve(''),
+        ]).then(([mUrl, fUrl]) => {
+          if (workspaceId !== snapshot.workspace_id) return
+          workspaceMediaUrl = mUrl
+          workspaceFileReadUrl = fUrl
+        })
         selectedWorkspace = path
         automaticLinkUpdate = preferences.automatic_link_update !== false
         creationFolder = !preferences.new_notes_folder || preferences.new_notes_folder === '.' ? '' : preferences.new_notes_folder
@@ -2478,6 +2497,8 @@
                   freezeEditors={tabsLocked}
                   workspaceId={workspaceId ?? ''}
                   {workspaceName}
+                  {workspaceMediaUrl}
+                  {workspaceFileReadUrl}
                   {editorPreferences}
                   showLineNumbers={editorViewSettings.markdown.lineNumbers}
                   wordWrap={editorViewSettings.markdown.wordWrap}
@@ -2507,6 +2528,7 @@
                   freezeEditors={tabsLocked}
                   workspaceId={workspaceId ?? ''}
                   {workspaceName}
+                  {workspaceFileReadUrl}
                   {editorPreferences}
                   showLineNumbers={editorViewSettings.text.lineNumbers}
                   wordWrap={editorViewSettings.text.wordWrap}

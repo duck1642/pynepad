@@ -21,6 +21,27 @@ EXPOSED_FILE_HEADERS = (
 )
 
 
+def _allowed_cors_origin(origin: str | None) -> str | None:
+    if not origin:
+        return None
+    try:
+        parts = urlsplit(origin)
+        _ = parts.port
+    except ValueError:
+        return None
+    if (
+        parts.scheme == "http"
+        and parts.hostname in ("127.0.0.1", "localhost", "::1")
+        and not parts.username
+        and not parts.password
+        and parts.path == ""
+        and parts.query == ""
+        and parts.fragment == ""
+    ):
+        return origin
+    return None
+
+
 class MediaServer:
     """Serve workspace images and optional raw UTF-8 files over local HTTP."""
 
@@ -39,8 +60,11 @@ class MediaServer:
                 self.send_header("Content-Length", str(content_length))
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Expose-Headers", EXPOSED_FILE_HEADERS)
+                self.send_header("Vary", "Origin")
+                allowed_origin = _allowed_cors_origin(self.headers.get("Origin"))
+                if allowed_origin is not None:
+                    self.send_header("Access-Control-Allow-Origin", allowed_origin)
+                    self.send_header("Access-Control-Expose-Headers", EXPOSED_FILE_HEADERS)
 
             def _handle_file(self, query: str) -> None:
                 if read_file is None:
@@ -70,12 +94,19 @@ class MediaServer:
                         self.end_headers()
                         return
                     body = str(result["content"]).encode("utf-8")
+                    has_bom = bool(result.get("has_bom"))
+                    raw_size = result.get("size_bytes")
+                    disk_size = (
+                        raw_size
+                        if isinstance(raw_size, int) and not isinstance(raw_size, bool)
+                        else len(body) + (3 if has_bom else 0)
+                    )
                     self.send_response(200)
                     self._send_file_headers(len(body))
                     self.send_header("X-Acorn-Ok", "1")
                     self.send_header("X-Acorn-Version", str(result["version"]))
-                    self.send_header("X-Acorn-Bom", "1" if result.get("has_bom") else "0")
-                    self.send_header("X-Acorn-Size-Bytes", str(result.get("size_bytes", len(body))))
+                    self.send_header("X-Acorn-Bom", "1" if has_bom else "0")
+                    self.send_header("X-Acorn-Size-Bytes", str(disk_size))
                     self.end_headers()
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

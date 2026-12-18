@@ -3,22 +3,60 @@ import { parseFrontmatter } from './frontmatter.ts'
 import type { FlatOutlineHeading } from './sharedTypes'
 
 const outlineParser = new Marked()
+let entityDecoder: HTMLTextAreaElement | null = null
 
-function decodeBasicEntities(value: string): string {
-  return value
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_m, dec) => {
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+  hellip: '\u2026',
+}
+
+function decodeHtmlEntities(value: string): string {
+  if (!value.includes('&')) return value
+  return value.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-zA-Z][a-zA-Z0-9]+));/gi, (match, dec, hex, name) => {
+    if (typeof document !== 'undefined') {
+      if (!entityDecoder) entityDecoder = document.createElement('textarea')
+      entityDecoder.innerHTML = match
+      return entityDecoder.value
+    }
+    if (dec !== undefined) {
       const code = Number(dec)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _m
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+        return match
+      }
+      return String.fromCodePoint(code)
+    }
+    if (hex !== undefined) {
       const code = parseInt(hex, 16)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _m
-    })
+      if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+        return match
+      }
+      return String.fromCodePoint(code)
+    }
+    if (name !== undefined && Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name)) {
+      return NAMED_ENTITIES[name]
+    }
+    return match
+  })
+}
+
+function codespanLiteralText(raw: string, fallback: string): string {
+  const match = /^(`+)([\s\S]*?)\1$/.exec(raw)
+  if (!match) return fallback
+  let inner = match[2].replace(/\r?\n/g, ' ')
+  if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && inner.trim().length > 0) {
+    inner = inner.slice(1, -1)
+  }
+  return inner
 }
 
 function inlineTokensToText(tokens: readonly Token[] | undefined, fallback = ''): string {
@@ -31,38 +69,36 @@ function inlineTokensToText(tokens: readonly Token[] | undefined, fallback = '')
         if (textToken.tokens && textToken.tokens.length > 0) {
           out += inlineTokensToText(textToken.tokens, textToken.text)
         } else {
-          out += decodeBasicEntities(textToken.text)
+          out += decodeHtmlEntities(textToken.text)
         }
         break
       }
       case 'escape':
         out += (token as Tokens.Escape).text
         break
-      case 'codespan':
-        out += decodeBasicEntities((token as Tokens.Codespan).text)
+      case 'codespan': {
+        const code = token as Tokens.Codespan
+        out += codespanLiteralText(code.raw, code.text)
         break
+      }
       case 'strong':
       case 'em':
       case 'del':
       case 'link': {
         const container = token as { tokens?: Token[]; text?: string }
-        out += inlineTokensToText(container.tokens, decodeBasicEntities(container.text ?? ''))
+        out += inlineTokensToText(container.tokens, decodeHtmlEntities(container.text ?? ''))
         break
       }
       case 'image':
-        out += (token as Tokens.Image).text
-        break
       case 'br':
-        out += ' '
-        break
       case 'html':
         break
       default: {
-        const generic = token as { tokens?: Token[]; text?: string; raw?: string }
+        const generic = token as { tokens?: Token[]; text?: string }
         if (generic.tokens && generic.tokens.length > 0) {
           out += inlineTokensToText(generic.tokens)
         } else if (typeof generic.text === 'string') {
-          out += decodeBasicEntities(generic.text)
+          out += decodeHtmlEntities(generic.text)
         }
         break
       }
@@ -106,7 +142,7 @@ export function extractOutlineFromMarkdown(content: string): FlatOutlineHeading[
         }
         usedIds.add(id)
         headings.set(slug, count + 1)
-        if (!insideListOrQuote && id && label) {
+        if (!insideListOrQuote && label) {
           result.push({ id, label, level: heading.depth })
         }
         continue

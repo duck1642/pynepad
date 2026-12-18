@@ -22,6 +22,7 @@ import {
   parseFrontmatter,
   parseFrontmatterInlineSegments,
   type FrontmatterField,
+  type FrontmatterParseResult,
   type FrontmatterValue,
 } from './frontmatter'
 
@@ -37,8 +38,6 @@ const TREE_GROWTH_THRESHOLD = 8192
 
 const INITIAL_BLOCK_PARSE_TARGET = 24_000
 const INITIAL_BLOCK_PARSE_BUDGET_MS = 25
-const MAX_FRONTMATTER_SCAN_LINES = 500
-const MAX_FRONTMATTER_SCAN_CHARS = 65_536
 
 const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
@@ -46,21 +45,30 @@ const toggleCodeWrapEffect = StateEffect.define<number>()
 const toggleFrontmatterRawEffect = StateEffect.define<null>()
 export const refreshImagesEffect = StateEffect.define<null>()
 
+const frontmatterDocCache = new WeakMap<Text, FrontmatterParseResult>()
+
 export function extractFrontmatterPrefix(doc: Text): string | null {
   if (doc.lines < 2) return null
   const firstLine = doc.line(1)
   const openText = firstLine.text.startsWith('\uFEFF') ? firstLine.text.slice(1) : firstLine.text
   if (!/^---[ \t]*$/.test(openText)) return null
-  const maxLine = Math.min(doc.lines, MAX_FRONTMATTER_SCAN_LINES)
-  for (let n = 2; n <= maxLine; n++) {
+  for (let n = 2; n <= doc.lines; n++) {
     const line = doc.line(n)
-    if (line.to > MAX_FRONTMATTER_SCAN_CHARS) return null
     if (/^---[ \t]*$/.test(line.text)) {
       const end = n < doc.lines ? doc.line(n + 1).from : line.to
       return doc.sliceString(0, end)
     }
   }
   return null
+}
+
+function parseDocFrontmatter(doc: Text): FrontmatterParseResult {
+  const cached = frontmatterDocCache.get(doc)
+  if (cached) return cached
+  const prefix = extractFrontmatterPrefix(doc)
+  const parsed: FrontmatterParseResult = prefix ? parseFrontmatter(prefix) : { kind: 'none', bodyStart: 0 }
+  frontmatterDocCache.set(doc, parsed)
+  return parsed
 }
 
 const frontmatterRawOpenField = StateField.define<boolean>({
@@ -694,7 +702,7 @@ class FrontmatterCardWidget extends WidgetType {
     toggle.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      const fm = parseFrontmatter(view.state.doc.toString())
+      const fm = parseDocFrontmatter(view.state.doc)
       if (
         fm.kind !== 'none' &&
         view.state.selection.ranges.some((range) => range.from <= fm.blockTo && range.to >= fm.blockFrom)
@@ -758,7 +766,7 @@ class FrontmatterRawBarWidget extends WidgetType {
     toggle.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      const fm = parseFrontmatter(view.state.doc.toString())
+      const fm = parseDocFrontmatter(view.state.doc)
       if (
         fm.kind !== 'none' &&
         view.state.selection.ranges.some((range) => range.from <= fm.blockTo && range.to >= fm.blockFrom)
@@ -1058,7 +1066,7 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
   const visibleFirstLine = state.doc.lineAt(visibleRanges[0].from).number
   const visibleLastLine = state.doc.lineAt(maxVisibleTo).number
   const seenNodes = new Set<string>()
-  const fm = parseFrontmatter(state.doc.toString())
+  const fm = parseDocFrontmatter(state.doc)
   const rawOpen = state.field(frontmatterRawOpenField, false)
 
   if (fm.kind === 'invalid' || (fm.kind === 'valid' && rawOpen)) {
@@ -1379,9 +1387,7 @@ function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean 
 }
 
 function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreviewOptions): DecorationSet {
-  const prefix = extractFrontmatterPrefix(state.doc)
-  if (!prefix) return Decoration.none
-  const fm = parseFrontmatter(prefix)
+  const fm = parseDocFrontmatter(state.doc)
   if (fm.kind === 'none') return Decoration.none
   const rawOpen = state.field(frontmatterRawOpenField, false)
   if (fm.kind === 'valid') {
@@ -1412,21 +1418,38 @@ function buildFrontmatterBlocks(state: EditorView['state'], options: LivePreview
 
 function changeAffectsFrontmatter(tr: Transaction, existing: DecorationSet): boolean {
   let oldEnd = tr.startState.doc.line(1).to
-  existing.between(0, tr.startState.doc.length, (from, to) => {
-    const lineEnd = tr.startState.doc.lineAt(to).to
-    if (lineEnd > oldEnd) oldEnd = lineEnd
-    if (from === 0 && to === 0) {
-      // Widget decoration at blockFrom has zero length; check the prefix end on startState.
-      const oldPrefix = extractFrontmatterPrefix(tr.startState.doc)
-      if (oldPrefix && oldPrefix.length > oldEnd) oldEnd = oldPrefix.length
-    }
-    return false
-  })
+  const hasExisting = existing !== Decoration.none
+  if (hasExisting) {
+    existing.between(0, tr.startState.doc.length, (from, to) => {
+      const lineEnd = tr.startState.doc.lineAt(to).to
+      if (lineEnd > oldEnd) oldEnd = lineEnd
+      if (from === to && from <= 1) {
+        // Widget decoration at blockFrom (0, or 1 after BOM) has zero length; check the prefix end on startState.
+        const oldPrefix = extractFrontmatterPrefix(tr.startState.doc)
+        if (oldPrefix && oldPrefix.length > oldEnd) oldEnd = oldPrefix.length
+      }
+      return false
+    })
+  }
+  const newFirstLine = tr.state.doc.line(1)
+  const newOpenText = newFirstLine.text.startsWith('\uFEFF') ? newFirstLine.text.slice(1) : newFirstLine.text
+  const newStartsWithFence = /^---[ \t]*$/.test(newOpenText)
   let touched = false
-  tr.changes.iterChanges((fromA, _toA, fromB) => {
+  tr.changes.iterChanges((fromA, _toA, fromB, toB) => {
     if (touched) return
-    if (fromA <= oldEnd || fromB <= tr.state.doc.line(1).to) {
+    if (fromA <= oldEnd || fromB <= newFirstLine.to) {
       touched = true
+      return
+    }
+    if (!hasExisting && newStartsWithFence) {
+      const startLine = tr.state.doc.lineAt(fromB).number
+      const endLine = tr.state.doc.lineAt(toB).number
+      for (let n = startLine; n <= endLine; n++) {
+        if (/^---[ \t]*$/.test(tr.state.doc.line(n).text)) {
+          touched = true
+          return
+        }
+      }
     }
   })
   return touched
@@ -1451,11 +1474,12 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
           return
         }
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
+        const imagesRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshImagesEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
         const fmToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleFrontmatterRawEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || wrapToggled || fmToggled || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || wrapToggled || fmToggled || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }

@@ -121,6 +121,7 @@
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
+  let prevMediaUrl: string | undefined
 
   const session = new FileSession({
     entityLabel: 'note',
@@ -285,11 +286,24 @@
     view.focus()
   }
 
+  $effect(() => {
+    const url = effectiveMediaUrl
+    const currentView = view
+    if (!currentView || prevMediaUrl === undefined || prevMediaUrl === url) return
+    prevMediaUrl = url
+    if (url && untrack(() => mode === 'live' && session.text.includes('!['))) {
+      currentView.dispatch({ effects: refreshImagesEffect.of(null) })
+    }
+  })
+
   export async function navigateToFragment(fragment: string) {
     if (!fragment) return
+    await session.waitForLoad()
+    if (session.isDisposed) return
     mode = 'read'
     await tick()
-    panel.querySelector('.note-read')?.querySelector(`#${CSS.escape(fragment)}`)?.scrollIntoView({ block: 'start' })
+    if (session.isDisposed) return
+    panel?.querySelector('.note-read')?.querySelector(`#${CSS.escape(fragment)}`)?.scrollIntoView({ block: 'start' })
   }
 
   export async function navigateToLocation(line: number, column: number) {
@@ -635,16 +649,15 @@
   onMount(() => {
     if (!workspaceMediaUrl) {
       void window.pywebview?.api?.media_url?.(workspaceId).then((url) => {
+        if (session.isDisposed) return
         fetchedMediaUrl = url
-        if (url && mode === 'live' && view && session.text.includes('![')) {
-          view.dispatch({ effects: refreshImagesEffect.of(null) })
-        }
       }).catch(console.error)
     }
     prevReadOnly = editorReadOnly
     prevLineNumbers = showLineNumbers
     prevWordWrap = wordWrap
     prevMode = mode
+    prevMediaUrl = effectiveMediaUrl
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
     cursor = editorCursor(view.state)
     session.start()

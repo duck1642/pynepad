@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from backend.modules.notes import TEXT_FILE_MAX_BYTES, read_note, read_text_file
 from backend.services.media import MediaServer
@@ -14,6 +14,7 @@ class MediaServerFileEndpointTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         (self.root / "note.md").write_bytes("# Merhaba\r\nSatır 2\r\n".encode("utf-8"))
+        (self.root / "bom.md").write_bytes("\ufeff# A\n".encode("utf-8"))
         (self.root / "bom.txt").write_bytes("\ufeffSatır 1\nSatır 2\n".encode("utf-8"))
         (self.root / "bin.txt").write_bytes(b"abc\x00def")
         (self.root / "big.txt").write_bytes(b"x" * (TEXT_FILE_MAX_BYTES + 1))
@@ -43,9 +44,45 @@ class MediaServerFileEndpointTests(unittest.TestCase):
             self.assertEqual(resp.headers["X-Acorn-Ok"], "1")
             self.assertEqual(resp.headers["X-Acorn-Bom"], "0")
             self.assertTrue(resp.headers["X-Acorn-Version"])
-            self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
             self.assertEqual(resp.headers["Cache-Control"], "no-store")
             self.assertEqual(resp.read().decode("utf-8"), "# Merhaba\r\nSatır 2\r\n")
+
+    def test_cors_allows_loopback_and_rejects_external_origin(self) -> None:
+        query = urlencode({"workspace": "ws", "path": "note.md", "kind": "note"})
+        for bad_origin in (
+            "https://evil.example",
+            "null",
+            "http://[::1",
+            "http://evil.com@127.0.0.1",
+            "http://127.0.0.1/path",
+        ):
+            with self.subTest(origin=bad_origin):
+                bad_req = Request(
+                    f"{self.server.file_url}?{query}",
+                    headers={"Origin": bad_origin},
+                )
+                with urlopen(bad_req) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+                    self.assertEqual(resp.headers.get("Vary"), "Origin")
+
+        local_req = Request(
+            f"{self.server.file_url}?{query}",
+            headers={"Origin": "http://127.0.0.1:5173"},
+        )
+        with urlopen(local_req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:5173")
+            self.assertEqual(resp.headers.get("Vary"), "Origin")
+
+    def test_note_bom_size_header_includes_bom_bytes(self) -> None:
+        query = urlencode({"workspace": "ws", "path": "bom.md", "kind": "note"})
+        with urlopen(f"{self.server.file_url}?{query}") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers["X-Acorn-Bom"], "1")
+            self.assertEqual(resp.headers["X-Acorn-Size-Bytes"], "7")
+            self.assertEqual(resp.read(), b"# A\n")
 
     def test_reads_text_file_with_bom_header(self) -> None:
         query = urlencode({"workspace": "ws", "path": "bom.txt", "kind": "text"})

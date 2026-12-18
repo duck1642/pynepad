@@ -1,9 +1,21 @@
 import type { FileReadOutcome } from './fileSession.svelte'
 import type { LoadedFileSnapshot, TextFileReadResult } from './sharedTypes'
 
+const utf8PreserveBomDecoder = new TextDecoder('utf-8', { ignoreBOM: true })
+
 function buildFileUrl(baseUrl: string, workspaceId: string, filePath: string, kind: 'note' | 'text'): string {
   const params = new URLSearchParams({ workspace: workspaceId, path: filePath, kind })
   return `${baseUrl}?${params}`
+}
+
+function parseNonNegativeInt(raw: string | null): number {
+  if (!raw) return 0
+  const n = Number(raw)
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0
+}
+
+async function decodeResponseText(resp: Response): Promise<string> {
+  return utf8PreserveBomDecoder.decode(await resp.arrayBuffer())
 }
 
 export async function readNoteFast(
@@ -12,18 +24,22 @@ export async function readNoteFast(
   notePath: string,
   fallback: () => Promise<LoadedFileSnapshot>,
 ): Promise<LoadedFileSnapshot> {
-  if (!fileReadUrl) return await fallback()
-  try {
-    const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, notePath, 'note'), { cache: 'no-store' })
-    if (!resp.ok || resp.headers.get('X-Acorn-Ok') !== '1') return await fallback()
-    const content = await resp.text()
-    const version = resp.headers.get('X-Acorn-Version') ?? ''
-    const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
-    if (!version) return await fallback()
-    return { path: notePath, content, version, has_bom: hasBom }
-  } catch {
-    return await fallback()
+  if (fileReadUrl) {
+    try {
+      const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, notePath, 'note'), { cache: 'no-store' })
+      if (resp.ok && resp.headers.get('X-Acorn-Ok') === '1') {
+        const version = resp.headers.get('X-Acorn-Version') ?? ''
+        const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
+        if (version) {
+          const content = await decodeResponseText(resp)
+          return { path: notePath, content, version, has_bom: hasBom }
+        }
+      }
+    } catch {
+      // Fall through to IPC fallback once below.
+    }
   }
+  return await fallback()
 }
 
 export async function readTextFileResultFast(
@@ -32,30 +48,33 @@ export async function readTextFileResultFast(
   filePath: string,
   fallback: () => Promise<TextFileReadResult>,
 ): Promise<TextFileReadResult> {
-  if (!fileReadUrl) return await fallback()
-  try {
-    const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, filePath, 'text'), { cache: 'no-store' })
-    if (!resp.ok) return await fallback()
-    const okHeader = resp.headers.get('X-Acorn-Ok')
-    if (okHeader === '0') {
-      const reason = resp.headers.get('X-Acorn-Reason')
-      const sizeBytes = Number(resp.headers.get('X-Acorn-Size-Bytes') ?? '0')
-      const maxBytes = Number(resp.headers.get('X-Acorn-Max-Bytes') ?? '0')
-      if (reason === 'too_large' || reason === 'binary' || reason === 'unsupported_encoding') {
-        return { ok: false, path: filePath, reason, size_bytes: sizeBytes, max_bytes: maxBytes }
+  if (fileReadUrl) {
+    try {
+      const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, filePath, 'text'), { cache: 'no-store' })
+      if (resp.ok) {
+        const okHeader = resp.headers.get('X-Acorn-Ok')
+        if (okHeader === '0') {
+          const reason = resp.headers.get('X-Acorn-Reason')
+          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Size-Bytes'))
+          const maxBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Max-Bytes'))
+          if (reason === 'too_large' || reason === 'binary' || reason === 'unsupported_encoding') {
+            return { ok: false, path: filePath, reason, size_bytes: sizeBytes, max_bytes: maxBytes }
+          }
+        } else if (okHeader === '1') {
+          const version = resp.headers.get('X-Acorn-Version') ?? ''
+          const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
+          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Size-Bytes'))
+          if (version) {
+            const content = await decodeResponseText(resp)
+            return { ok: true, path: filePath, content, version, has_bom: hasBom, size_bytes: sizeBytes }
+          }
+        }
       }
-      return await fallback()
+    } catch {
+      // Fall through to IPC fallback once below.
     }
-    if (okHeader !== '1') return await fallback()
-    const content = await resp.text()
-    const version = resp.headers.get('X-Acorn-Version') ?? ''
-    const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
-    const sizeBytes = Number(resp.headers.get('X-Acorn-Size-Bytes') ?? '0')
-    if (!version) return await fallback()
-    return { ok: true, path: filePath, content, version, has_bom: hasBom, size_bytes: sizeBytes }
-  } catch {
-    return await fallback()
   }
+  return await fallback()
 }
 
 export async function readTextFileFast(

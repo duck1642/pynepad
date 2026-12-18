@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from backend.app.bridge import Bridge
 from backend.modules.notes import UTF8_BOM
 from backend.services.indexing import INDEX_SCHEMA_VERSION, IndexStatus, WorkspaceIndex
 
@@ -530,6 +531,309 @@ class WorkspaceIndexTests(unittest.TestCase):
         outgoing = self.index.outgoing("note.md")
         self.assertEqual(len(outgoing), 1)
         self.assertEqual(outgoing[0]["line"], 4)
+
+    def test_schema_v2_upgrade_recreates_metadata_tables(self) -> None:
+        note = self.root / "meta.md"
+        note.write_text("---\nstatus: open\n---\n#alpha\n", encoding="utf-8")
+        raw = note.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        stat_info = note.stat()
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE notes (
+                    path_key TEXT PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    modified_ns INTEGER NOT NULL
+                );
+                CREATE TABLE links (
+                    source_key TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    target_key TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    fragment TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    line INTEGER NOT NULL,
+                    column_number INTEGER NOT NULL,
+                    byte_start INTEGER NOT NULL,
+                    byte_end INTEGER NOT NULL,
+                    PRIMARY KEY (source_key, byte_start)
+                );
+                PRAGMA user_version = 2;
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO notes (path_key, path, version, size_bytes, modified_ns)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                ("meta.md", "meta.md", digest, len(raw), stat_info.st_mtime_ns),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self._start()
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(notes)").fetchall()
+            }
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+        finally:
+            connection.close()
+        self.assertEqual(version, INDEX_SCHEMA_VERSION)
+        self.assertIn("frontmatter_error", columns)
+        self.assertTrue({"notes", "links", "note_properties", "note_tags"} <= tables)
+        queried = self.index.query_metadata("status=open #alpha")
+        self.assertTrue(queried["ready"])
+        self.assertEqual([item["path"] for item in queried["results"]], ["meta.md"])
+
+    def test_metadata_queries_escaping_facets_filtering_and_malformed(self) -> None:
+        (self.root / "task_a.md").write_text(
+            "---\n"
+            "status: pending\n"
+            "owner: me\n"
+            "code: '100%_done\\ok'\n"
+            "tags:\n"
+            "  - Work\n"
+            "  - proj_x/backend\n"
+            "---\n"
+            "Follow-up #work #team/core\n",
+            encoding="utf-8",
+        )
+        (self.root / "task_b.md").write_text(
+            "---\n"
+            "status: done\n"
+            "owner: me\n"
+            "code: '100XXdoneok'\n"
+            "tags:\n"
+            "  - projax/backend\n"
+            "---\n"
+            "Ship #work/ops\n",
+            encoding="utf-8",
+        )
+        (self.root / "broken.md").write_text(
+            "---\na: [unclosed\n---\nBody #recovered\n",
+            encoding="utf-8",
+        )
+        (self.root / "Archive").mkdir()
+        (self.root / "Archive" / "secret.md").write_text(
+            "---\nstatus: pending\nowner: me\nsecret: yes\n---\n#work #hidden\n",
+            encoding="utf-8",
+        )
+        (self.root / "Archive" / "bad.md").write_text(
+            "---\na: 1\na: 2\n---\n",
+            encoding="utf-8",
+        )
+        self.hidden.add("Archive")
+        self._start()
+
+        combined = self.index.query_metadata("status=pending owner=me #work")
+        self.assertTrue(combined["ready"])
+        self.assertIsNone(combined["error"])
+        self.assertEqual(combined["total"], 1)
+        self.assertFalse(combined["truncated"])
+        self.assertEqual([item["path"] for item in combined["results"]], ["task_a.md"])
+        self.assertEqual(
+            combined["results"][0]["tags"], ["proj_x/backend", "team/core", "Work"]
+        )
+        self.assertEqual(
+            [item["path"] for item in combined["malformed_notes"]], ["broken.md"]
+        )
+
+        # Nested tag prefix match respects case folding and escapes underscores.
+        work_nested = self.index.query_metadata("#WORK")
+        self.assertEqual(
+            [item["path"] for item in work_nested["results"]],
+            ["task_a.md", "task_b.md"],
+        )
+        underscore_tag = self.index.query_metadata("#proj_x")
+        self.assertEqual(
+            [item["path"] for item in underscore_tag["results"]], ["task_a.md"]
+        )
+
+        # contains escapes LIKE wildcards and backslashes.
+        wildcard = self.index.query_metadata(r'code="%_done\ok"'.replace("=", "~"))
+        self.assertEqual(
+            [item["path"] for item in wildcard["results"]], ["task_a.md"]
+        )
+
+        # exists operator works with both has:<key> and <key>:*.
+        has_owner = self.index.query_metadata("has:owner")
+        self.assertEqual(
+            [item["path"] for item in has_owner["results"]],
+            ["task_a.md", "task_b.md"],
+        )
+        star_code = self.index.query_metadata("code:*")
+        self.assertEqual(
+            [item["path"] for item in star_code["results"]],
+            ["task_a.md", "task_b.md"],
+        )
+
+        # Limit reports total and truncated accurately.
+        limited = self.index.query_metadata("", limit=1)
+        self.assertEqual(limited["total"], 3)
+        self.assertTrue(limited["truncated"])
+        self.assertEqual(len(limited["results"]), 1)
+
+        # Invalid query returns structured error.
+        bad_query = self.index.query_metadata('owner="unclosed')
+        self.assertTrue(bad_query["ready"])
+        self.assertIsNotNone(bad_query["error"])
+        self.assertEqual(bad_query["results"], [])
+
+        # Overly large query returns clean error instead of OperationalError.
+        huge_query = self.index.query_metadata(" ".join(f"k{i}=v" for i in range(1050)))
+        self.assertTrue(huge_query["ready"])
+        self.assertIsNotNone(huge_query["error"])
+        self.assertEqual(huge_query["results"], [])
+
+        # Parse error captures readiness once so ready and error agree.
+        ready_states = iter([True, False, True])
+        with patch.object(self.index, "_ready", side_effect=lambda: next(ready_states)):
+            raced = self.index.query_metadata('owner="unclosed')
+        self.assertFalse(raced["ready"])
+        self.assertIsNone(raced["error"])
+
+        # Candidate selection and hydration reuse one SQLite connection.
+        connect_calls = 0
+        real_connect = self.index._connect
+
+        def counting_connect() -> sqlite3.Connection:
+            nonlocal connect_calls
+            connect_calls += 1
+            return real_connect()
+
+        with patch.object(self.index, "_connect", side_effect=counting_connect):
+            single_conn = self.index.query_metadata("status=pending owner=me #work")
+        self.assertEqual(connect_calls, 1)
+        self.assertEqual(
+            [item["path"] for item in single_conn["results"]], ["task_a.md"]
+        )
+
+        # Body tags survive malformed frontmatter.
+        recovered = self.index.query_metadata("#recovered")
+        self.assertEqual(
+            [item["path"] for item in recovered["results"]], ["broken.md"]
+        )
+
+        # Facets exclude hidden notes and count distinct notes per key/tag.
+        facets = self.index.metadata_facets()
+        self.assertTrue(facets["ready"])
+        self.assertEqual(
+            facets["property_keys"],
+            [
+                {"key": "code", "count": 2},
+                {"key": "owner", "count": 2},
+                {"key": "status", "count": 2},
+                {"key": "tags", "count": 2},
+            ],
+        )
+        self.assertEqual(
+            facets["tags"],
+            [
+                {"tag": "proj_x/backend", "count": 1},
+                {"tag": "projax/backend", "count": 1},
+                {"tag": "recovered", "count": 1},
+                {"tag": "team/core", "count": 1},
+                {"tag": "Work", "count": 1},
+                {"tag": "work/ops", "count": 1},
+            ],
+        )
+        self.assertEqual(
+            [item["path"] for item in facets["malformed_notes"]], ["broken.md"]
+        )
+
+        # Deleted file is filtered out even before index recheck.
+        (self.root / "task_b.md").unlink()
+        after_delete = self.index.query_metadata("has:owner")
+        self.assertEqual(
+            [item["path"] for item in after_delete["results"]], ["task_a.md"]
+        )
+        facets_after_delete = self.index.metadata_facets()
+        self.assertEqual(
+            facets_after_delete["property_keys"],
+            [
+                {"key": "code", "count": 1},
+                {"key": "owner", "count": 1},
+                {"key": "status", "count": 1},
+                {"key": "tags", "count": 1},
+            ],
+        )
+
+    def test_metadata_queries_stay_empty_while_scanning(self) -> None:
+        (self.root / "note.md").write_text("---\nk: v\n---\n#t\n", encoding="utf-8")
+        entered = threading.Event()
+        resume = threading.Event()
+
+        def pause(relative: str, _is_directory: bool) -> bool:
+            if relative == "note.md":
+                entered.set()
+                resume.wait(timeout=5)
+            return False
+
+        index = WorkspaceIndex(self.root, self.database_path, pause)
+        self.addCleanup(index.close)
+        self.addCleanup(resume.set)
+        index.start()
+        self.assertTrue(entered.wait(timeout=5))
+        self.assertFalse(index.query_metadata("k=v")["ready"])
+        self.assertFalse(index.metadata_facets()["ready"])
+        resume.set()
+        self.assertTrue(index.wait_until_ready())
+        self.assertTrue(index.query_metadata("k=v")["ready"])
+        self.assertTrue(index.metadata_facets()["ready"])
+
+    def test_bridge_metadata_methods(self) -> None:
+        (self.root / "alpha.md").write_text(
+            "---\nstatus: active\npriority: 1\n---\n#focus\n",
+            encoding="utf-8",
+        )
+        bridge = Bridge(
+            index_directory=Path(self.database_directory.name) / "bridge-index",
+            recovery_directory=Path(self.database_directory.name) / "recovery",
+        )
+        self.addCleanup(bridge._close)
+        snapshot = bridge.open_workspace(str(self.root))
+        workspace_id = snapshot["workspace_id"]
+        self.assertIsNotNone(bridge._index)
+        assert bridge._index is not None
+        self.assertTrue(bridge._index.wait_until_ready())
+
+        queried = bridge.query_note_metadata(workspace_id, "status=active #focus")
+        self.assertTrue(queried["ready"])
+        self.assertEqual([item["path"] for item in queried["results"]], ["alpha.md"])
+        self.assertEqual(
+            queried["results"][0]["properties"],
+            [
+                {"key": "status", "value": "active", "type": "string"},
+                {"key": "priority", "value": "1", "type": "number"},
+            ],
+        )
+
+        facets = bridge.list_metadata_facets(workspace_id)
+        self.assertTrue(facets["ready"])
+        self.assertEqual(
+            facets["property_keys"],
+            [
+                {"key": "priority", "count": 1},
+                {"key": "status", "count": 1},
+            ],
+        )
+        self.assertEqual(facets["tags"], [{"tag": "focus", "count": 1}])
 
 
 if __name__ == "__main__":

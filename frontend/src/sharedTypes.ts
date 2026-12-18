@@ -163,3 +163,46 @@ export type LinkResult = {
   byte_end: number
   resolved: boolean
 }
+
+export type MetadataPropertyItem = {
+  key: string
+  value: string
+  type: 'string' | 'number' | 'boolean' | 'date' | 'null'
+}
+
+export type MetadataNoteMatch = {
+  path: string
+  properties: MetadataPropertyItem[]
+  tags: string[]
+}
+
+export type MetadataMalformedNote = {
+  path: string
+  error: string
+}
+
+export type MetadataPropertyKeyFacet = {
+  key: string
+  count: number
+}
+
+export type MetadataTagFacet = {
+  tag: string
+  count: number
+}
+
+export type MetadataQueryResult = {
+  ready: boolean
+  results: MetadataNoteMatch[]
+  total: number
+  truncated: boolean
+  error: string | null
+  malformed_notes: MetadataMalformedNote[]
+}
+
+export type MetadataFacetsResult = {
+  ready: boolean
+  property_keys: MetadataPropertyKeyFacet[]
+  tags: MetadataTagFacet[]
+  malformed_notes: MetadataMalformedNote[]
+}

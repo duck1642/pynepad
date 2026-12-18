@@ -19,6 +19,8 @@
     LinkResult,
     LoadedFileSnapshot,
     MarkdownAppearance,
+    MetadataFacetsResult,
+    MetadataQueryResult,
     NoteMode,
     PageWidthPreset,
     RecoveryDraft,
@@ -98,6 +100,8 @@
     get_index_status?: (id: string) => Promise<IndexStatus>
     rebuild_backlink_index?: (id: string) => Promise<void>
     get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
+    query_note_metadata?: (id: string, query: string) => Promise<MetadataQueryResult>
+    list_metadata_facets?: (id: string) => Promise<MetadataFacetsResult>
     set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
     open_workspace: (path: string) => Promise<TreeSnapshot>
     get_tree: (id: string) => Promise<TreeSnapshot>
@@ -2482,6 +2486,8 @@
       width={panelWidths.files}
       {workspaceId}
       {loadingWorkspace}
+      {indexRevision}
+      indexState={indexStatus.state}
       {directories}
       {expandedFolders}
       {sortMode}

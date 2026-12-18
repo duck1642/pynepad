@@ -49,7 +49,13 @@ from backend.services.content_search import (
 )
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
-from backend.services.indexing import IndexStatus, LinkResult, WorkspaceIndex
+from backend.services.indexing import (
+    IndexStatus,
+    LinkResult,
+    MetadataFacetsResult,
+    MetadataQueryResult,
+    WorkspaceIndex,
+)
 
 
 class SharedState(Protocol):
@@ -658,6 +664,18 @@ class Bridge:
         with self._lock:
             index = self._require_index(workspace_id)
         return index.unresolved(path)
+
+    def query_note_metadata(
+        self, workspace_id: str, query: str
+    ) -> MetadataQueryResult:
+        with self._lock:
+            index = self._require_index(workspace_id)
+        return index.query_metadata(query)
+
+    def list_metadata_facets(self, workspace_id: str) -> MetadataFacetsResult:
+        with self._lock:
+            index = self._require_index(workspace_id)
+        return index.metadata_facets()
 
     def read_note(self, workspace_id: str, path: str) -> NoteSnapshot:
         with self._lock:

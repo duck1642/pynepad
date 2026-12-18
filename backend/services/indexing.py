@@ -16,18 +16,26 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Literal, TypedDict
 
 from backend.modules.frontmatter import (
+    MetadataValueType,
+    extract_frontmatter_metadata,
     extract_frontmatter_string_scalars,
+    extract_markdown_tags,
+    parse_metadata_query,
     split_frontmatter,
 )
 from backend.modules.notes import resolve_note_link
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
-INDEX_SCHEMA_VERSION = 2
+INDEX_SCHEMA_VERSION = 3
 _LEADING_WS_RE = re.compile(r"^[ \t]+")
 _YAML_PROPERTY_PREFIX_RE = re.compile(
     r"\A(?:(?:&[^\s,\[\]{}]+|!<[^>]*>|![^\s,\[\]{}]*)[ \t\r\n]+)+"
 )
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class IndexStatus(TypedDict):
@@ -49,6 +57,49 @@ class LinkResult(TypedDict):
     byte_start: int
     byte_end: int
     resolved: bool
+
+
+class MetadataPropertyItem(TypedDict):
+    key: str
+    value: str
+    type: MetadataValueType
+
+
+class MetadataNoteMatch(TypedDict):
+    path: str
+    properties: list[MetadataPropertyItem]
+    tags: list[str]
+
+
+class MetadataMalformedNote(TypedDict):
+    path: str
+    error: str
+
+
+class MetadataPropertyKeyFacet(TypedDict):
+    key: str
+    count: int
+
+
+class MetadataTagFacet(TypedDict):
+    tag: str
+    count: int
+
+
+class MetadataQueryResult(TypedDict):
+    ready: bool
+    results: list[MetadataNoteMatch]
+    total: int
+    truncated: bool
+    error: str | None
+    malformed_notes: list[MetadataMalformedNote]
+
+
+class MetadataFacetsResult(TypedDict):
+    ready: bool
+    property_keys: list[MetadataPropertyKeyFacet]
+    tags: list[MetadataTagFacet]
+    malformed_notes: list[MetadataMalformedNote]
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,41 +151,108 @@ class WorkspaceIndex:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS notes (
-                    path_key TEXT PRIMARY KEY,
-                    path TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    size_bytes INTEGER NOT NULL,
-                    modified_ns INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS links (
-                    source_key TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    target_key TEXT NOT NULL,
-                    target TEXT NOT NULL,
-                    fragment TEXT NOT NULL,
-                    destination TEXT NOT NULL,
-                    line INTEGER NOT NULL,
-                    column_number INTEGER NOT NULL,
-                    byte_start INTEGER NOT NULL,
-                    byte_end INTEGER NOT NULL,
-                    PRIMARY KEY (source_key, byte_start)
-                );
-                CREATE INDEX IF NOT EXISTS links_by_target
-                    ON links (target_key, source_key, line, column_number);
-                CREATE INDEX IF NOT EXISTS links_by_source
-                    ON links (source_key, line, column_number);
-                """
-            )
-            version_row = connection.execute("PRAGMA user_version").fetchone()
-            schema_version = int(version_row[0]) if version_row is not None else 0
-            if schema_version != INDEX_SCHEMA_VERSION:
-                connection.execute("DELETE FROM links")
-                connection.execute("DELETE FROM notes")
-                connection.execute(f"PRAGMA user_version = {INDEX_SCHEMA_VERSION}")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                version_row = connection.execute("PRAGMA user_version").fetchone()
+                schema_version = int(version_row[0]) if version_row is not None else 0
+                if schema_version != INDEX_SCHEMA_VERSION:
+                    connection.execute("DROP TABLE IF EXISTS links")
+                    connection.execute("DROP TABLE IF EXISTS note_properties")
+                    connection.execute("DROP TABLE IF EXISTS note_tags")
+                    connection.execute("DROP TABLE IF EXISTS notes")
+                self._create_schema(connection)
+                if schema_version != INDEX_SCHEMA_VERSION:
+                    connection.execute(f"PRAGMA user_version = {INDEX_SCHEMA_VERSION}")
                 connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _create_schema(connection: sqlite3.Connection) -> None:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+                path_key TEXT PRIMARY KEY,
+                path TEXT NOT NULL,
+                version TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                modified_ns INTEGER NOT NULL,
+                frontmatter_error TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS links (
+                source_key TEXT NOT NULL,
+                source TEXT NOT NULL,
+                target_key TEXT NOT NULL,
+                target TEXT NOT NULL,
+                fragment TEXT NOT NULL,
+                destination TEXT NOT NULL,
+                line INTEGER NOT NULL,
+                column_number INTEGER NOT NULL,
+                byte_start INTEGER NOT NULL,
+                byte_end INTEGER NOT NULL,
+                PRIMARY KEY (source_key, byte_start)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS links_by_target
+                ON links (target_key, source_key, line, column_number)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS links_by_source
+                ON links (source_key, line, column_number)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_properties (
+                source_key TEXT NOT NULL,
+                source TEXT NOT NULL,
+                prop_key TEXT NOT NULL,
+                prop_key_lower TEXT NOT NULL,
+                value_text TEXT NOT NULL,
+                value_lower TEXT NOT NULL,
+                value_type TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS note_properties_by_key_value
+                ON note_properties (prop_key_lower, value_lower, source_key)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS note_properties_by_source
+                ON note_properties (source_key)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_tags (
+                source_key TEXT NOT NULL,
+                source TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                tag_lower TEXT NOT NULL,
+                PRIMARY KEY (source_key, tag_lower)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS note_tags_by_tag
+                ON note_tags (tag_lower, source_key)
+            """
+        )
 
     def start(self) -> None:
         """Start background reconciliation of the persisted index and workspace."""
@@ -322,6 +440,291 @@ class WorkspaceIndex:
                     unresolved_rows.append(self._result_from_row(row, resolved=False))
         return unresolved_rows if self._ready() else []
 
+    def query_metadata(
+        self, query: str, *, limit: int = 200
+    ) -> MetadataQueryResult:
+        """Query indexed note properties and tags using AND-combined filters."""
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+            raise ValueError("limit must be a non-negative integer")
+        if not self._ready():
+            return self._empty_metadata_query(ready=False)
+
+        parsed = parse_metadata_query(query)
+        if parsed.error is not None:
+            ready = self._ready()
+            return {
+                "ready": ready,
+                "results": [],
+                "total": 0,
+                "truncated": False,
+                "error": parsed.error if ready else None,
+                "malformed_notes": [],
+            }
+
+        clauses: list[str] = []
+        parameters: list[str] = []
+        for condition in parsed.conditions:
+            key_lower = condition.key.casefold()
+            if condition.operator == "exists":
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM note_properties p "
+                    "WHERE p.source_key = n.path_key AND p.prop_key_lower = ?)"
+                )
+                parameters.append(key_lower)
+            elif condition.operator == "eq":
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM note_properties p "
+                    "WHERE p.source_key = n.path_key "
+                    "AND p.prop_key_lower = ? AND p.value_lower = ?)"
+                )
+                parameters.extend((key_lower, condition.value.casefold()))
+            elif condition.operator == "contains":
+                pattern = f"%{_escape_like(condition.value.casefold())}%"
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM note_properties p "
+                    "WHERE p.source_key = n.path_key "
+                    "AND p.prop_key_lower = ? "
+                    "AND p.value_lower LIKE ? ESCAPE '\\')"
+                )
+                parameters.extend((key_lower, pattern))
+
+        for tag in parsed.tags:
+            tag_lower = tag.casefold()
+            prefix_pattern = f"{_escape_like(tag_lower)}/%"
+            clauses.append(
+                "EXISTS (SELECT 1 FROM note_tags t "
+                "WHERE t.source_key = n.path_key "
+                "AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))"
+            )
+            parameters.extend((tag_lower, prefix_pattern))
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
+            candidate_rows = connection.execute(
+                f"""
+                SELECT n.path_key, n.path
+                FROM notes n
+                {where_sql}
+                ORDER BY n.path COLLATE NOCASE, n.path
+                """,
+                parameters,
+            ).fetchall()
+            malformed_rows = connection.execute(
+                """
+                SELECT path, frontmatter_error
+                FROM notes
+                WHERE frontmatter_error IS NOT NULL
+                ORDER BY path COLLATE NOCASE, path
+                """
+            ).fetchall()
+
+            if not self._ready():
+                return self._empty_metadata_query(ready=False)
+
+            visible_paths: dict[str, bool] = {}
+            existing_paths: dict[str, bool] = {}
+
+            def is_visible_existing(path: str) -> bool:
+                if path not in visible_paths:
+                    visible_paths[path] = not self._hidden(path, is_directory=False)
+                if not visible_paths[path]:
+                    return False
+                if path not in existing_paths:
+                    existing_paths[path] = self._note_exists(path)
+                return existing_paths[path]
+
+            visible_matches = [
+                (row["path_key"], row["path"])
+                for row in candidate_rows
+                if is_visible_existing(row["path"])
+            ]
+            malformed_notes: list[MetadataMalformedNote] = [
+                {"path": row["path"], "error": row["frontmatter_error"]}
+                for row in malformed_rows
+                if is_visible_existing(row["path"])
+            ]
+
+            total = len(visible_matches)
+            truncated = total > limit
+            page = visible_matches[:limit]
+            properties_by_source: dict[str, list[MetadataPropertyItem]] = {}
+            tags_by_source: dict[str, list[str]] = {}
+
+            if page:
+                page_keys = [source_key for source_key, _ in page]
+                for start in range(0, len(page_keys), 500):
+                    chunk = page_keys[start : start + 500]
+                    placeholders = ",".join("?" for _ in chunk)
+                    prop_rows = connection.execute(
+                        f"""
+                        SELECT source_key, prop_key, value_text, value_type
+                        FROM note_properties
+                        WHERE source_key IN ({placeholders})
+                        ORDER BY rowid
+                        """,
+                        chunk,
+                    ).fetchall()
+                    for row in prop_rows:
+                        properties_by_source.setdefault(row["source_key"], []).append(
+                            {
+                                "key": row["prop_key"],
+                                "value": row["value_text"],
+                                "type": row["value_type"],
+                            }
+                        )
+                    tag_rows = connection.execute(
+                        f"""
+                        SELECT source_key, tag
+                        FROM note_tags
+                        WHERE source_key IN ({placeholders})
+                        ORDER BY tag COLLATE NOCASE, tag
+                        """,
+                        chunk,
+                    ).fetchall()
+                    for row in tag_rows:
+                        tags_by_source.setdefault(row["source_key"], []).append(
+                            row["tag"]
+                        )
+            connection.rollback()
+
+        if not self._ready():
+            return self._empty_metadata_query(ready=False)
+
+        results: list[MetadataNoteMatch] = [
+            {
+                "path": path,
+                "properties": properties_by_source.get(source_key, []),
+                "tags": tags_by_source.get(source_key, []),
+            }
+            for source_key, path in page
+        ]
+        return {
+            "ready": True,
+            "results": results,
+            "total": total,
+            "truncated": truncated,
+            "error": None,
+            "malformed_notes": malformed_notes,
+        }
+
+    def metadata_facets(self) -> MetadataFacetsResult:
+        """Return distinct visible property key and tag counts across indexed notes."""
+        if not self._ready():
+            return {
+                "ready": False,
+                "property_keys": [],
+                "tags": [],
+                "malformed_notes": [],
+            }
+
+        with closing(self._connect()) as connection:
+            prop_rows = connection.execute(
+                """
+                SELECT source_key, source, prop_key, prop_key_lower
+                FROM note_properties
+                ORDER BY prop_key COLLATE NOCASE, prop_key
+                """
+            ).fetchall()
+            tag_rows = connection.execute(
+                """
+                SELECT source_key, source, tag, tag_lower
+                FROM note_tags
+                ORDER BY tag COLLATE NOCASE, tag
+                """
+            ).fetchall()
+            malformed_rows = connection.execute(
+                """
+                SELECT path, frontmatter_error
+                FROM notes
+                WHERE frontmatter_error IS NOT NULL
+                ORDER BY path COLLATE NOCASE, path
+                """
+            ).fetchall()
+
+        if not self._ready():
+            return {
+                "ready": False,
+                "property_keys": [],
+                "tags": [],
+                "malformed_notes": [],
+            }
+
+        visible_paths: dict[str, bool] = {}
+        existing_paths: dict[str, bool] = {}
+
+        def is_visible_existing(path: str) -> bool:
+            if path not in visible_paths:
+                visible_paths[path] = not self._hidden(path, is_directory=False)
+            if not visible_paths[path]:
+                return False
+            if path not in existing_paths:
+                existing_paths[path] = self._note_exists(path)
+            return existing_paths[path]
+
+        key_sources: dict[str, set[str]] = {}
+        key_labels: dict[str, str] = {}
+        for row in prop_rows:
+            if not is_visible_existing(row["source"]):
+                continue
+            key_lower = row["prop_key_lower"]
+            key_labels.setdefault(key_lower, row["prop_key"])
+            key_sources.setdefault(key_lower, set()).add(row["source_key"])
+
+        tag_sources: dict[str, set[str]] = {}
+        tag_labels: dict[str, str] = {}
+        for row in tag_rows:
+            if not is_visible_existing(row["source"]):
+                continue
+            tag_lower = row["tag_lower"]
+            tag_labels.setdefault(tag_lower, row["tag"])
+            tag_sources.setdefault(tag_lower, set()).add(row["source_key"])
+
+        malformed_notes: list[MetadataMalformedNote] = [
+            {"path": row["path"], "error": row["frontmatter_error"]}
+            for row in malformed_rows
+            if is_visible_existing(row["path"])
+        ]
+
+        if not self._ready():
+            return {
+                "ready": False,
+                "property_keys": [],
+                "tags": [],
+                "malformed_notes": [],
+            }
+
+        property_keys: list[MetadataPropertyKeyFacet] = [
+            {"key": key_labels[key_lower], "count": len(sources)}
+            for key_lower, sources in sorted(
+                key_sources.items(),
+                key=lambda item: (
+                    -len(item[1]),
+                    key_labels[item[0]].casefold(),
+                    key_labels[item[0]],
+                ),
+            )
+        ]
+        tags: list[MetadataTagFacet] = [
+            {"tag": tag_labels[tag_lower], "count": len(sources)}
+            for tag_lower, sources in sorted(
+                tag_sources.items(),
+                key=lambda item: (
+                    -len(item[1]),
+                    tag_labels[item[0]].casefold(),
+                    tag_labels[item[0]],
+                ),
+            )
+        ]
+        return {
+            "ready": True,
+            "property_keys": property_keys,
+            "tags": tags,
+            "malformed_notes": malformed_notes,
+        }
+
     def _enqueue(self, task: _Task) -> None:
         with self._condition:
             if self._closed:
@@ -431,8 +834,7 @@ class WorkspaceIndex:
         try:
             connection.execute("BEGIN IMMEDIATE")
             if rebuild:
-                connection.execute("DELETE FROM links")
-                connection.execute("DELETE FROM notes")
+                self._clear_all_tables(connection)
             seen: set[str] = set()
             for index, (relative, path) in enumerate(paths, start=1):
                 if self._is_closed():
@@ -473,8 +875,7 @@ class WorkspaceIndex:
         try:
             connection.execute("BEGIN IMMEDIATE")
             if relative == ".":
-                connection.execute("DELETE FROM links")
-                connection.execute("DELETE FROM notes")
+                self._clear_all_tables(connection)
             elif is_directory or not exists:
                 self._delete_subtree(connection, relative)
             elif not paths:
@@ -593,29 +994,97 @@ class WorkspaceIndex:
         ):
             connection.execute(
                 """
-                UPDATE notes SET path = ?, size_bytes = ?, modified_ns = ?
+                UPDATE notes SET size_bytes = ?, modified_ns = ?
                 WHERE path_key = ?
                 """,
-                (relative, len(raw), info.st_mtime_ns, path_key),
-            )
-            connection.execute(
-                "UPDATE links SET source = ? WHERE source_key = ?",
-                (relative, path_key),
+                (len(raw), info.st_mtime_ns, path_key),
             )
             return
 
         self._delete_note(connection, path_key)
-        connection.execute(
-            """
-            INSERT INTO notes (path_key, path, version, size_bytes, modified_ns)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (path_key, relative, version, len(raw), info.st_mtime_ns),
-        )
         try:
             content = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
+            connection.execute(
+                """
+                INSERT INTO notes (
+                    path_key, path, version, size_bytes, modified_ns, frontmatter_error
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (path_key, relative, version, len(raw), info.st_mtime_ns, None),
+            )
             return
+
+        split = split_frontmatter(content)
+        if split is not None:
+            frontmatter = extract_frontmatter_metadata(split.inner_yaml)
+            frontmatter_error = frontmatter.error
+            properties = frontmatter.properties
+            frontmatter_tags = frontmatter.tags
+            body = content[split.body_start_char :]
+        else:
+            frontmatter_error = None
+            properties = ()
+            frontmatter_tags = ()
+            body = content
+
+        merged_tags: list[str] = []
+        seen_tags: set[str] = set()
+        for tag in (*frontmatter_tags, *extract_markdown_tags(body)):
+            tag_lower = tag.casefold()
+            if tag_lower in seen_tags:
+                continue
+            seen_tags.add(tag_lower)
+            merged_tags.append(tag)
+
+        connection.execute(
+            """
+            INSERT INTO notes (
+                path_key, path, version, size_bytes, modified_ns, frontmatter_error
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                path_key,
+                relative,
+                version,
+                len(raw),
+                info.st_mtime_ns,
+                frontmatter_error,
+            ),
+        )
+        if properties:
+            connection.executemany(
+                """
+                INSERT INTO note_properties (
+                    source_key, source, prop_key, prop_key_lower,
+                    value_text, value_lower, value_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        path_key,
+                        relative,
+                        prop.key,
+                        prop.key.casefold(),
+                        prop.value_text,
+                        prop.value_text.casefold(),
+                        prop.value_type,
+                    )
+                    for prop in properties
+                ],
+            )
+        if merged_tags:
+            connection.executemany(
+                """
+                INSERT INTO note_tags (source_key, source, tag, tag_lower)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (path_key, relative, tag, tag.casefold())
+                    for tag in merged_tags
+                ],
+            )
+
         links = self._extract_links(content)
         if not links:
             return
@@ -758,8 +1227,19 @@ class WorkspaceIndex:
         utf16_units = len(prefix.encode("utf-16-le")) // 2
         return line_index + 1, utf16_units + 1
 
+    @staticmethod
+    def _clear_all_tables(connection: sqlite3.Connection) -> None:
+        connection.execute("DELETE FROM links")
+        connection.execute("DELETE FROM note_properties")
+        connection.execute("DELETE FROM note_tags")
+        connection.execute("DELETE FROM notes")
+
     def _delete_note(self, connection: sqlite3.Connection, path_key: str) -> None:
         connection.execute("DELETE FROM links WHERE source_key = ?", (path_key,))
+        connection.execute(
+            "DELETE FROM note_properties WHERE source_key = ?", (path_key,)
+        )
+        connection.execute("DELETE FROM note_tags WHERE source_key = ?", (path_key,))
         connection.execute("DELETE FROM notes WHERE path_key = ?", (path_key,))
 
     def _delete_subtree(self, connection: sqlite3.Connection, relative: str) -> None:
@@ -830,6 +1310,17 @@ class WorkspaceIndex:
     def _is_closed(self) -> bool:
         with self._condition:
             return self._closed
+
+    @staticmethod
+    def _empty_metadata_query(*, ready: bool) -> MetadataQueryResult:
+        return {
+            "ready": ready,
+            "results": [],
+            "total": 0,
+            "truncated": False,
+            "error": None,
+            "malformed_notes": [],
+        }
 
     @staticmethod
     def _result_from_row(row: sqlite3.Row, *, resolved: bool) -> LinkResult:

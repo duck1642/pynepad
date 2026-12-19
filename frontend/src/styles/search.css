@@ -218,6 +218,173 @@
   opacity: 1;
 }
 
+.cmd-search-replace-bar {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.cmd-replace-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-sheet);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.cmd-replace-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.cmd-replace-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cmd-replace-btn-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.cmd-replace-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 28%, var(--bg-sheet));
+}
+
+.cmd-replace-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cmd-replace-warning {
+  margin: 0 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--bg-elevated));
+  border-radius: var(--radius-row);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
+  color: var(--ink);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cmd-replace-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.cmd-replace-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmd-replace-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cmd-replace-file {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-row);
+  background: var(--bg-app);
+  overflow: hidden;
+}
+
+.cmd-replace-file-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: 0.7857rem;
+  color: var(--ink);
+}
+
+.cmd-replace-file-header:hover {
+  background: var(--bg-hover);
+}
+
+.cmd-replace-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-replace-file-count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 0.7143rem;
+  color: var(--ink-muted);
+}
+
+.cmd-replace-diff {
+  border-top: 1px solid var(--border);
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.7143rem;
+}
+
+.cmd-replace-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.cmd-replace-line-num {
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.cmd-replace-line-changes {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmd-replace-before,
+.cmd-replace-after {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.cmd-replace-before {
+  color: color-mix(in srgb, var(--error) 88%, var(--ink));
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+.cmd-replace-after {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .cmd-search-body {
   flex: 1 1 auto;
   max-height: min(60vh, 420px);

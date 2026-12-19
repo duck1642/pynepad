@@ -11,6 +11,8 @@
     MetadataFacetsResult,
     MetadataMalformedNote,
     MetadataNoteMatch,
+    ReplacePreviewResponse,
+    ReplaceTarget,
     SearchSnapshot,
   } from './sharedTypes'
 
@@ -21,6 +23,7 @@
     moving = false,
     fileIconFor,
     getDirtySnapshots,
+    onFilesReplaced,
     onOpenFile,
     onRevealFolder,
     onDeleteEntry,
@@ -33,6 +36,7 @@
     moving?: boolean
     fileIconFor: (name: string) => FileIconId
     getDirtySnapshots?: () => SearchSnapshot[]
+    onFilesReplaced?: (paths: string[]) => void
     onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
     onRevealFolder: (path: string) => Promise<boolean>
     onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
@@ -53,6 +57,25 @@
   let extensionFilter = $state('')
   let filtersOpen = $state(false)
   let hasActiveContentFilters = $derived(Boolean(pathFilter.trim() || extensionFilter.trim()))
+  let replaceOpen = $state(false)
+  let replaceQuery = $state('')
+  let replaceLoading = $state(false)
+  let replaceApplying = $state(false)
+  let replacePreview = $state<ReplacePreviewResponse | null>(null)
+  let replaceSelected = $state<Record<string, boolean>>({})
+  let replaceStatus = $state('')
+  let replaceError = $state(false)
+  let replaceToken = 0
+  let selectedReplaceTargets = $derived<ReplaceTarget[]>(
+    (replacePreview?.files ?? [])
+      .filter((file) => replaceSelected[file.path])
+      .map((file) => ({ path: file.path, version: file.version })),
+  )
+  let selectedReplaceMatchCount = $derived(
+    (replacePreview?.files ?? [])
+      .filter((file) => replaceSelected[file.path])
+      .reduce((sum, file) => sum + file.match_count, 0),
+  )
   let searchResults = $state<{ path: string; is_directory: boolean }[]>([])
   let contentResults = $state<ContentSearchHit[]>([])
   let searchStatus = $state('')
@@ -166,6 +189,9 @@
       pathFilter = ''
       extensionFilter = ''
       filtersOpen = false
+      resetReplaceState()
+      replaceOpen = false
+      replaceQuery = ''
       searchResults = []
       contentResults = []
       searchStatus = ''
@@ -372,6 +398,146 @@
     searchInput?.focus()
   }
 
+  function parseExtensionFilter(): string[] | null {
+    const parsed = extensionFilter
+      .split(/[\s,]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+    return parsed.length > 0 ? parsed : null
+  }
+
+  function resetReplaceState() {
+    replaceToken += 1
+    replaceLoading = false
+    replaceApplying = false
+    replacePreview = null
+    replaceSelected = {}
+    replaceStatus = ''
+    replaceError = false
+  }
+
+  function clearReplacePreview() {
+    if (replacePreview || replaceStatus || replaceLoading) {
+      replaceToken += 1
+      replaceLoading = false
+      replacePreview = null
+      replaceSelected = {}
+      replaceStatus = ''
+      replaceError = false
+    }
+  }
+
+  function toggleReplace() {
+    replaceOpen = !replaceOpen
+    dropdownOpen = true
+    if (!replaceOpen) {
+      resetReplaceState()
+    }
+  }
+
+  async function runReplacePreview() {
+    const id = workspaceId
+    const query = treeQuery
+    if (!id || searchMode !== 'content' || !query || replaceApplying) return
+    const previewApi = window.pywebview?.api?.preview_workspace_replace
+    if (!previewApi) {
+      replaceError = true
+      replaceStatus = 'Workspace replace is unavailable.'
+      return
+    }
+    const token = ++replaceToken
+    replaceLoading = true
+    replacePreview = null
+    replaceSelected = {}
+    replaceStatus = ''
+    replaceError = false
+    const activeCaseMode = caseMode
+    const activeRegexMode = regexMode
+    const activePathFilter = pathFilter.trim() || null
+    const activeExtensions = parseExtensionFilter()
+    const dirtyPaths = (getDirtySnapshots?.() ?? []).map((snapshot) => snapshot.path)
+    try {
+      const result = await previewApi(
+        id,
+        query,
+        replaceQuery,
+        activeCaseMode,
+        activePathFilter,
+        activeExtensions,
+        activeRegexMode,
+        dirtyPaths,
+      )
+      if (token !== replaceToken || id !== workspaceId || searchMode !== 'content') return
+      replacePreview = result
+      if (result.error) {
+        replaceError = true
+        replaceStatus = result.error
+        return
+      }
+      const initialSelection: Record<string, boolean> = {}
+      for (const file of result.files) initialSelection[file.path] = true
+      replaceSelected = initialSelection
+      if (result.files.length === 0) {
+        replaceStatus = 'No matches to replace.'
+      } else if (result.truncated) {
+        replaceStatus = 'Showing the first 500 matching files.'
+      }
+    } catch (error) {
+      if (token === replaceToken && id === workspaceId) {
+        replaceError = true
+        replaceStatus = 'Replace preview failed.'
+      }
+      console.error(error)
+    } finally {
+      if (token === replaceToken) replaceLoading = false
+    }
+  }
+
+  async function applyReplacePreview() {
+    const id = workspaceId
+    const query = treeQuery
+    const targets = selectedReplaceTargets
+    if (!id || !replacePreview || targets.length === 0 || replaceApplying) return
+    const applyApi = window.pywebview?.api?.apply_workspace_replace
+    if (!applyApi) {
+      replaceError = true
+      replaceStatus = 'Workspace replace is unavailable.'
+      return
+    }
+    const token = ++replaceToken
+    replaceApplying = true
+    replaceError = false
+    replaceStatus = 'Applying replacements...'
+    try {
+      const result = await applyApi(id, query, replaceQuery, targets, caseMode, regexMode)
+      if (token !== replaceToken || id !== workspaceId) return
+      replacePreview = null
+      replaceSelected = {}
+      if (result.updated.length > 0) {
+        onFilesReplaced?.(result.updated)
+      }
+      if (result.failures.length > 0) {
+        replaceError = true
+        const firstError = result.failures[0]
+        replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} failed (${firstError.path}: ${firstError.error}).`
+      } else {
+        replaceError = false
+        replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
+      }
+      if (searchMode === 'content' && treeQuery.length > 0) {
+        searchFiles()
+      }
+    } catch (error) {
+      if (token === replaceToken && id === workspaceId) {
+        replaceError = true
+        replaceStatus = 'Replace failed.'
+      }
+      console.error(error)
+    } finally {
+      if (token === replaceToken) replaceApplying = false
+    }
+  }
+
   function searchFiles() {
     if (searchMode === 'metadata') {
       runMetadataSearch(false)
@@ -384,11 +550,7 @@
     const activeCaseMode = caseMode
     const activeRegexMode = regexMode
     const activePathFilter = pathFilter.trim() || null
-    const parsedExtensions = extensionFilter
-      .split(/[\s,]+/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-    const activeExtensions = parsedExtensions.length > 0 ? parsedExtensions : null
+    const activeExtensions = parseExtensionFilter()
     const query = mode === 'content' ? treeQuery : treeQuery.trim()
     searchResults = []
     contentResults = []
@@ -446,6 +608,7 @@
     const previousMode = searchMode
     searchMode = nextMode
     dropdownOpen = true
+    clearReplacePreview()
     if (previousMode === 'metadata') {
       resetMetadataState()
     }
@@ -469,6 +632,7 @@
   function toggleCaseMode() {
     caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
     dropdownOpen = true
+    clearReplacePreview()
     if (searchMode === 'content' && treeQuery.length > 0) {
       searchFiles()
     }
@@ -477,6 +641,7 @@
   function toggleRegexMode() {
     regexMode = !regexMode
     dropdownOpen = true
+    clearReplacePreview()
     if (searchMode === 'content' && treeQuery.length > 0) {
       searchFiles()
     }
@@ -489,6 +654,7 @@
 
   function handleContentFilterInput() {
     dropdownOpen = true
+    clearReplacePreview()
     if (searchMode === 'content' && treeQuery.length > 0) {
       searchFiles()
     }
@@ -605,6 +771,7 @@
       onfocus={openDropdown}
       oninput={() => {
         if (!dropdownOpen) openDropdown()
+        clearReplacePreview()
         searchFiles()
       }}
     />
@@ -661,10 +828,43 @@
               aria-pressed={filtersOpen || hasActiveContentFilters}
               onclick={toggleFilters}
             ><Icon name="sort" size={12} /></button>
+            <button
+              type="button"
+              class="search-case-button"
+              aria-label="Find and replace"
+              title="Find and replace"
+              aria-pressed={replaceOpen}
+              onclick={toggleReplace}
+            ><Icon name="pencil" size={12} /></button>
           {/if}
           <kbd class="cmd-search-esc" aria-hidden="true">ESC</kbd>
         </div>
       </div>
+
+      {#if searchMode === 'content' && replaceOpen}
+        <div class="cmd-search-replace-bar" role="group" aria-label="Workspace replace">
+          <input
+            type="text"
+            class="cmd-search-filter-input"
+            aria-label="Replace with"
+            placeholder="Replace with..."
+            bind:value={replaceQuery}
+            oninput={clearReplacePreview}
+            onkeydown={(event) => {
+              if (event.key === 'Enter' && treeQuery && !replaceLoading && !replaceApplying) {
+                event.preventDefault()
+                void runReplacePreview()
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="cmd-replace-btn"
+            disabled={!treeQuery || replaceLoading || replaceApplying}
+            onclick={() => void runReplacePreview()}
+          >{replaceLoading ? 'Previewing...' : 'Preview'}</button>
+        </div>
+      {/if}
 
       {#if searchMode === 'content' && (filtersOpen || hasActiveContentFilters)}
         <div class="cmd-search-filters" role="group" aria-label="Content search filters">
@@ -688,7 +888,64 @@
       {/if}
 
       <div class="cmd-search-body search-results">
-        {#if searchMode === 'metadata'}
+        {#if searchMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
+          <div class="cmd-replace-panel">
+            {#if replaceStatus}
+              <p class={replaceError ? 'cmd-search-alert' : 'cmd-search-status'} role={replaceError ? 'alert' : 'status'}>{replaceStatus}</p>
+            {/if}
+            {#if replacePreview && !replacePreview.error}
+              {#if replacePreview.skipped_dirty.length > 0}
+                <p class="cmd-replace-warning" role="note">
+                  Skipped unsaved file(s): {replacePreview.skipped_dirty.join(', ')}
+                </p>
+              {/if}
+              {#if replacePreview.files.length > 0}
+                <div class="cmd-replace-summary">
+                  <span>{selectedReplaceMatchCount} {selectedReplaceMatchCount === 1 ? 'match' : 'matches'} in {selectedReplaceTargets.length} {selectedReplaceTargets.length === 1 ? 'file' : 'files'}</span>
+                  <div class="cmd-replace-actions">
+                    <button
+                      type="button"
+                      class="cmd-replace-btn cmd-replace-btn-primary"
+                      disabled={selectedReplaceTargets.length === 0 || replaceApplying}
+                      onclick={() => void applyReplacePreview()}
+                    >{replaceApplying ? 'Replacing...' : 'Replace all'}</button>
+                    <button
+                      type="button"
+                      class="cmd-replace-btn"
+                      disabled={replaceApplying}
+                      onclick={resetReplaceState}
+                    >Cancel</button>
+                  </div>
+                </div>
+                <div class="cmd-replace-files">
+                  {#each replacePreview.files as file (file.path)}
+                    <div class="cmd-replace-file">
+                      <label class="cmd-replace-file-header">
+                        <input type="checkbox" bind:checked={replaceSelected[file.path]} disabled={replaceApplying} />
+                        <Icon name={fileIconFor(file.path)} size={13} class={`file-icon-${fileIconFor(file.path)}`} />
+                        <span class="cmd-replace-file-path">{file.path}</span>
+                        <span class="cmd-replace-file-count">{file.match_count}</span>
+                      </label>
+                      {#if file.previews.length > 0}
+                        <div class="cmd-replace-diff">
+                          {#each file.previews as preview (`${file.path}:${preview.line}`)}
+                            <div class="cmd-replace-line">
+                              <span class="cmd-replace-line-num">L{preview.line}</span>
+                              <div class="cmd-replace-line-changes">
+                                <div class="cmd-replace-before">- {preview.before}</div>
+                                <div class="cmd-replace-after">+ {preview.after}</div>
+                              </div>
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          </div>
+        {:else if searchMode === 'metadata'}
           {#if treeQuery.trim() === ''}
             {#if metadataError}
               <p class="cmd-search-alert" role="alert">{metadataError}</p>

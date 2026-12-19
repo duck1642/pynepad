@@ -1,0 +1,136 @@
+"""Tests for workspace-wide find-and-replace preview and version-checked apply."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from backend.modules.notes import UTF8_BOM
+from backend.services.content_replace import apply_replace, preview_replace
+from backend.services.workspace_ignore import WorkspaceIgnore
+
+
+class ContentReplaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        (self.root / "docs").mkdir()
+        (self.root / ".acornwiki").mkdir()
+
+    def tearDown(self) -> None:
+        self._temp.cleanup()
+
+    def test_literal_preview_and_apply_preserves_bom_and_crlf(self) -> None:
+        note = self.root / "note.md"
+        note.write_bytes(UTF8_BOM + b"# Title\r\nhello world\r\nhello \\1\r\n")
+        py_file = self.root / "helper.py"
+        py_file.write_bytes(b"value = 'hello'\n")
+
+        preview = preview_replace(self.root, "hello", r"hi \1")
+        self.assertIsNone(preview["error"])
+        self.assertEqual(preview["total_matches"], 3)
+        self.assertEqual([f["path"] for f in preview["files"]], ["helper.py", "note.md"])
+        self.assertEqual(preview["files"][1]["previews"][0]["before"], "hello world")
+        self.assertEqual(preview["files"][1]["previews"][0]["after"], r"hi \1 world")
+
+        targets = [{"path": f["path"], "version": f["version"]} for f in preview["files"]]
+        result = apply_replace(self.root, "hello", r"hi \1", targets)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(result["updated"], ["helper.py", "note.md"])
+        self.assertEqual(result["total_replacements"], 3)
+        self.assertEqual(
+            note.read_bytes(),
+            UTF8_BOM + b"# Title\r\nhi \\1 world\r\nhi \\1 \\1\r\n",
+        )
+        self.assertEqual(py_file.read_bytes(), b"value = 'hi \\1'\n")
+
+    def test_case_mode_filtering(self) -> None:
+        note = self.root / "case.md"
+        note.write_text("Alpha alpha ALPHA\n", encoding="utf-8")
+
+        ignore_preview = preview_replace(self.root, "alpha", "beta", case_mode="ignore_case")
+        self.assertEqual(ignore_preview["total_matches"], 3)
+
+        match_preview = preview_replace(self.root, "alpha", "beta", case_mode="match_case")
+        self.assertEqual(match_preview["total_matches"], 1)
+
+        targets = [{"path": f["path"], "version": f["version"]} for f in match_preview["files"]]
+        apply_replace(self.root, "alpha", "beta", targets, case_mode="match_case")
+        self.assertEqual(note.read_text(encoding="utf-8"), "Alpha beta ALPHA\n")
+
+    def test_regex_capture_groups_and_invalid_regex(self) -> None:
+        note = self.root / "regex.md"
+        note.write_text("item-123 and item-456\n", encoding="utf-8")
+
+        bad = preview_replace(self.root, "[unclosed", "x", regex=True)
+        self.assertIsNotNone(bad["error"])
+        self.assertEqual(bad["files"], [])
+
+        preview = preview_replace(self.root, r"item-(\d+)", r"id:\1", regex=True)
+        self.assertIsNone(preview["error"])
+        self.assertEqual(preview["total_matches"], 2)
+        self.assertEqual(preview["files"][0]["previews"][0]["after"], "id:123 and id:456")
+
+        bad_group = preview_replace(self.root, r"item-(\d+)", r"\9", regex=True)
+        self.assertIsNotNone(bad_group["error"])
+        self.assertEqual(bad_group["files"], [])
+
+        targets = [{"path": f["path"], "version": f["version"]} for f in preview["files"]]
+        result = apply_replace(self.root, r"item-(\d+)", r"id:\1", targets, regex=True)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(note.read_text(encoding="utf-8"), "id:123 and id:456\n")
+
+    def test_path_and_extension_filters(self) -> None:
+        (self.root / "docs" / "a.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "docs" / "b.py").write_text("needle\n", encoding="utf-8")
+        (self.root / "root.md").write_text("needle\n", encoding="utf-8")
+
+        preview = preview_replace(
+            self.root,
+            "needle",
+            "pin",
+            path_filter="docs/",
+            extensions=[".md"],
+        )
+        self.assertEqual([f["path"] for f in preview["files"]], ["docs/a.md"])
+
+    def test_dirty_paths_skipped(self) -> None:
+        (self.root / "clean.md").write_text("token\n", encoding="utf-8")
+        (self.root / "dirty.md").write_text("token\n", encoding="utf-8")
+
+        preview = preview_replace(self.root, "token", "new", dirty_paths=["dirty.md"])
+        self.assertEqual([f["path"] for f in preview["files"]], ["clean.md"])
+        self.assertEqual(preview["skipped_dirty"], ["dirty.md"])
+
+    def test_version_conflict_fails_only_changed_file(self) -> None:
+        first = self.root / "first.md"
+        second = self.root / "second.md"
+        first.write_text("old\n", encoding="utf-8")
+        second.write_text("old\n", encoding="utf-8")
+
+        preview = preview_replace(self.root, "old", "new")
+        targets = [{"path": f["path"], "version": f["version"]} for f in preview["files"]]
+
+        # Modify first.md externally after preview.
+        first.write_text("external edit old\n", encoding="utf-8")
+
+        result = apply_replace(self.root, "old", "new", targets)
+        self.assertEqual(result["updated"], ["second.md"])
+        self.assertEqual(len(result["failures"]), 1)
+        self.assertEqual(result["failures"][0]["path"], "first.md")
+        self.assertIn("changed on disk", result["failures"][0]["error"])
+        self.assertEqual(first.read_text(encoding="utf-8"), "external edit old\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "new\n")
+
+    def test_ignore_rules_and_internal_directory_excluded(self) -> None:
+        (self.root / ".acornwikiignore").write_text("secret.md\n", encoding="utf-8")
+        (self.root / "secret.md").write_text("token\n", encoding="utf-8")
+        (self.root / ".acornwiki" / "settings.json").write_text('{"k": "token"}\n', encoding="utf-8")
+        (self.root / "visible.md").write_text("token\n", encoding="utf-8")
+
+        ignore = WorkspaceIgnore(self.root)
+        preview = preview_replace(self.root, "token", "done", ignore=ignore)
+        self.assertEqual([f["path"] for f in preview["files"]], ["visible.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

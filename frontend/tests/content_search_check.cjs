@@ -68,6 +68,8 @@ async function maybeScreenshot(page, filename) {
       };
 
       window.contentSearchCalls = [];
+      window.replacePreviewCalls = [];
+      window.replaceApplyCalls = [];
       window.cancelSearchCalls = 0;
 
       window.pywebview = {
@@ -105,6 +107,31 @@ async function maybeScreenshot(page, filename) {
           }),
           cancel_workspace_content_search: async () => {
             window.cancelSearchCalls += 1;
+          },
+          preview_workspace_replace: async (_id, query, replacement, caseMode, pathFilter, extensions, regex, dirtyPaths) => {
+            window.replacePreviewCalls.push({ query, replacement, caseMode, pathFilter, extensions, regex, dirtyPaths });
+            return {
+              files: [
+                {
+                  path: 'alpha.md',
+                  version: 'v-alpha',
+                  match_count: 1,
+                  previews: [{ line: 3, before: '😀 target_marker here.', after: '😀 replaced_marker here.' }],
+                },
+              ],
+              total_matches: 1,
+              truncated: false,
+              skipped_dirty: dirtyPaths || [],
+              error: null,
+            };
+          },
+          apply_workspace_replace: async (_id, query, replacement, targets, caseMode, regex) => {
+            window.replaceApplyCalls.push({ query, replacement, targets, caseMode, regex });
+            return {
+              updated: targets.map((t) => t.path),
+              failures: [],
+              total_replacements: 1,
+            };
           },
           search_workspace_content: async (_id, query, caseMode, pathFilter, extensions, _limit, snapshots, regex) => {
             window.contentSearchCalls.push({ query, caseMode, pathFilter, extensions, snapshots, regex });
@@ -261,6 +288,20 @@ async function maybeScreenshot(page, filename) {
       && c.extensions[1] === '.py'
       && c.regex === true
     ));
+
+    // 9. Workspace find-and-replace preview skips dirty beta.md and applies version-checked target.
+    await dropdown.getByRole('button', { name: 'Find and replace', exact: true }).click();
+    await dropdown.getByLabel('Replace with', { exact: true }).fill('replaced_marker');
+    await dropdown.getByRole('button', { name: 'Preview', exact: true }).click();
+    await dropdown.locator('.cmd-replace-warning', { hasText: 'beta.md' }).waitFor();
+    await dropdown.locator('.cmd-replace-before', { hasText: 'target_marker' }).waitFor();
+    await dropdown.locator('.cmd-replace-after', { hasText: 'replaced_marker' }).waitFor();
+    const previewCall = await page.evaluate(() => window.replacePreviewCalls[0]);
+    assert.deepEqual(previewCall.dirtyPaths, ['beta.md']);
+    await dropdown.getByRole('button', { name: 'Replace all', exact: true }).click();
+    await dropdown.getByText('Replaced 1 match(es) in 1 file(s).', { exact: true }).waitFor();
+    const applyCall = await page.evaluate(() => window.replaceApplyCalls[0]);
+    assert.deepEqual(applyCall.targets, [{ path: 'alpha.md', version: 'v-alpha' }]);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless content search checks passed');

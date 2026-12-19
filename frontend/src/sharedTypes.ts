@@ -140,6 +140,43 @@ export type ContentSearchResponse = {
   error: string | null
 }
 
+export type ReplaceLinePreview = {
+  line: number
+  before: string
+  after: string
+}
+
+export type ReplaceFilePreview = {
+  path: string
+  version: string
+  match_count: number
+  previews: ReplaceLinePreview[]
+}
+
+export type ReplacePreviewResponse = {
+  files: ReplaceFilePreview[]
+  total_matches: number
+  truncated: boolean
+  skipped_dirty: string[]
+  error: string | null
+}
+
+export type ReplaceTarget = {
+  path: string
+  version: string
+}
+
+export type ReplaceFailure = {
+  path: string
+  error: string
+}
+
+export type ReplaceApplyResponse = {
+  updated: string[]
+  failures: ReplaceFailure[]
+  total_replacements: number
+}
+
 export type EditorLocation = {
   line: number
   column: number

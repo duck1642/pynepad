@@ -24,6 +24,9 @@
     NoteMode,
     PageWidthPreset,
     RecoveryDraft,
+    ReplaceApplyResponse,
+    ReplacePreviewResponse,
+    ReplaceTarget,
     SearchSnapshot,
     SupportedDeletionMode,
     SurfaceMode,
@@ -99,6 +102,24 @@
       regex?: boolean,
     ) => Promise<ContentSearchResponse>
     cancel_workspace_content_search?: (id: string) => Promise<void>
+    preview_workspace_replace?: (
+      id: string,
+      query: string,
+      replacement: string,
+      caseMode?: ContentSearchCaseMode,
+      pathFilter?: string | null,
+      extensions?: string[] | null,
+      regex?: boolean,
+      dirtyPaths?: string[],
+    ) => Promise<ReplacePreviewResponse>
+    apply_workspace_replace?: (
+      id: string,
+      query: string,
+      replacement: string,
+      targets: ReplaceTarget[],
+      caseMode?: ContentSearchCaseMode,
+      regex?: boolean,
+    ) => Promise<ReplaceApplyResponse>
     get_index_status?: (id: string) => Promise<IndexStatus>
     rebuild_backlink_index?: (id: string) => Promise<void>
     get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
@@ -2637,6 +2658,7 @@
         {moving}
         {fileIconFor}
         getDirtySnapshots={collectDirtySnapshots}
+        onFilesReplaced={() => void checkRegisteredNotes()}
         onOpen={closeOpenPopups}
         onOpenFile={(path, newTab, location) => openFile(path, undefined, { newTab, location })}
         onRevealFolder={revealFolder}

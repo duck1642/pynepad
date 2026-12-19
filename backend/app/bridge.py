@@ -42,6 +42,13 @@ from backend.modules.notes import (
     validate_note_scan,
     workspace_file_path,
 )
+from backend.services.content_replace import (
+    ReplaceApplyResponse,
+    ReplacePreviewResponse,
+    ReplaceTarget,
+    apply_replace,
+    preview_replace,
+)
 from backend.services.content_search import (
     SearchResponse,
     SearchSnapshot,
@@ -542,6 +549,61 @@ class Bridge:
             self._require_tree(workspace_id)
             self._content_search_cancel.set()
             self._active_content_search_generation = self._content_search_generation
+
+    def preview_workspace_replace(
+        self,
+        workspace_id: str,
+        query: str,
+        replacement: str,
+        case_mode: Literal["ignore_case", "match_case"] = "ignore_case",
+        path_filter: str | None = None,
+        extensions: list[str] | None = None,
+        regex: bool = False,
+        dirty_paths: list[str] | None = None,
+    ) -> ReplacePreviewResponse:
+        """Preview workspace-wide find-and-replace without modifying files."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+        return preview_replace(
+            tree.root,
+            query,
+            replacement,
+            case_mode=case_mode,
+            path_filter=path_filter,
+            extensions=extensions,
+            regex=regex,
+            dirty_paths=() if dirty_paths is None else dirty_paths,
+            ignore=tree.ignore,
+        )
+
+    def apply_workspace_replace(
+        self,
+        workspace_id: str,
+        query: str,
+        replacement: str,
+        targets: list[ReplaceTarget],
+        case_mode: Literal["ignore_case", "match_case"] = "ignore_case",
+        regex: bool = False,
+    ) -> ReplaceApplyResponse:
+        """Apply find-and-replace only to files matching their preview version."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            result = apply_replace(
+                tree.root,
+                query,
+                replacement,
+                targets,
+                case_mode=case_mode,
+                regex=regex,
+                ignore=tree.ignore,
+            )
+            for path in result["updated"]:
+                self._recheck_index(path)
+                target_path = tree.root / path
+                normalized = os.path.normcase(os.path.abspath(target_path))
+                if normalized in self._open_notes or normalized == self._active_note:
+                    self._note_changed(target_path)
+            return result
 
     def open_workspace(self, workspace_root: str) -> TreeSnapshot:
         if not isinstance(workspace_root, str) or not workspace_root.strip():

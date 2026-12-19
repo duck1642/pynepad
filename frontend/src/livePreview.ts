@@ -1650,6 +1650,16 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           return
         }
 
+        if (name === 'SetextHeading1' || name === 'SetextHeading2') {
+          const level = name === 'SetextHeading1' ? 1 : 2
+          const firstLine = Math.max(state.doc.lineAt(from).number, visibleFirstLine)
+          const lastLine = Math.min(state.doc.lineAt(to).number, visibleLastLine)
+          for (let n = firstLine; n <= lastLine; n++) {
+            ranges.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(state.doc.line(n).from))
+          }
+          return
+        }
+
         if (name === 'Blockquote') {
           const firstLine = Math.max(state.doc.lineAt(from).number, visibleFirstLine)
           const lastLine = Math.min(state.doc.lineAt(to).number, visibleLastLine)

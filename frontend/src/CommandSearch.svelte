@@ -1,0 +1,805 @@
+<script lang="ts">
+  import { onDestroy, tick, untrack } from 'svelte'
+  import Icon from './Icon.svelte'
+  import { isKnownExternalFile } from './fileActions'
+  import type { FileIconId } from './fileIcons'
+  import type { TreeContextTarget } from './FileTreePanel.svelte'
+  import type {
+    ContentSearchCaseMode,
+    ContentSearchHit,
+    EditorLocation,
+    MetadataFacetsResult,
+    MetadataMalformedNote,
+    MetadataNoteMatch,
+    SearchSnapshot,
+  } from './sharedTypes'
+
+  let {
+    workspaceId,
+    indexRevision = 0,
+    indexState,
+    moving = false,
+    fileIconFor,
+    getDirtySnapshots,
+    onOpenFile,
+    onRevealFolder,
+    onDeleteEntry,
+    onContextMenu,
+    onOpen,
+  }: {
+    workspaceId: string | null
+    indexRevision?: number
+    indexState?: 'scanning' | 'ready' | 'error'
+    moving?: boolean
+    fileIconFor: (name: string) => FileIconId
+    getDirtySnapshots?: () => SearchSnapshot[]
+    onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
+    onRevealFolder: (path: string) => Promise<boolean>
+    onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
+    onContextMenu: (target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) => void
+    onOpen?: () => void
+  } = $props()
+
+  const maxMetadataBadges = 6
+
+  let rootEl: HTMLDivElement | undefined = $state()
+  let searchInput: HTMLInputElement | undefined = $state()
+  let dropdownOpen = $state(false)
+  let treeQuery = $state('')
+  let searchMode = $state<'name' | 'content' | 'metadata'>('name')
+  let caseMode = $state<ContentSearchCaseMode>('ignore_case')
+  let searchResults = $state<{ path: string; is_directory: boolean }[]>([])
+  let contentResults = $state<ContentSearchHit[]>([])
+  let searchStatus = $state('')
+  let searchError = $state(false)
+  let searchToken = 0
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+  let metadataLoading = $state(false)
+  let metadataLoaded = $state(false)
+  let metadataQueryLoaded = $state(false)
+  let metadataReady = $state(true)
+  let metadataResults = $state<MetadataNoteMatch[]>([])
+  let metadataTotal = $state(0)
+  let metadataTruncated = $state(false)
+  let metadataError = $state<string | null>(null)
+  let metadataAwaitingValue = $state(false)
+  let metadataStale = false
+  let metadataFacets = $state<MetadataFacetsResult>({ ready: true, property_keys: [], tags: [], malformed_notes: [] })
+  let metadataMalformed = $state<MetadataMalformedNote[]>([])
+  let metadataToken = 0
+  let metadataTimer: ReturnType<typeof setTimeout> | undefined
+
+  let inputAriaLabel = $derived(
+    searchMode === 'content'
+      ? 'Search file content'
+      : searchMode === 'metadata'
+        ? 'Filter notes by metadata'
+        : 'Search files',
+  )
+  let inputPlaceholder = $derived(
+    searchMode === 'content'
+      ? 'Search in files...'
+      : searchMode === 'metadata'
+        ? 'status=pending #tag'
+        : 'Search files...',
+  )
+
+  export async function openAndFocus() {
+    if (!workspaceId || moving) return
+    openDropdown()
+    await tick()
+    searchInput?.focus()
+    searchInput?.select()
+  }
+
+  export function close(blurInside = false) {
+    closeDropdown(blurInside)
+  }
+
+  function openDropdown() {
+    if (!workspaceId || moving) return
+    const wasOpen = dropdownOpen
+    dropdownOpen = true
+    if (!wasOpen) onOpen?.()
+    if (searchMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
+      const query = treeQuery.trim()
+      if (query === '' ? (!metadataLoaded || metadataStale) : (!metadataQueryLoaded || metadataStale)) {
+        runMetadataSearch(true)
+      }
+    }
+  }
+
+  function closeDropdown(blurInside = false) {
+    dropdownOpen = false
+    if (blurInside && rootEl && document.activeElement instanceof HTMLElement && rootEl.contains(document.activeElement)) {
+      document.activeElement.blur()
+    }
+  }
+
+  onDestroy(() => {
+    clearTimeout(searchTimer)
+    searchToken += 1
+    clearTimeout(metadataTimer)
+    metadataToken += 1
+    if (workspaceId) {
+      void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
+    }
+  })
+
+  // Close the dropdown on outside pointer interactions, excluding fixed context menus opened from results.
+  $effect(() => {
+    if (!dropdownOpen) return
+    function handleOutsidePointerDown(event: PointerEvent) {
+      const target = event.target
+      if (target instanceof Node && rootEl?.contains(target)) return
+      if (target instanceof Element && target.closest('.context-menu')) return
+      dropdownOpen = false
+    }
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+    }
+  })
+
+  // Reset search and metadata state whenever the active workspace changes.
+  let lastWorkspaceId = untrack(() => workspaceId)
+  $effect(() => {
+    const nextWorkspaceId = workspaceId
+    if (nextWorkspaceId === lastWorkspaceId) return
+    const previousId = lastWorkspaceId
+    lastWorkspaceId = nextWorkspaceId
+    untrack(() => {
+      clearTimeout(searchTimer)
+      searchToken += 1
+      if (previousId) {
+        void window.pywebview?.api?.cancel_workspace_content_search?.(previousId)?.catch(() => {})
+      }
+      dropdownOpen = false
+      treeQuery = ''
+      searchResults = []
+      contentResults = []
+      searchStatus = ''
+      searchError = false
+      resetMetadataState()
+    })
+  })
+
+  // Refresh metadata only when the index is ready so scanning progress ticks do not churn backend calls.
+  let lastIndexWorkspaceId = untrack(() => workspaceId)
+  let lastIndexRevision = untrack(() => indexRevision)
+  let lastIndexState = untrack(() => indexState)
+  $effect(() => {
+    const currentWorkspaceId = workspaceId
+    const nextRevision = indexRevision
+    const nextState = indexState
+    const sameWorkspace = currentWorkspaceId === lastIndexWorkspaceId
+    const revisionChanged = nextRevision !== lastIndexRevision
+    const becameReady = nextState === 'ready' && lastIndexState !== 'ready'
+    const canRefresh = nextState === 'ready' || nextState === undefined
+    lastIndexWorkspaceId = currentWorkspaceId
+    lastIndexRevision = nextRevision
+    lastIndexState = nextState
+    if (!sameWorkspace || !canRefresh || (!revisionChanged && !becameReady)) return
+    untrack(() => {
+      if (searchMode !== 'metadata' || !currentWorkspaceId) return
+      if (!dropdownOpen) {
+        metadataStale = true
+        return
+      }
+      if (!metadataAwaitingValue) {
+        runMetadataSearch(true)
+      }
+    })
+  })
+
+  function resetMetadataState() {
+    clearTimeout(metadataTimer)
+    metadataTimer = undefined
+    metadataToken += 1
+    metadataLoading = false
+    metadataLoaded = false
+    metadataQueryLoaded = false
+    metadataReady = true
+    metadataResults = []
+    metadataTotal = 0
+    metadataTruncated = false
+    metadataError = null
+    metadataAwaitingValue = false
+    metadataStale = false
+    metadataFacets = { ready: true, property_keys: [], tags: [], malformed_notes: [] }
+    metadataMalformed = []
+  }
+
+  function noteBadges(match: MetadataNoteMatch): { props: { key: string; value: string }[]; tags: string[]; overflow: number } {
+    const propCap = Math.max(0, maxMetadataBadges - Math.min(match.tags.length, 3))
+    const props = match.properties.slice(0, propCap)
+    const tagCap = Math.max(0, maxMetadataBadges - props.length)
+    const tags = match.tags.slice(0, tagCap)
+    const overflow = (match.properties.length - props.length) + (match.tags.length - tags.length)
+    return { props, tags, overflow }
+  }
+
+  function runMetadataSearch(immediate = false) {
+    clearTimeout(metadataTimer)
+    metadataTimer = undefined
+    const token = ++metadataToken
+    const id = workspaceId
+    if (!id || searchMode !== 'metadata') return
+    const query = treeQuery.trim()
+    metadataError = null
+    metadataAwaitingValue = false
+    metadataStale = false
+    if (!query) {
+      metadataResults = []
+      metadataTotal = 0
+      metadataTruncated = false
+      metadataQueryLoaded = false
+      const facetsApi = window.pywebview?.api?.list_metadata_facets
+      if (!facetsApi) {
+        metadataLoading = false
+        metadataLoaded = true
+        metadataReady = true
+        metadataError = 'Metadata filter is unavailable.'
+        return
+      }
+      metadataLoading = true
+      void (async () => {
+        try {
+          const result = await facetsApi(id)
+          if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== '') return
+          metadataFacets = result
+          metadataReady = result.ready
+          metadataMalformed = result.malformed_notes ?? []
+          metadataError = null
+          metadataLoaded = true
+        } catch (error) {
+          if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== '') return
+          metadataReady = true
+          metadataLoaded = true
+          metadataError = 'Could not load metadata facets.'
+          console.error(error)
+        } finally {
+          if (token === metadataToken) metadataLoading = false
+        }
+      })()
+      return
+    }
+    const queryApi = window.pywebview?.api?.query_note_metadata
+    if (!queryApi) {
+      metadataLoading = false
+      metadataQueryLoaded = true
+      metadataReady = true
+      metadataResults = []
+      metadataTotal = 0
+      metadataTruncated = false
+      metadataMalformed = []
+      metadataError = 'Metadata filter is unavailable.'
+      return
+    }
+    metadataLoading = true
+    const execute = async () => {
+      try {
+        const result = await queryApi(id, query)
+        if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== query) return
+        metadataReady = result.ready
+        metadataResults = result.results ?? []
+        metadataTotal = result.total ?? metadataResults.length
+        metadataTruncated = Boolean(result.truncated)
+        metadataError = result.error ?? null
+        metadataMalformed = result.malformed_notes ?? []
+        metadataQueryLoaded = true
+      } catch (error) {
+        if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== query) return
+        metadataReady = true
+        metadataQueryLoaded = true
+        metadataResults = []
+        metadataTotal = 0
+        metadataTruncated = false
+        metadataError = 'Metadata search failed.'
+        console.error(error)
+      } finally {
+        if (token === metadataToken) metadataLoading = false
+      }
+    }
+    if (immediate) {
+      void execute()
+    } else {
+      metadataTimer = setTimeout(() => {
+        metadataTimer = undefined
+        void execute()
+      }, 120)
+    }
+  }
+
+  function formatMetadataPropertyKey(key: string): string {
+    if (/[\s:=~"']|^#/.test(key)) {
+      return `"${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+    }
+    return key
+  }
+
+  async function applyMetadataPropertyFacet(key: string) {
+    clearTimeout(metadataTimer)
+    metadataTimer = undefined
+    metadataToken += 1
+    metadataLoading = false
+    metadataQueryLoaded = false
+    metadataResults = []
+    metadataTotal = 0
+    metadataTruncated = false
+    metadataError = null
+    metadataAwaitingValue = true
+    const token = `${formatMetadataPropertyKey(key)}=`
+    const trimmed = treeQuery.trim()
+    treeQuery = trimmed ? `${trimmed} ${token}` : token
+    dropdownOpen = true
+    await tick()
+    if (searchInput) {
+      searchInput.focus()
+      const end = searchInput.value.length
+      searchInput.setSelectionRange(end, end)
+    }
+  }
+
+  async function applyMetadataTagFacet(tag: string) {
+    const token = `#${tag}`
+    const trimmed = treeQuery.trim()
+    if (metadataAwaitingValue && trimmed) {
+      treeQuery = `${token} ${trimmed}`
+      dropdownOpen = true
+      await tick()
+      if (searchInput) {
+        searchInput.focus()
+        const end = searchInput.value.length
+        searchInput.setSelectionRange(end, end)
+      }
+      return
+    }
+    treeQuery = trimmed ? `${trimmed} ${token}` : token
+    dropdownOpen = true
+    runMetadataSearch(true)
+    await tick()
+    searchInput?.focus()
+  }
+
+  function searchFiles() {
+    if (searchMode === 'metadata') {
+      runMetadataSearch(false)
+      return
+    }
+    clearTimeout(searchTimer)
+    const token = ++searchToken
+    const id = workspaceId
+    const mode = searchMode
+    const activeCaseMode = caseMode
+    const query = mode === 'content' ? treeQuery : treeQuery.trim()
+    searchResults = []
+    contentResults = []
+    searchError = false
+    if (id && (!query || mode !== 'content')) {
+      void window.pywebview?.api?.cancel_workspace_content_search?.(id)?.catch(() => {})
+    }
+    searchStatus = query ? 'Searching...' : ''
+    if (!id || !query) return
+    searchTimer = setTimeout(async () => {
+      try {
+        if (mode === 'name') {
+          const result = await window.pywebview?.api?.search_workspace(id, query)
+          if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'name') return
+          searchResults = result.items
+          searchStatus = result.error
+            ? 'Some folders could not be searched.'
+            : result.truncated
+              ? 'Showing the first 500 results.'
+              : result.items.length ? '' : 'No matches.'
+          return
+        }
+        const searchContentApi = window.pywebview?.api?.search_workspace_content
+        if (!searchContentApi) {
+          if (token === searchToken && id === workspaceId) {
+            searchError = true
+            searchStatus = 'Content search is unavailable.'
+          }
+          return
+        }
+        const snapshots = getDirtySnapshots?.() ?? []
+        const result = await searchContentApi(id, query, activeCaseMode, null, null, 500, snapshots)
+        if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'content' || result.cancelled) return
+        contentResults = result.results
+        if (result.error) {
+          searchError = true
+          searchStatus = result.error
+        } else if (result.truncated) {
+          searchStatus = 'Showing the first 500 matches.'
+        } else {
+          searchStatus = result.results.length ? '' : 'No matches.'
+        }
+      } catch (error) {
+        if (token === searchToken && id === workspaceId) {
+          searchError = true
+          searchStatus = 'Search failed.'
+        }
+        console.error(error)
+      }
+    }, 250)
+  }
+
+  function setSearchMode(nextMode: 'name' | 'content' | 'metadata') {
+    if (searchMode === nextMode) return
+    const previousMode = searchMode
+    searchMode = nextMode
+    dropdownOpen = true
+    if (previousMode === 'metadata') {
+      resetMetadataState()
+    }
+    if (nextMode === 'metadata') {
+      clearTimeout(searchTimer)
+      searchToken += 1
+      searchResults = []
+      contentResults = []
+      searchStatus = ''
+      searchError = false
+      if (workspaceId) {
+        void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
+      }
+      resetMetadataState()
+      runMetadataSearch(treeQuery.trim() === '')
+      return
+    }
+    searchFiles()
+  }
+
+  function toggleCaseMode() {
+    caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
+    dropdownOpen = true
+    if (searchMode === 'content' && treeQuery.length > 0) {
+      searchFiles()
+    }
+  }
+
+  async function openSearchResult(path: string, isDirectory: boolean, newTab = false, location?: EditorLocation) {
+    if (!isDirectory) {
+      closeDropdown(false)
+      await onOpenFile(path, newTab, location)
+      return
+    }
+    const id = workspaceId
+    const token = searchToken
+    if (!id) return
+    const revealed = await onRevealFolder(path)
+    if (token !== searchToken || id !== workspaceId) return
+    if (revealed) {
+      treeQuery = ''
+      searchFiles()
+      closeDropdown(false)
+    } else {
+      searchStatus = 'Could not open the folder.'
+    }
+  }
+
+  function keyboardContextCoords(el: HTMLElement): { x: number; y: number } {
+    const rect = el.getBoundingClientRect()
+    return { x: Math.round(rect.left + Math.min(rect.width / 2, 48)), y: Math.round(rect.bottom + 2) }
+  }
+
+  function isContextMenuShortcut(event: KeyboardEvent): boolean {
+    return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
+  }
+
+  function openMouseContext(event: MouseEvent, target: TreeContextTarget) {
+    event.preventDefault()
+    event.stopPropagation()
+    onContextMenu(target, event.clientX, event.clientY, event.currentTarget as HTMLElement)
+  }
+
+  function openKeyboardContext(event: KeyboardEvent, target: TreeContextTarget): boolean {
+    if (!isContextMenuShortcut(event)) return false
+    event.preventDefault()
+    event.stopPropagation()
+    const el = event.currentTarget as HTMLElement
+    const { x, y } = keyboardContextCoords(el)
+    onContextMenu(target, x, y, el)
+    return true
+  }
+
+  function handleEntryShortcut(event: KeyboardEvent, target: TreeContextTarget): boolean {
+    if (openKeyboardContext(event, target)) return true
+    if (
+      target.kind !== 'empty'
+      && event.key === 'Delete'
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.altKey
+      && !event.shiftKey
+      && !moving
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      void onDeleteEntry(target.path, target.kind === 'folder')
+      return true
+    }
+    return false
+  }
+
+  function handleRootKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && dropdownOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeDropdown(true)
+    }
+  }
+
+  function handleRootFocusout(event: FocusEvent) {
+    if (!dropdownOpen) return
+    const next = event.relatedTarget
+    if (!(next instanceof Node)) return
+    if (rootEl?.contains(next)) return
+    if (next instanceof Element && next.closest('.context-menu')) return
+    dropdownOpen = false
+  }
+
+  function handleTriggerClick(event: MouseEvent) {
+    if (!workspaceId || moving) return
+    openDropdown()
+    if (event.target !== searchInput) {
+      searchInput?.focus()
+    }
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="cmd-search" bind:this={rootEl} onkeydown={handleRootKeydown} onfocusout={handleRootFocusout}>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div
+    class="cmd-search-trigger"
+    class:open={dropdownOpen}
+    class:disabled={!workspaceId || moving}
+    onclick={handleTriggerClick}
+  >
+    <Icon name="search" size={14} class="cmd-search-icon" />
+    <input
+      class="cmd-search-input"
+      type="search"
+      bind:this={searchInput}
+      disabled={!workspaceId || moving}
+      aria-label={inputAriaLabel}
+      placeholder={inputPlaceholder}
+      bind:value={treeQuery}
+      onfocus={openDropdown}
+      oninput={() => {
+        if (!dropdownOpen) openDropdown()
+        searchFiles()
+      }}
+    />
+    <kbd class="cmd-search-kbd" aria-hidden="true">Ctrl+K</kbd>
+  </div>
+
+  {#if dropdownOpen && workspaceId && !moving}
+    <div class="cmd-search-dropdown" role="region" aria-label="Search results and filters">
+      <div class="cmd-search-header" role="group" aria-label="Search options">
+        <div class="search-mode-group" role="group" aria-label="Search scope">
+          <button
+            type="button"
+            class="search-mode-button"
+            aria-pressed={searchMode === 'name'}
+            onclick={() => setSearchMode('name')}
+          >Name</button>
+          <button
+            type="button"
+            class="search-mode-button"
+            aria-pressed={searchMode === 'content'}
+            onclick={() => setSearchMode('content')}
+          >Content</button>
+          <button
+            type="button"
+            class="search-mode-button"
+            aria-pressed={searchMode === 'metadata'}
+            onclick={() => setSearchMode('metadata')}
+          >Metadata</button>
+        </div>
+        <div class="cmd-search-header-actions">
+          {#if searchMode === 'content'}
+            <button
+              type="button"
+              class="search-case-button"
+              aria-label="Match case"
+              title="Match case"
+              aria-pressed={caseMode === 'match_case'}
+              onclick={toggleCaseMode}
+            >Aa</button>
+          {/if}
+          <kbd class="cmd-search-esc" aria-hidden="true">ESC</kbd>
+        </div>
+      </div>
+
+      <div class="cmd-search-body search-results">
+        {#if searchMode === 'metadata'}
+          {#if treeQuery.trim() === ''}
+            {#if metadataError}
+              <p class="cmd-search-alert" role="alert">{metadataError}</p>
+            {:else if !metadataReady || (metadataLoading && !metadataLoaded && indexState === 'scanning')}
+              <p class="cmd-search-status" role="status">Indexing workspace...</p>
+            {:else if metadataLoading && !metadataLoaded}
+              <p class="cmd-search-status" role="status">Loading metadata...</p>
+            {:else if metadataFacets.tags.length === 0 && metadataFacets.property_keys.length === 0 && metadataMalformed.length === 0}
+              <p class="cmd-search-status" role="status">No tags or frontmatter properties indexed yet.</p>
+            {:else}
+              {#if metadataFacets.tags.length > 0 || metadataFacets.property_keys.length > 0}
+                <div class="metadata-facets">
+                  {#if metadataFacets.tags.length > 0}
+                    <div class="metadata-facet-group">
+                      <h3 class="metadata-facet-title">Tags</h3>
+                      <div class="metadata-facet-list">
+                        {#each metadataFacets.tags as item (item.tag)}
+                          <button
+                            type="button"
+                            class="metadata-chip"
+                            title={`Filter by #${item.tag}`}
+                            onclick={() => applyMetadataTagFacet(item.tag)}
+                          >
+                            <span class="metadata-chip-label">#{item.tag}</span>
+                            <span class="metadata-chip-count">{item.count}</span>
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                  {#if metadataFacets.property_keys.length > 0}
+                    <div class="metadata-facet-group">
+                      <h3 class="metadata-facet-title">Properties</h3>
+                      <div class="metadata-facet-list">
+                        {#each metadataFacets.property_keys as item (item.key)}
+                          <button
+                            type="button"
+                            class="metadata-chip"
+                            title={`Filter by ${item.key}=`}
+                            onclick={() => applyMetadataPropertyFacet(item.key)}
+                          >
+                            <span class="metadata-chip-label">{item.key}=</span>
+                            <span class="metadata-chip-count">{item.count}</span>
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+              {#if metadataMalformed.length > 0}
+                <section class="metadata-malformed" aria-label="Malformed frontmatter">
+                  <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
+                  {#each metadataMalformed as item (item.path)}
+                    <button
+                      type="button"
+                      class="metadata-malformed-item"
+                      title={item.error}
+                      onclick={(event) => openSearchResult(item.path, false, event.ctrlKey || event.metaKey)}
+                      onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) event.preventDefault() }}
+                      onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) { event.preventDefault(); void openSearchResult(item.path, false, true) } }}
+                      oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: item.path })}
+                      onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: item.path })}
+                    >
+                      <Icon name={fileIconFor(item.path)} size={14} class={`file-icon-${fileIconFor(item.path)}`} />
+                      <span>{item.path}</span>
+                    </button>
+                  {/each}
+                </section>
+              {/if}
+            {/if}
+          {:else}
+            {#if metadataError}
+              <p class="cmd-search-alert" role="alert">{metadataError}</p>
+            {:else if !metadataReady}
+              <p class="cmd-search-status" role="status">Indexing workspace...</p>
+            {:else if metadataAwaitingValue}
+              <p class="cmd-search-status" role="status">Type a value to filter notes.</p>
+            {:else if metadataLoading && (!metadataQueryLoaded || metadataResults.length === 0)}
+              <p class="cmd-search-status" role="status">{indexState === 'scanning' ? 'Indexing workspace...' : 'Searching...'}</p>
+            {:else if metadataResults.length === 0}
+              <p class="cmd-search-status" role="status">No matching notes.</p>
+            {:else}
+              <p class="cmd-search-status" role="status">
+                {metadataTruncated
+                  ? `${metadataTotal} matches (showing first ${metadataResults.length})`
+                  : `${metadataTotal} ${metadataTotal === 1 ? 'match' : 'matches'}`}
+              </p>
+              {#each metadataResults as match (match.path)}
+                {@const badges = noteBadges(match)}
+                <button
+                  type="button"
+                  class="search-result search-content-result search-metadata-result"
+                  title={match.path}
+                  onclick={(event) => openSearchResult(match.path, false, event.ctrlKey || event.metaKey)}
+                  onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(match.path)) event.preventDefault() }}
+                  onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(match.path)) { event.preventDefault(); void openSearchResult(match.path, false, true) } }}
+                  oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: match.path })}
+                  onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: match.path })}
+                >
+                  <span class="search-result-header">
+                    <Icon name={fileIconFor(match.path)} class={`file-icon-${fileIconFor(match.path)}`} />
+                    <span class="search-result-path">{match.path}</span>
+                  </span>
+                  {#if badges.props.length > 0 || badges.tags.length > 0}
+                    <span class="metadata-result-meta">
+                      {#each badges.props as prop, index (`${index}:${prop.key}\0${prop.value}`)}
+                        <span class="metadata-badge" title={`${prop.key}=${prop.value}`}>{prop.key}={prop.value}</span>
+                      {/each}
+                      {#each badges.tags as tag, index (`${index}:${tag}`)}
+                        <span class="metadata-badge metadata-badge-tag" title={`#${tag}`}>#{tag}</span>
+                      {/each}
+                      {#if badges.overflow > 0}
+                        <span class="metadata-badge metadata-badge-more">+{badges.overflow}</span>
+                      {/if}
+                    </span>
+                  {/if}
+                </button>
+              {/each}
+            {/if}
+            {#if metadataReady && metadataMalformed.length > 0}
+              <section class="metadata-malformed" aria-label="Malformed frontmatter">
+                <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
+                {#each metadataMalformed as item (item.path)}
+                  <button
+                    type="button"
+                    class="metadata-malformed-item"
+                    title={item.error}
+                    onclick={(event) => openSearchResult(item.path, false, event.ctrlKey || event.metaKey)}
+                    onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) event.preventDefault() }}
+                    onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) { event.preventDefault(); void openSearchResult(item.path, false, true) } }}
+                    oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: item.path })}
+                    onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: item.path })}
+                  >
+                    <Icon name={fileIconFor(item.path)} size={14} class={`file-icon-${fileIconFor(item.path)}`} />
+                    <span>{item.path}</span>
+                  </button>
+                {/each}
+              </section>
+            {/if}
+          {/if}
+        {:else if searchMode === 'content' ? treeQuery.length > 0 : treeQuery.trim()}
+          {#if searchStatus}
+            <p class={searchError ? 'cmd-search-alert' : 'cmd-search-status'} role={searchError ? 'alert' : 'status'}>{searchStatus}</p>
+          {/if}
+          {#if searchMode === 'name'}
+            {#each searchResults as result (result.path)}
+              <button
+                type="button"
+                class="search-result"
+                title={result.path}
+                onclick={(event) => openSearchResult(result.path, result.is_directory, event.ctrlKey || event.metaKey)}
+                onmousedown={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) event.preventDefault() }}
+                onauxclick={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) { event.preventDefault(); void openSearchResult(result.path, false, true) } }}
+                oncontextmenu={(event) => openMouseContext(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
+                onkeydown={(event) => handleEntryShortcut(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
+              ><Icon name={result.is_directory ? 'chevron-right' : fileIconFor(result.path)} class={result.is_directory ? '' : `file-icon-${fileIconFor(result.path)}`} /><span>{result.path}</span></button>
+            {/each}
+          {:else}
+            {#each contentResults as hit (`${hit.path}:${hit.line}:${hit.column}`)}
+              <button
+                type="button"
+                class="search-result search-content-result"
+                title={`${hit.path}:${hit.line}:${hit.column}`}
+                onclick={(event) => openSearchResult(hit.path, false, event.ctrlKey || event.metaKey, { line: hit.line, column: hit.column })}
+                onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) event.preventDefault() }}
+                onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) { event.preventDefault(); void openSearchResult(hit.path, false, true, { line: hit.line, column: hit.column }) } }}
+                oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: hit.path })}
+                onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: hit.path })}
+              >
+                <span class="search-result-header">
+                  <Icon name={fileIconFor(hit.path)} class={`file-icon-${fileIconFor(hit.path)}`} />
+                  <span class="search-result-path">{hit.path}</span>
+                  <span class="search-result-line">:{hit.line}</span>
+                </span>
+                <span class="search-result-excerpt">{hit.excerpt}</span>
+              </button>
+            {/each}
+          {/if}
+        {:else}
+          <p class="cmd-search-status" role="status">
+            {searchMode === 'content' ? 'Type to search text across files.' : 'Type to search file and folder names.'}
+          </p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+</div>

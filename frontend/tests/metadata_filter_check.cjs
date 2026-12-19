@@ -233,47 +233,58 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'test', exact: true }).click();
     await page.getByRole('button', { name: 'task.md', exact: true }).waitFor();
 
-    // 1. Switch search mode to Metadata and confirm the 3-button mode group fits cleanly without wrapping or overflow.
+    // 1. Open top-center CommandSearch via Ctrl+K, verify mode group fits cleanly without wrapping or overflow, and test Escape/outside dismiss.
+    await page.keyboard.press('Control+k');
+    const dropdown = page.locator('.cmd-search-dropdown');
+    await dropdown.waitFor();
+    const initialInput = page.locator('.top-bar-center').getByLabel('Search files');
+    assert.equal(await initialInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+K should focus CommandSearch input');
     const modeLayout = await page.evaluate(() => {
       const group = document.querySelector('.search-mode-group');
-      const controls = document.querySelector('.search-controls');
+      const controls = document.querySelector('.cmd-search-header');
       const buttons = Array.from(group.querySelectorAll('button'));
       return {
         groupOverflow: group.scrollWidth > group.clientWidth + 1,
         controlsOverflow: controls.scrollWidth > controls.clientWidth + 1,
-        groupWidth: group.getBoundingClientRect().width,
         maxButtonHeight: Math.max(...buttons.map((b) => b.getBoundingClientRect().height)),
       };
     });
     assert.equal(modeLayout.groupOverflow, false, 'search-mode-group should not overflow');
-    assert.equal(modeLayout.controlsOverflow, false, 'search-controls should not overflow');
-    assert.ok(modeLayout.groupWidth <= 219, `Expected mode group to fit inside a 240px sidebar, got ${modeLayout.groupWidth}`);
+    assert.equal(modeLayout.controlsOverflow, false, 'cmd-search-header should not overflow');
     assert.ok(modeLayout.maxButtonHeight <= 24, `Expected single-line mode buttons, got height ${modeLayout.maxButtonHeight}`);
 
-    await page.getByRole('button', { name: 'Metadata', exact: true }).click();
-    const metadataInput = page.getByLabel('Filter notes by metadata');
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    await page.keyboard.press('Control+k');
+    await dropdown.waitFor();
+    await dropdown.getByRole('button', { name: 'Metadata', exact: true }).click();
+    await dropdown.waitFor();
+    const metadataInput = page.locator('.top-bar-center').getByLabel('Filter notes by metadata');
     await metadataInput.waitFor();
     assert.equal(await metadataInput.getAttribute('placeholder'), 'status=pending #tag');
 
     // 2. Facet chips and malformed frontmatter warning note appear.
-    await page.locator('.metadata-chip', { hasText: '#work' }).waitFor();
-    await page.locator('.metadata-chip', { hasText: 'status=' }).waitFor();
-    const malformedItem = page.locator('.metadata-malformed-item', { hasText: 'broken.md' });
+    await dropdown.locator('.metadata-chip', { hasText: '#work' }).waitFor();
+    await dropdown.locator('.metadata-chip', { hasText: 'status=' }).waitFor();
+    const malformedItem = dropdown.locator('.metadata-malformed-item', { hasText: 'broken.md' });
     await malformedItem.waitFor();
     assert.equal(await malformedItem.getAttribute('title'), 'Invalid YAML: expected closing bracket');
 
-    // 3. Clicking a facet chip updates the input, focuses it, and runs query_note_metadata.
-    await page.locator('.metadata-chip', { hasText: '#work' }).click();
+    // 3. Clicking a facet chip keeps dropdown open, updates the input, focuses it, and runs query_note_metadata.
+    await dropdown.locator('.metadata-chip', { hasText: '#work' }).click();
+    await dropdown.waitFor();
     assert.equal(await metadataInput.inputValue(), '#work');
     assert.equal(await metadataInput.evaluate((el) => document.activeElement === el), true);
-    await page.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
-    await page.locator('.search-metadata-result', { hasText: 'done.md' }).waitFor();
+    await dropdown.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
+    await dropdown.locator('.search-metadata-result', { hasText: 'done.md' }).waitFor();
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('#work')), true);
 
     // Clear input to return to facets, then click status= chip without triggering a query or alert.
     await metadataInput.fill('');
-    await page.locator('.metadata-chip', { hasText: 'status=' }).waitFor();
-    await page.locator('.metadata-chip', { hasText: 'status=' }).click();
+    await dropdown.locator('.metadata-chip', { hasText: 'status=' }).waitFor();
+    await dropdown.locator('.metadata-chip', { hasText: 'status=' }).click();
+    await dropdown.waitFor();
     assert.equal(await metadataInput.inputValue(), 'status=');
     const statusSelection = await metadataInput.evaluate((el) => ({
       focused: document.activeElement === el,
@@ -285,9 +296,9 @@ const net = require('node:net');
     assert.equal(statusSelection.end, 7);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('status=')), false, 'Clicking status= must not query backend immediately');
-    assert.equal(await page.locator('.search-results [role="alert"]').count(), 0, 'Clicking status= must not show an error alert');
-    assert.equal(await page.locator('.search-results [role="status"]', { hasText: 'No matching notes.' }).count(), 0, 'Clicking status= must not show No matching notes.');
-    await page.locator('.search-results [role="status"]', { hasText: 'Type a value to filter notes.' }).waitFor();
+    assert.equal(await dropdown.locator('.search-results [role="alert"]').count(), 0, 'Clicking status= must not show an error alert');
+    assert.equal(await dropdown.locator('.search-results [role="status"]', { hasText: 'No matching notes.' }).count(), 0, 'Clicking status= must not show No matching notes.');
+    await dropdown.locator('.search-results [role="status"]', { hasText: 'Type a value to filter notes.' }).waitFor();
 
     // Refresh event while waiting for a value must not send incomplete status=.
     await page.evaluate(() => {
@@ -295,12 +306,12 @@ const net = require('node:net');
     });
     await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('status=')), false, 'index_revision while awaiting value must not query status=');
-    assert.equal(await page.locator('.search-results [role="alert"]').count(), 0);
+    assert.equal(await dropdown.locator('.search-results [role="alert"]').count(), 0);
 
     // Typing pending runs query_note_metadata and renders duplicate/colliding badges without each_key_duplicate crash.
     await page.keyboard.type('pending');
     await page.waitForFunction(() => window.metadataQueryCalls.includes('status=pending'));
-    const duplicateTaskResult = page.locator('.search-metadata-result', { hasText: 'task.md' });
+    const duplicateTaskResult = dropdown.locator('.search-metadata-result', { hasText: 'task.md' });
     await duplicateTaskResult.waitFor();
     assert.equal(await duplicateTaskResult.locator('.metadata-badge', { hasText: 'owners=ada' }).count(), 2);
     assert.equal(await duplicateTaskResult.locator('.metadata-badge', { hasText: 'a=b=c' }).count(), 2);
@@ -308,8 +319,9 @@ const net = require('node:net');
 
     // Clicking a property key with whitespace quotes it and does not query immediately.
     await metadataInput.fill('');
-    await page.locator('.metadata-chip', { hasText: 'due date=' }).waitFor();
-    await page.locator('.metadata-chip', { hasText: 'due date=' }).click();
+    await dropdown.locator('.metadata-chip', { hasText: 'due date=' }).waitFor();
+    await dropdown.locator('.metadata-chip', { hasText: 'due date=' }).click();
+    await dropdown.waitFor();
     assert.equal(await metadataInput.inputValue(), '"due date"=');
     const quotedSelection = await metadataInput.evaluate((el) => ({
       focused: document.activeElement === el,
@@ -321,31 +333,34 @@ const net = require('node:net');
     assert.equal(quotedSelection.end, '"due date"='.length);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('"due date"=')), false);
-    assert.equal(await page.locator('.search-results [role="alert"]').count(), 0);
+    assert.equal(await dropdown.locator('.search-results [role="alert"]').count(), 0);
 
     // Typing incomplete status= manually still surfaces backend validation error.
     await metadataInput.fill('status=');
-    await page.locator('.search-results [role="alert"]', { hasText: "Missing value in 'status='" }).waitFor();
+    await dropdown.locator('.search-results [role="alert"]', { hasText: "Missing value in 'status='" }).waitFor();
 
     // Syntax error renders with role="alert".
     await metadataInput.fill('bad=');
-    await page.locator('.search-results [role="alert"]', { hasText: 'Invalid metadata query syntax.' }).waitFor();
+    await dropdown.locator('.search-results [role="alert"]', { hasText: 'Invalid metadata query syntax.' }).waitFor();
 
     // 4. Typing combined query displays matching note with property and tag badges (capped with overflow indicator).
     await metadataInput.fill('status=pending #work');
-    const taskResult = page.locator('.search-metadata-result', { hasText: 'task.md' });
+    const taskResult = dropdown.locator('.search-metadata-result', { hasText: 'task.md' });
     await taskResult.waitFor();
-    await page.locator('.search-results [role="status"]', { hasText: '1 match' }).waitFor();
+    await dropdown.locator('.search-results [role="status"]', { hasText: '1 match' }).waitFor();
     await taskResult.locator('.metadata-badge', { hasText: 'status=pending' }).waitFor();
     await taskResult.locator('.metadata-badge-tag', { hasText: '#work' }).waitFor();
     await taskResult.locator('.metadata-badge-more', { hasText: '+2' }).waitFor();
 
-    // 5. Clicking a matching note opens it; clicking a malformed note opens it.
+    // 5. Clicking a matching note opens it and closes the dropdown; clicking a malformed note opens it and closes the dropdown.
     await taskResult.click();
+    await dropdown.waitFor({ state: 'detached' });
     await page.locator('.note-panel[data-note-path="task.md"]:not(.inactive)').waitFor();
 
     await metadataInput.fill('');
-    await page.locator('.metadata-malformed-item', { hasText: 'broken.md' }).click();
+    await dropdown.waitFor();
+    await dropdown.locator('.metadata-malformed-item', { hasText: 'broken.md' }).click();
+    await dropdown.waitFor({ state: 'detached' });
     await page.locator('.note-panel[data-note-path="broken.md"]:not(.inactive)').waitFor();
 
     // 6. Scanning progress ticks do not churn metadata refreshes; ready transition refreshes once.
@@ -371,51 +386,56 @@ const net = require('node:net');
       window.mockIndexStatus = { state: 'ready', processed: 3, total: 3, error: null };
       window.mockState.dispatchEvent(new CustomEvent('change', { detail: { key: 'index_revision' } }));
     });
-    await page.locator('.metadata-chip', { hasText: '#urgent' }).waitFor();
-    assert.equal(await page.evaluate(() => window.metadataFacetCalls), 1, 'Transition to ready should refresh metadata facets once');
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => window.metadataFacetCalls), 0, 'Closed dropdown should not fetch metadata facets on index_revision');
+    await page.keyboard.press('Control+k');
+    await dropdown.waitFor();
+    await dropdown.locator('.metadata-chip', { hasText: '#urgent' }).waitFor();
+    assert.equal(await page.evaluate(() => window.metadataFacetCalls), 1, 'Reopening dropdown after ready transition should refresh metadata facets once');
 
-    // 7. 180px minimum-width sidebar has no horizontal overflow in facets or results view.
-    const handleBox = await page.locator('.file-tree .panel-resize-handle').boundingBox();
-    assert.ok(handleBox, 'panel-resize-handle should be visible');
-    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(handleBox.x - 200, handleBox.y + handleBox.height / 2);
-    await page.mouse.up();
-    await page.waitForFunction(() => Math.round(document.querySelector('.file-tree').getBoundingClientRect().width) <= 181);
+    // 7. Narrow viewport has no horizontal overflow in facets or results view.
+    await page.setViewportSize({ width: 360, height: 720 });
     const checkNarrowOverflow = async (label) => {
       const layout = await page.evaluate(() => {
-        const tree = document.querySelector('.file-tree');
-        const treeRect = tree.getBoundingClientRect();
+        const panel = document.querySelector('.cmd-search-dropdown');
+        const panelRect = panel.getBoundingClientRect();
+        const header = document.querySelector('.cmd-search-header');
         const group = document.querySelector('.search-mode-group');
-        const controls = document.querySelector('.search-controls');
         const results = document.querySelector('.search-results');
+        const topBar = document.querySelector('.top-bar');
         const buttons = Array.from(group.querySelectorAll('button'));
         const contentItems = Array.from(
-          tree.querySelectorAll('.tree-heading, .file-search, .search-controls, .search-mode-group, .search-results, .metadata-facets, .metadata-chip, .search-metadata-result, .metadata-badge, .metadata-malformed-item'),
+          panel.querySelectorAll('.cmd-search-header, .search-mode-group, .search-results, .metadata-facets, .metadata-chip, .search-metadata-result, .metadata-badge, .metadata-malformed-item'),
         );
         const overflowingContent = contentItems
-          .filter((el) => el.getBoundingClientRect().right > treeRect.right + 1 || el.scrollWidth > el.clientWidth + 1)
-          .map((el) => `${el.tagName}.${el.className}(scroll=${el.scrollWidth}/${el.clientWidth}, right+${Math.round(el.getBoundingClientRect().right - treeRect.right)})`);
+          .filter((el) => el.getBoundingClientRect().right > panelRect.right + 1 || el.scrollWidth > el.clientWidth + 1)
+          .map((el) => `${el.tagName}.${el.className}(scroll=${el.scrollWidth}/${el.clientWidth}, right+${Math.round(el.getBoundingClientRect().right - panelRect.right)})`);
         return {
-          width: Math.round(treeRect.width),
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+          topBarOverflow: topBar.scrollWidth > topBar.clientWidth + 1,
           overflowingContent,
+          headerOverflow: header.scrollWidth > header.clientWidth + 1,
           groupOverflow: group.scrollWidth > group.clientWidth + 1,
-          controlsOverflow: controls.scrollWidth > controls.clientWidth + 1,
           resultsOverflow: results.scrollWidth > results.clientWidth + 1,
           maxButtonHeight: Math.max(...buttons.map((b) => b.getBoundingClientRect().height)),
         };
       });
-      assert.ok(layout.width <= 181, `${label}: expected ~180px sidebar, got ${layout.width}`);
+      assert.equal(layout.pageOverflow, false, `${label}: page should not overflow horizontally`);
+      assert.equal(layout.topBarOverflow, false, `${label}: .top-bar should not overflow horizontally`);
+      assert.equal(layout.headerOverflow, false, `${label}: .cmd-search-header should not overflow horizontally`);
       assert.equal(layout.groupOverflow, false, `${label}: .search-mode-group should not overflow horizontally`);
-      assert.equal(layout.controlsOverflow, false, `${label}: .search-controls should not overflow horizontally`);
       assert.equal(layout.resultsOverflow, false, `${label}: .search-results should not overflow horizontally`);
-      assert.deepEqual(layout.overflowingContent, [], `${label}: sidebar content overflowed`);
+      assert.deepEqual(layout.overflowingContent, [], `${label}: dropdown content overflowed`);
       assert.ok(layout.maxButtonHeight <= 24, `${label}: expected single-line mode buttons, got height ${layout.maxButtonHeight}`);
     };
-    await checkNarrowOverflow('180px facets');
+    await checkNarrowOverflow('360px facets');
     await metadataInput.fill('status=pending #work');
-    await page.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
-    await checkNarrowOverflow('180px results');
+    await dropdown.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
+    await checkNarrowOverflow('360px results');
+
+    // Outside click dismisses the dropdown.
+    await page.mouse.click(180, 650);
+    await dropdown.waitFor({ state: 'detached' });
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Metadata filter Playwright checks passed');

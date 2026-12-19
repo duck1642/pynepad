@@ -98,6 +98,8 @@
   const themeOptions: { value: ThemeId; label: string }[] = [
     { value: 'warm-charcoal', label: 'Warm Charcoal' },
     { value: 'warm-paper', label: 'Warm Paper' },
+    { value: 'sage-dark', label: 'Sage Dark' },
+    { value: 'sage-light', label: 'Sage Light' },
   ]
   type FontPreset = { id: string; label: string; stack: string[]; matches?: string[] }
   const uiFontPresets: FontPreset[] = [
@@ -152,18 +154,25 @@
   ]
 
   function defaultThemeHex(theme: ThemeId, role: MarkdownColorRole): string {
-    if (theme === 'warm-paper') {
-      if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#6f685e'
-      if (role === 'h6') return '#928a7e'
+    if (theme === 'warm-paper' || theme === 'sage-light') {
+      if (role === 'h4' || role === 'h5' || role === 'blockquote') return theme === 'sage-light' ? '#62685f' : '#6d655a'
+      if (role === 'h6') return theme === 'sage-light' ? '#898f86' : '#948b7e'
       if (role === 'inline_code') return '#a66321'
-      if (role === 'table_border') return '#ddd6c7'
-      return '#26231f'
+      if (role === 'table_border') return theme === 'sage-light' ? '#e6e2d8' : '#e7e0d2'
+      return theme === 'sage-light' ? '#222521' : '#26221c'
     }
-    if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#9d9588'
-    if (role === 'h6') return '#746e63'
-    if (role === 'inline_code') return '#d69a52'
-    if (role === 'table_border') return '#36322c'
-    return '#e7e2d7'
+    if (theme === 'sage-dark') {
+      if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#a1a59e'
+      if (role === 'h6') return '#737870'
+      if (role === 'inline_code') return '#d8a25e'
+      if (role === 'table_border') return '#303530'
+      return '#e5e3dc'
+    }
+    if (role === 'h4' || role === 'h5' || role === 'blockquote') return '#a89f91'
+    if (role === 'h6') return '#7b7367'
+    if (role === 'inline_code') return '#d8a05a'
+    if (role === 'table_border') return '#35302a'
+    return '#eae4d8'
   }
 
   function activeFontPreset(presets: FontPreset[], stack: string[]): FontPreset | undefined {
@@ -255,6 +264,8 @@
   }
 
   let scope = $state<Scope>('workspace')
+  let activeGroupId = $state('appearance')
+  let scrollEl = $state<HTMLDivElement | null>(null)
   let query = $state('')
   let newExtension = $state('')
   let themeMenuOpen = $state(false)
@@ -264,12 +275,10 @@
   let uiWeightMenuOpen = $state(false)
   let bodyWeightMenuOpen = $state(false)
   let monoWeightMenuOpen = $state(false)
-  let markdownStylesOpen = $state(false)
   let headingFontMenuOpen = $state(false)
   let headingWeightMenuOpen = $state(false)
   let blockquoteWeightMenuOpen = $state(false)
   let frontmatterFontMenuOpen = $state(false)
-  let themeColorsOpen = $state(false)
   const frontmatterFontOptions: { value: FrontmatterFontRole; label: string }[] = [
     { value: 'ui', label: 'Interface font' },
     { value: 'body', label: 'Reading font' },
@@ -323,7 +332,7 @@
     return terms.some((term) => term.toLowerCase().includes(normalizedQuery))
   }
 
-  let showTheme = $derived(matches('theme', 'warm charcoal', 'warm paper', 'color', 'palette', 'appearance'))
+  let showTheme = $derived(matches('theme', 'warm charcoal', 'warm paper', 'sage dark', 'sage light', 'color', 'palette', 'appearance'))
   let showAppearanceGroup = $derived((searching || scope === 'workspace') && showTheme)
 
   const deletionModeOptions: { value: SupportedDeletionMode; label: string }[] = [
@@ -376,107 +385,219 @@
   let hasAnyMatch = $derived(
     showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
+
+  type TocEntry = { id: string; label: string; scope: Scope; count: number; visible: boolean; level: 0 | 1 }
+  let tocEntries = $derived.by<TocEntry[]>(() => {
+    const entries: TocEntry[] = [
+      { id: 'appearance', label: 'Appearance', scope: 'workspace', count: showTheme ? 1 : 0, visible: showAppearanceGroup, level: 0 },
+      { id: 'typography', label: 'Typography', scope: 'workspace', count: (showUiFont ? 1 : 0) + (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
+      { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 5 : 0, visible: showMarkdownStylesGroup, level: 1 },
+      { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
+      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
+      { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
+      { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
+      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'file-access', label: 'File access', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
+      { id: 'connection', label: 'Connection', scope: 'application', count: showConnection ? 2 : 0, visible: showConnectionGroup, level: 0 },
+    ]
+    return entries.filter((entry) => entry.visible)
+  })
+
+  let matchedSettingCount = $derived(tocEntries.reduce((sum, entry) => sum + entry.count, 0))
+
+  let modTheme = $derived(appearance.theme !== 'warm-charcoal')
+  let modUiFont = $derived(
+    activeFontPreset(uiFontPresets, appearance.fonts.ui)?.id !== 'system'
+    || appearance.font_weights.ui !== 400
+    || appearance.font_sizes.ui !== 14,
+  )
+  let modBodyFont = $derived(
+    activeFontPreset(bodyFontPresets, appearance.fonts.body)?.id !== 'palatino'
+    || appearance.font_weights.body !== 400
+    || appearance.font_sizes.body !== 16,
+  )
+  let modMonoFont = $derived(
+    activeFontPreset(monoFontPresets, appearance.fonts.monospace)?.id !== 'cascadia'
+    || appearance.font_weights.monospace !== 400
+    || appearance.font_sizes.monospace !== 14,
+  )
+  let modHeadings = $derived(
+    appearance.markdown.heading_font !== null
+    || appearance.markdown.heading_weight !== null
+    || appearance.markdown.heading_italic,
+  )
+  let modBlockquotes = $derived(
+    appearance.markdown.blockquote_weight !== null
+    || appearance.markdown.blockquote_italic,
+  )
+  let modTables = $derived(appearance.markdown.table_striped)
+  let modFrontmatterFont = $derived(appearance.markdown.frontmatter_font !== 'ui')
+  let modCreationFolder = $derived(creationFolderInput.trim() !== '' && creationFolderInput.trim() !== '.')
+  let modDefaultNoteMode = $derived(defaultNoteMode !== 'live')
+  let modDeletionMode = $derived(deletionMode !== 'recycle_bin')
+
+  function scrollToGroup(groupId: string) {
+    activeGroupId = groupId
+    const target = scrollEl?.querySelector<HTMLElement>(`[data-settings-group="${groupId}"]`)
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function switchScope(next: Scope) {
+    scope = next
+    query = ''
+    activeGroupId = next === 'workspace' ? 'appearance' : 'workspaces'
+    if (scrollEl) scrollEl.scrollTop = 0
+  }
+
+  $effect(() => {
+    const visible = tocEntries
+    if (visible.length > 0 && !visible.some((entry) => entry.id === activeGroupId)) {
+      activeGroupId = visible[0].id
+    }
+  })
+
+  $effect(() => {
+    const root = scrollEl
+    if (!root || !active) return
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('[data-settings-group]'))
+    if (sections.length === 0) return
+    const visibleIds = new Set<string>()
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.settingsGroup
+          if (!id) continue
+          if (entry.isIntersecting) visibleIds.add(id)
+          else visibleIds.delete(id)
+        }
+        const firstVisible = sections
+          .map((section) => section.dataset.settingsGroup)
+          .find((id): id is string => Boolean(id && visibleIds.has(id)))
+        if (firstVisible) activeGroupId = firstVisible
+      },
+      { root, rootMargin: '-8% 0px -65% 0px', threshold: [0, 0.25, 0.6] },
+    )
+    for (const section of sections) observer.observe(section)
+    return () => observer.disconnect()
+  })
 </script>
 
 <section class="settings-tab" class:inactive={!active} aria-label="Settings" aria-hidden={!active} inert={!active}>
-  <div class="settings-tab-scroll">
-    <div class="settings-container">
-      <header class="settings-header">
-        <div class="settings-header-top">
-          <div>
-            <h1>Settings</h1>
-            <p class="settings-subtitle">Configure workspace appearance and application behavior.</p>
-          </div>
-          <input
-            class="settings-search"
-            type="search"
-            aria-label="Filter settings"
-            placeholder="Filter settings..."
-            bind:value={query}
-          />
-        </div>
-        <div class="settings-scope-tabs" role="tablist" aria-label="Settings scope">
-          <button
-            class="settings-scope-tab"
-            class:active={!searching && scope === 'workspace'}
-            role="tab"
-            aria-selected={!searching && scope === 'workspace'}
-            onclick={() => { scope = 'workspace'; query = '' }}
-          >
-            <span>Workspace</span>
-          </button>
-          <button
-            class="settings-scope-tab"
-            class:active={!searching && scope === 'application'}
-            role="tab"
-            aria-selected={!searching && scope === 'application'}
-            onclick={() => { scope = 'application'; query = '' }}
-          >
-            <span>Application</span>
-          </button>
-        </div>
-      </header>
-
-      {#if settingsMessage}<p class="settings-banner settings-banner-alert" role="alert">{settingsMessage}</p>{/if}
-      {#if !searching && scope === 'workspace' && !workspaceId}
-        <p class="settings-banner">Open a workspace to customize workspace appearance and file settings.</p>
+  <header class="settings-header">
+    <div class="settings-search-wrap">
+      <span class="settings-search-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
+      <input
+        class="settings-search"
+        type="search"
+        aria-label="Filter settings"
+        placeholder="Search settings..."
+        bind:value={query}
+      />
+      {#if searching}
+        <span class="settings-search-count" aria-live="polite">{matchedSettingCount} {matchedSettingCount === 1 ? 'setting' : 'settings'}</span>
       {/if}
+    </div>
+    <div class="settings-scope-tabs" role="tablist" aria-label="Settings scope">
+      <button
+        class="settings-scope-tab"
+        class:active={!searching && scope === 'workspace'}
+        role="tab"
+        aria-selected={!searching && scope === 'workspace'}
+        onclick={() => switchScope('workspace')}
+      >
+        <span>Workspace</span>
+      </button>
+      <button
+        class="settings-scope-tab"
+        class:active={!searching && scope === 'application'}
+        role="tab"
+        aria-selected={!searching && scope === 'application'}
+        onclick={() => switchScope('application')}
+      >
+        <span>Application</span>
+      </button>
+    </div>
+  </header>
 
-      {#if !hasAnyMatch}
-        <p class="settings-empty">No settings match "{query.trim()}".</p>
-      {/if}
+  <div class="settings-body">
+    <nav class="settings-toc" aria-label="Settings categories">
+      {#each tocEntries as entry (entry.id)}
+        <button
+          type="button"
+          class="settings-toc-item"
+          class:settings-toc-sub={entry.level === 1}
+          class:active={activeGroupId === entry.id}
+          aria-current={activeGroupId === entry.id ? 'true' : undefined}
+          onclick={() => scrollToGroup(entry.id)}
+        >
+          <span>{entry.label}</span>
+          {#if searching}<span class="settings-toc-count">({entry.count})</span>{/if}
+        </button>
+      {/each}
+    </nav>
 
-      {#if showAppearanceGroup}
-        <section class="settings-group">
-          <div class="settings-group-header">
-            <h2>Appearance</h2>
-            {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
-          </div>
-          <div class="settings-card">
-            {#if showTheme}
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-label">Theme</span>
-                  <span class="setting-desc">Color palette used across panels and editor.</span>
-                </div>
-                <div class="setting-control">
-                  <details class="setting-select" bind:open={themeMenuOpen}>
-                    <summary aria-label="Theme" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
-                      <span>{currentThemeLabel}</span>
-                      <Icon name="chevron-down" size={14} />
-                    </summary>
-                    <PopupMenu class="setting-select-menu" label="Theme">
-                      {#each themeOptions as option (option.value)}
-                        <button
-                          class="popup-menu-item"
-                          aria-pressed={appearance.theme === option.value}
-                          disabled={appearanceDisabled}
-                          onclick={() => { themeMenuOpen = false; void onSetAppearance({ theme: option.value }) }}
-                        >{option.label}{#if appearance.theme === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-                      {/each}
-                    </PopupMenu>
-                  </details>
-                </div>
-              </div>
-            {/if}
-          </div>
-        </section>
-      {/if}
+    <div class="settings-tab-scroll" bind:this={scrollEl}>
+      <div class="settings-stream">
+        {#if settingsMessage}<p class="settings-banner settings-banner-alert" role="alert">{settingsMessage}</p>{/if}
+        {#if !searching && scope === 'workspace' && !workspaceId}
+          <p class="settings-banner">Open a workspace to customize workspace appearance and file settings.</p>
+        {/if}
 
-      {#if showTypographyGroup}
-        <section class="settings-group">
-          <div class="settings-group-header">
-            <h2>Typography</h2>
-            {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
-          </div>
-          <div class="settings-card">
-            {#if showUiFont}
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-label">Interface font</span>
-                  <span class="setting-desc">Font family, weight, and size for menus, sidebars, and controls.</span>
+        {#if !hasAnyMatch}
+          <p class="settings-empty">No settings match "{query.trim()}".</p>
+        {/if}
+
+        {#if showAppearanceGroup}
+          <section class="settings-group" data-settings-group="appearance">
+            <div class="settings-group-header">
+              <h2>Appearance</h2>
+              {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
+            </div>
+            <div class="settings-group-items">
+              {#if showTheme}
+                <div class="setting-row" class:is-modified={modTheme}>
+                  <div class="setting-info">
+                    <div class="setting-title"><span class="setting-cat">Appearance:</span><span class="setting-label">Theme</span></div>
+                    <span class="setting-desc">Color palette used across panels and editor.</span>
+                  </div>
+                  <div class="setting-control">
+                    <details class="setting-select" bind:open={themeMenuOpen}>
+                      <summary aria-label="Theme" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                        <span>{currentThemeLabel}</span>
+                        <Icon name="chevron-down" size={14} />
+                      </summary>
+                      <PopupMenu class="setting-select-menu" label="Theme">
+                        {#each themeOptions as option (option.value)}
+                          <button
+                            class="popup-menu-item"
+                            aria-pressed={appearance.theme === option.value}
+                            disabled={appearanceDisabled}
+                            onclick={() => { themeMenuOpen = false; void onSetAppearance({ theme: option.value }) }}
+                          >{option.label}{#if appearance.theme === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+                        {/each}
+                      </PopupMenu>
+                    </details>
+                  </div>
                 </div>
-                <div class="setting-control setting-control-wrap">
+              {/if}
+            </div>
+          </section>
+        {/if}
+
+        {#if showTypographyGroup}
+          <section class="settings-group" data-settings-group="typography">
+            <div class="settings-group-header">
+              <h2>Typography</h2>
+              {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
+            </div>
+            <div class="settings-group-items">
+              {#if showUiFont}
+                <div class="setting-row" class:is-modified={modUiFont}>
+                  <div class="setting-info">
+                    <div class="setting-title"><span class="setting-cat">Typography:</span><span class="setting-label">Interface font</span></div>
+                    <span class="setting-desc">Font family, weight, and size for menus, sidebars, and controls.</span>
+                  </div>
+                  <div class="setting-control setting-control-wrap">
                   <details class="setting-select" bind:open={uiFontMenuOpen}>
                     <summary aria-label="Interface font" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
                       <span>{fontDisplayLabel(uiFontPresets, appearance.fonts.ui)}</span>
@@ -513,9 +634,9 @@
               </div>
             {/if}
             {#if showBodyFont}
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modBodyFont}>
                 <div class="setting-info">
-                  <span class="setting-label">Reading font</span>
+                  <div class="setting-title"><span class="setting-cat">Typography:</span><span class="setting-label">Reading font</span></div>
                   <span class="setting-desc">Font family, weight, and size for notes in Read mode.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -555,9 +676,9 @@
               </div>
             {/if}
             {#if showMonoFont}
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modMonoFont}>
                 <div class="setting-info">
-                  <span class="setting-label">Editor &amp; code font</span>
+                  <div class="setting-title"><span class="setting-cat">Typography:</span><span class="setting-label">Editor &amp; code font</span></div>
                   <span class="setting-desc">Monospace font family, weight, and size for Source mode and code blocks.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -601,23 +722,15 @@
       {/if}
 
       {#if showMarkdownStylesGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="markdown-styles">
           <div class="settings-group-header">
             <h2>Markdown styles</h2>
             {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
           </div>
-          <details class="settings-card settings-disclosure" open={searching || markdownStylesOpen} ontoggle={(event) => { if (!searching) markdownStylesOpen = (event.currentTarget as HTMLDetailsElement).open }}>
-            <summary class="setting-row settings-disclosure-summary">
-              <div class="setting-info">
-                <span class="setting-label">Customize Markdown colors and styles</span>
-                <span class="setting-desc">Heading and blockquote formatting, plus per-theme text colors for Live Preview and Read mode.</span>
-              </div>
-              <span class="settings-disclosure-chevron" aria-hidden="true"><Icon name="chevron-down" size={15} /></span>
-            </summary>
-            <div class="settings-disclosure-body">
-              <div class="setting-row">
+          <div class="settings-group-items">
+              <div class="setting-row" class:is-modified={modHeadings}>
                 <div class="setting-info">
-                  <span class="setting-label">Headings (H1–H6)</span>
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Headings (H1–H6)</span></div>
                   <span class="setting-desc">Shared font family, weight, and italic style for all heading levels.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -694,9 +807,9 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modBlockquotes}>
                 <div class="setting-info">
-                  <span class="setting-label">Blockquotes</span>
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Blockquotes</span></div>
                   <span class="setting-desc">Font weight and italic style for quoted blocks.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -746,9 +859,9 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modTables}>
                 <div class="setting-info">
-                  <span class="setting-label">Tables</span>
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Tables</span></div>
                   <span class="setting-desc">Optional alternating row shading (zebra) on top of the tinted header.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -772,9 +885,9 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modFrontmatterFont}>
                 <div class="setting-info">
-                  <span class="setting-label">Frontmatter</span>
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Frontmatter</span></div>
                   <span class="setting-desc">Font family used in the frontmatter metadata card.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
@@ -807,9 +920,9 @@
                 </div>
               </div>
 
-              <div class="setting-row setting-row-stack">
+              <div class="setting-row setting-row-stack" class:is-modified={hasThemeColorOverrides}>
                 <div class="setting-info">
-                  <span class="setting-label">Markdown text colors ({currentThemeLabel})</span>
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Markdown text colors ({currentThemeLabel})</span></div>
                   <span class="setting-desc">Per-theme text color overrides. Empty roles inherit from the active theme.</span>
                 </div>
                 <div class="color-token-list" aria-label="Markdown color roles">
@@ -855,26 +968,17 @@
                   >Reset all formatting</button>
                 </div>
               </div>
-            </div>
-          </details>
+          </div>
         </section>
       {/if}
 
       {#if showThemeColorsGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="theme-colors">
           <div class="settings-group-header">
             <h2>Theme colors</h2>
             <span class="settings-group-scope">{searching ? 'Workspace · Coming soon' : 'Coming soon'}</span>
           </div>
-          <details class="settings-card settings-disclosure" open={searching || themeColorsOpen} ontoggle={(event) => { if (!searching) themeColorsOpen = (event.currentTarget as HTMLDetailsElement).open }}>
-            <summary class="setting-row settings-disclosure-summary">
-              <div class="setting-info">
-                <span class="setting-label">Customize theme colors</span>
-                <span class="setting-desc">Override interface and Markdown color tokens, or import and export themes.</span>
-              </div>
-              <span class="settings-disclosure-chevron" aria-hidden="true"><Icon name="chevron-down" size={15} /></span>
-            </summary>
-            <div class="settings-disclosure-body">
+          <div class="settings-group-items">
               <div class="setting-row setting-row-stack">
                 <div class="setting-info">
                   <span class="setting-label">Interface colors</span>
@@ -899,21 +1003,20 @@
                 </div>
                 <button class="text-button" type="button" disabled title="Not available yet">Reset defaults</button>
               </div>
-            </div>
-          </details>
+          </div>
         </section>
       {/if}
 
       {#if showWorkspaceFilesGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="workspace-files">
           <div class="settings-group-header">
             <h2>Workspace files</h2>
             {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
           </div>
-          <div class="settings-card">
-            <div class="setting-row">
+          <div class="settings-group-items">
+            <div class="setting-row" class:is-modified={modCreationFolder}>
               <div class="setting-info">
-                <label class="setting-label" for="settings-new-items-folder">New items folder</label>
+                <div class="setting-title"><span class="setting-cat">Files:</span><label class="setting-label" for="settings-new-items-folder">New items folder</label></div>
                 <span class="setting-desc">Default folder for new notes and folders, relative to the workspace. Use . for the workspace root.</span>
                 {#if folderSettingsMessage}<span role="status" class="setting-feedback">{folderSettingsMessage}</span>{/if}
               </div>
@@ -930,9 +1033,9 @@
               </div>
             </div>
             {#if showDefaultNoteMode}
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modDefaultNoteMode}>
                 <div class="setting-info">
-                  <span class="setting-label">Default Markdown note mode</span>
+                  <div class="setting-title"><span class="setting-cat">Files:</span><span class="setting-label">Default Markdown note mode</span></div>
                   <span class="setting-desc">Choose how Markdown notes open in this workspace.</span>
                   {#if defaultNoteModeError}<span role="alert" class="setting-feedback">{defaultNoteModeError}</span>{/if}
                 </div>
@@ -960,9 +1063,9 @@
               </div>
             {/if}
             {#if showDeletionMode}
-              <div class="setting-row">
+              <div class="setting-row" class:is-modified={modDeletionMode}>
                 <div class="setting-info">
-                  <span class="setting-label">Deletion mode</span>
+                  <div class="setting-title"><span class="setting-cat">Files:</span><span class="setting-label">Deletion mode</span></div>
                   <span class="setting-desc">Choose whether deleted files and folders go to the system recycle bin or are permanently removed.</span>
                   {#if deletionMode === 'custom_folder'}
                     <span role="alert" class="setting-feedback">Custom trash folder is not supported yet. Choose System recycle bin or Permanently delete to enable deleting files.</span>
@@ -998,15 +1101,15 @@
       {/if}
 
       {#if showExclusionsGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="exclusions">
           <div class="settings-group-header">
             <h2>Exclusions</h2>
             <span class="settings-group-scope">{searching ? 'Workspace · Coming soon' : 'Coming soon'}</span>
           </div>
-          <div class="settings-card">
+          <div class="settings-group-items">
             <div class="setting-row setting-row-stack">
               <div class="setting-info">
-                <label class="setting-label" for="settings-excluded-paths">Excluded folders and files</label>
+                <div class="setting-title"><span class="setting-cat">Exclusions:</span><label class="setting-label" for="settings-excluded-paths">Excluded folders and files</label></div>
                 <span class="setting-desc">Hide matching paths from the file tree and workspace search.</span>
               </div>
               <div class="exclusion-input-row">
@@ -1038,15 +1141,15 @@
       {/if}
 
       {#if showWorkspaces}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="workspaces">
           <div class="settings-group-header">
             <h2>Workspaces</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
-          <div class="settings-card">
+          <div class="settings-group-items">
             <div class="setting-row">
               <div class="setting-info">
-                <span class="setting-label">Registered workspaces</span>
+                <div class="setting-title"><span class="setting-cat">Workspaces:</span><span class="setting-label">Registered workspaces</span></div>
                 <span class="setting-desc">Add, relocate, or remove workspace entries without modifying files on disk.</span>
               </div>
               <div class="setting-control">
@@ -1088,16 +1191,16 @@
       {/if}
 
       {#if showEditorGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="editor">
           <div class="settings-group-header">
             <h2>Editor</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
-          <div class="settings-card">
+          <div class="settings-group-items">
             {#if showAutosave}
-              <label class="setting-row setting-row-toggle">
+              <label class="setting-row setting-row-toggle" class:is-modified={editorPreferences.autosave}>
                 <div class="setting-info">
-                  <span class="setting-label">Save changes automatically</span>
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Save changes automatically</span></div>
                   <span class="setting-desc">Write edits to disk after a short pause without pressing Ctrl+S.</span>
                 </div>
                 <div class="setting-control">
@@ -1112,9 +1215,9 @@
               </label>
             {/if}
             {#if showAutoReload}
-              <label class="setting-row setting-row-toggle">
+              <label class="setting-row setting-row-toggle" class:is-modified={!editorPreferences.auto_reload}>
                 <div class="setting-info">
-                  <span class="setting-label">Auto-reload unchanged notes</span>
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Auto-reload unchanged notes</span></div>
                   <span class="setting-desc">Reload notes when the disk version changes and there are no local edits.</span>
                 </div>
                 <div class="setting-control">
@@ -1129,9 +1232,9 @@
               </label>
             {/if}
             {#if showReloadNotice}
-              <label class="setting-row setting-row-toggle">
+              <label class="setting-row setting-row-toggle" class:is-modified={!editorPreferences.reload_notice}>
                 <div class="setting-info">
-                  <span class="setting-label">Reload notice</span>
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Reload notice</span></div>
                   <span class="setting-desc">Show a notice after reloading a changed note.</span>
                 </div>
                 <div class="setting-control">
@@ -1150,30 +1253,28 @@
       {/if}
 
       {#if showFileAccessGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="file-access">
           <div class="settings-group-header">
             <h2>File access</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
-          <div class="settings-card">
+          <div class="settings-group-items">
             <div class="setting-row setting-row-stack">
-              <div class="setting-row-head">
-                <div class="setting-info">
-                  <label class="setting-label" for="settings-blocked-extensions">Blocked extensions</label>
-                  <span class="setting-desc">Extensions listed here cannot be opened with external system apps. Plain UTF-8 text files can still be edited safely inside acornwiki.</span>
-                </div>
-                <form class="setting-control" onsubmit={(event) => { event.preventDefault(); void addBlockedExtension() }}>
-                  <input
-                    id="settings-blocked-extensions"
-                    class="setting-input setting-ext-input"
-                    type="text"
-                    placeholder=".exe"
-                    disabled={!editorPreferencesLoaded}
-                    bind:value={newExtension}
-                  />
-                  <button class="text-button" type="submit" disabled={!editorPreferencesLoaded || blockedSaving || !newExtension.trim()}>Add</button>
-                </form>
+              <div class="setting-info">
+                <div class="setting-title"><span class="setting-cat">File access:</span><label class="setting-label" for="settings-blocked-extensions">Blocked extensions</label></div>
+                <span class="setting-desc">Extensions listed here cannot be opened with external system apps. Plain UTF-8 text files can still be edited safely inside acornwiki.</span>
               </div>
+              <form class="setting-control" onsubmit={(event) => { event.preventDefault(); void addBlockedExtension() }}>
+                <input
+                  id="settings-blocked-extensions"
+                  class="setting-input setting-ext-input"
+                  type="text"
+                  placeholder=".exe"
+                  disabled={!editorPreferencesLoaded}
+                  bind:value={newExtension}
+                />
+                <button class="text-button" type="submit" disabled={!editorPreferencesLoaded || blockedSaving || !newExtension.trim()}>Add</button>
+              </form>
               {#if !editorPreferencesLoaded}
                 <p class="setting-desc">Loading blocked extensions...</p>
               {:else if blockedList.length}
@@ -1202,15 +1303,15 @@
       {/if}
 
       {#if showConnectionGroup}
-        <section class="settings-group">
+        <section class="settings-group" data-settings-group="connection">
           <div class="settings-group-header">
             <h2>Connection</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
-          <div class="settings-card">
-            <label class="setting-row setting-row-toggle">
+          <div class="settings-group-items">
+            <label class="setting-row setting-row-toggle" class:is-modified={debugEnabled}>
               <div class="setting-info">
-                <span class="setting-label">Debug mode</span>
+                <div class="setting-title"><span class="setting-cat">Connection:</span><span class="setting-label">Debug mode</span></div>
                 <span class="setting-desc">Enable developer tools and the WebView context menu. Restart to apply.</span>
                 {#if debugMessage}<span role="status" class="setting-feedback">{debugMessage}</span>{/if}
               </div>
@@ -1220,7 +1321,7 @@
             </label>
             <div class="setting-row">
               <div class="setting-info">
-                <span class="setting-label">Backend bridge</span>
+                <div class="setting-title"><span class="setting-cat">Connection:</span><span class="setting-label">Backend bridge</span></div>
                 <p class="connection-status setting-connection-status" aria-live="polite"><span class="connection-dot" class:connected={ready}></span>{connectionMessage}</p>
               </div>
               <div class="setting-control">
@@ -1230,6 +1331,7 @@
           </div>
         </section>
       {/if}
+      </div>
     </div>
   </div>
 </section>

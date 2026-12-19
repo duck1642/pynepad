@@ -138,13 +138,13 @@ const net = require('node:net');
     await page.goto(baseUrl);
     const menu = page.locator('.context-menu[role="menu"]');
 
-    // 0. Without a workspace selected, Settings tab's "Close all" still closes Settings.
+    // 0. Settings opens as a floating modal instead of a document tab.
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', { name: 'Open Settings' }).click();
-    await page.locator('.settings-document-tab').waitFor();
-    await page.locator('.settings-document-tab .document-tab-select').click({ button: 'right' });
-    await menu.getByRole('menuitem', { name: 'Close all', exact: true }).click();
+    await page.locator('.settings-modal[role="dialog"]').waitFor();
     assert.equal(await page.locator('.document-tab').count(), 0);
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
 
     await page.locator('.workspace-picker > summary').click();
     await page.getByRole('button', { name: 'test', exact: true }).click();
@@ -242,23 +242,11 @@ const net = require('node:net');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.revealedPaths.includes('a.md'));
 
-    // 5. Tab context menu: Close others, Close to the right, Close all (including Settings), Reveal in Explorer, and dirty protection.
+    // 5. Tab context menu: Close others, Close to the right, Close all, Reveal in Explorer, and dirty protection.
     await page.getByRole('button', { name: 'b.md', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Open in new tab', exact: true }).click();
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
-    // Tabs are now: a.md, c.md, b.md, Settings
-    assert.equal(await page.locator('.document-tab').count(), 4);
-
-    // Settings tab context menu hides Reveal in Explorer and disables Close to the right.
-    await page.locator('.settings-document-tab .document-tab-select').click({ button: 'right' });
-    await menu.waitFor();
-    assert.deepEqual(
-      await menu.locator('[role="menuitem"]').allInnerTexts(),
-      ['Close', 'Close others', 'Close to the right', 'Close all', 'Open in split view'],
-    );
-    assert.equal(await menu.getByRole('menuitem', { name: 'Close to the right' }).isDisabled(), true);
-    await page.keyboard.press('Escape');
+    // Tabs are now: a.md, c.md, b.md
+    assert.equal(await page.locator('.document-tab').count(), 3);
 
     // Make b.md dirty and test Close to the right from c.md -> triggers bulkClose protection modal.
     await page.locator('.document-tab-select', { hasText: 'b.md' }).click();
@@ -266,13 +254,12 @@ const net = require('node:net');
     await page.keyboard.type('unsaved edit');
     await page.locator('.document-tab-select', { hasText: 'c.md' }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Close to the right', exact: true }).click();
-    await page.locator('.bulk-close-dialog').waitFor();
+    await page.locator('.bulk-close-dialog[role="alertdialog"]').waitFor();
     assert.ok((await page.locator('.bulk-close-list').innerText()).includes('b.md'));
-    await page.locator('.bulk-close-dialog').getByRole('button', { name: 'Discard all' }).click();
-    await page.locator('.bulk-close-dialog').waitFor({ state: 'detached' });
-    // b.md and Settings were to the right of c.md and are now closed; a.md and c.md remain.
+    await page.locator('.bulk-close-dialog[role="alertdialog"]').getByRole('button', { name: 'Discard all' }).click();
+    await page.locator('.bulk-close-dialog[role="alertdialog"]').waitFor({ state: 'detached' });
+    // b.md was to the right of c.md and is now closed; a.md and c.md remain.
     assert.deepEqual(await page.locator('.document-tab-title').allInnerTexts(), ['a.md', 'c.md']);
-    assert.equal(await page.locator('.settings-document-tab').count(), 0);
 
     // Close others from a.md leaves only a.md.
     await page.locator('.document-tab-select', { hasText: 'a.md' }).click({ button: 'right' });

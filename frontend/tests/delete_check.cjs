@@ -223,6 +223,8 @@ const net = require('node:net');
     await page.locator('summary[aria-label="Deletion mode"]').click();
     await page.getByRole('button', { name: 'Permanently delete', exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.setDeletionModeCalls), ['permanent']);
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
 
     await page.evaluate(() => window.setNextDeleteWarning('Deleted, but the default new notes folder setting could not be updated.'));
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });

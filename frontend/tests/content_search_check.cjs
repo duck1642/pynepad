@@ -159,11 +159,32 @@ async function maybeScreenshot(page, filename) {
     await page.getByRole('button', { name: 'test', exact: true }).click();
     await page.getByRole('button', { name: 'alpha.md', exact: true }).waitFor();
 
-    // 1. Name search works as before.
-    const searchInput = page.getByLabel('Search files');
+    // 1. Ctrl+K opens and focuses top-center CommandSearch; Escape dismisses it; Name search works.
+    await page.keyboard.press('Control+k');
+    const dropdown = page.locator('.cmd-search-dropdown');
+    await dropdown.waitFor();
+    const searchInput = page.locator('.top-bar-center').getByLabel('Search files');
+    assert.equal(await searchInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+K should focus the search input');
     await searchInput.fill('alpha');
-    await page.locator('.search-results .search-result', { hasText: 'alpha.md' }).waitFor();
+    await dropdown.locator('.search-results .search-result', { hasText: 'alpha.md' }).waitFor();
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    await page.keyboard.press('Control+k');
+    await dropdown.waitFor();
     await searchInput.fill('');
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    // Ctrl+P also opens and focuses CommandSearch.
+    await page.keyboard.press('Control+p');
+    await dropdown.waitFor();
+    assert.equal(await searchInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+P should focus the search input');
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    // Confirm FileTreePanel no longer contains the search input.
+    assert.equal(await page.locator('.file-tree input').count(), 0);
 
     // 2. Open alpha.md (clean) and beta.md (make it dirty) in two tabs.
     await page.getByRole('button', { name: 'alpha.md', exact: true }).click();
@@ -173,21 +194,25 @@ async function maybeScreenshot(page, filename) {
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nUNSAVED_ONLY line');
 
-    // Switch to Content search mode.
-    await page.getByRole('button', { name: 'Content', exact: true }).click();
-    const contentInput = page.getByLabel('Search file content');
+    // Open CommandSearch via Ctrl+P from inside the editor and switch to Content search mode (dropdown remains open).
+    await page.keyboard.press('Control+p');
+    await dropdown.waitFor();
+    await dropdown.getByRole('button', { name: 'Content', exact: true }).click();
+    await dropdown.waitFor();
+    const contentInput = page.locator('.top-bar-center').getByLabel('Search file content');
 
     // 3. Debounce + stale-result suppression: start slow_old, wait for its backend call to begin, then type fast_new.
     await contentInput.fill('slow_old');
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'slow_old'));
     await contentInput.fill('fast_new');
-    await page.locator('.search-content-result', { hasText: 'alpha.md' }).waitFor();
+    await dropdown.locator('.search-content-result', { hasText: 'alpha.md' }).waitFor();
     await page.waitForTimeout(550);
-    assert.equal(await page.locator('.search-content-result', { hasText: 'STALE SLOW RESULT' }).count(), 0);
+    assert.equal(await dropdown.locator('.search-content-result', { hasText: 'STALE SLOW RESULT' }).count(), 0);
 
-    // 4. Click fast_new hit (alpha.md line 3, UTF-16 column 4 after emoji + space) and verify cursor lands right before "target_marker"!
+    // 4. Click fast_new hit (alpha.md line 3, UTF-16 column 4 after emoji + space), verify dropdown closes and cursor lands right before "target_marker".
     // Note: status bar counts code points (Col 3), while CodeMirror offset uses UTF-16 units (column 4 -> offset 3).
-    await page.locator('.search-content-result', { hasText: 'alpha.md' }).click();
+    await dropdown.locator('.search-content-result', { hasText: 'alpha.md' }).click();
+    await dropdown.waitFor({ state: 'detached' });
     await page.locator('.note-panel[data-note-path="alpha.md"]:not(.inactive)').waitFor();
     await page.locator('.status-details').getByText('Ln 3, Col 3').waitFor();
     const afterCaretText = await page.evaluate(() => {
@@ -199,7 +224,7 @@ async function maybeScreenshot(page, filename) {
 
     // 5. Only dirty tab (beta.md) is sent in snapshots, NOT clean alpha.md!
     await contentInput.fill('UNSAVED_ONLY');
-    await page.locator('.search-content-result', { hasText: 'beta.md' }).waitFor();
+    await dropdown.locator('.search-content-result', { hasText: 'beta.md' }).waitFor();
     const snapshotCall = await page.evaluate(() => window.contentSearchCalls.find((c) => c.query === 'UNSAVED_ONLY'));
     assert.ok(snapshotCall);
     assert.equal(snapshotCall.snapshots.length, 1);
@@ -207,10 +232,10 @@ async function maybeScreenshot(page, filename) {
 
     // 6. Case sensitivity toggle updates results and passes case_mode.
     await contentInput.fill('camelcasevalue');
-    await page.locator('.search-content-result', { hasText: 'helper.py' }).waitFor();
+    await dropdown.locator('.search-content-result', { hasText: 'helper.py' }).waitFor();
     await maybeScreenshot(page, 'content_search.png');
-    await page.getByRole('button', { name: 'Match case', exact: true }).click();
-    await page.getByText('No matches.', { exact: true }).waitFor();
+    await dropdown.getByRole('button', { name: 'Match case', exact: true }).click();
+    await dropdown.getByText('No matches.', { exact: true }).waitFor();
     const caseCalls = await page.evaluate(() => window.contentSearchCalls.filter((c) => c.query === 'camelcasevalue').map((c) => c.caseMode));
     assert.deepEqual(caseCalls, ['ignore_case', 'match_case']);
 

@@ -7,7 +7,7 @@
   import Icon from './Icon.svelte'
   import { icons } from './icons'
   import PopupMenu from './PopupMenu.svelte'
-  import { buildBreadcrumb, isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
+  import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import { FileSession } from './fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
@@ -154,7 +154,6 @@
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
   let rendered = $derived(mode === 'read' ? renderMarkdown(session.text, session.path, effectiveMediaUrl) : '')
-  let breadcrumb = $derived(buildBreadcrumb(session.path, workspaceName))
 
   function refreshOutlineNow(text: string) {
     if (outlineTimer !== undefined) {
@@ -567,7 +566,7 @@
           if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
         }
       },
-      { rootMargin: '400px 0px' },
+      { root: node.closest('.note-scroll'), rootMargin: '400px 0px' },
     )
     for (const codeEl of codeElements) {
       const lang = extractCodeLanguage(codeEl)
@@ -691,32 +690,33 @@
       <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
       <button class="icon-button note-nav-btn" onclick={() => onNavigateForward?.()} disabled={!canGoForward || freezeEditors} aria-label="Navigate forward" title="Navigate forward"><Icon name="arrow-right" size={14} /></button>
     </div>
-    <div class="note-breadcrumb" title={session.path ?? ''}>
-      {#if breadcrumb.prefix}<span class="note-breadcrumb-dir">{breadcrumb.prefix}</span>{/if}{#if breadcrumb.file}<span class="note-breadcrumb-file">{breadcrumb.file}</span>{/if}
-    </div>
     {#if session.path}
-      <button onclick={() => mode = 'source'} aria-pressed={mode === 'source'} aria-label="Source" title="Source"><Icon name="source-code" /></button>
-      <button onclick={() => mode = 'live'} aria-pressed={mode === 'live'} aria-label="Live" title="Live"><Icon name="rich-page" /></button>
-      <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read"><Icon name="book-open" /></button>
-      <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" /></button>
-      <details class="note-more-menu" bind:open={moreMenuOpen}>
-        <summary aria-label="More note actions" title="More note actions"><Icon name="ellipsis" /></summary>
-        <PopupMenu class="note-more-content">
-          <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
-          <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
-          <div class="popup-menu-divider"></div>
-          <strong>Read surface</strong>
-          <button class="popup-menu-item" aria-pressed={readSurface === 'framed'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('framed') }}>Framed{#if readSurface === 'framed'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-          <button class="popup-menu-item" aria-pressed={readSurface === 'seamless'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('seamless') }}>Seamless{#if readSurface === 'seamless'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-          {#if pageWidthPresets.length}
+      <div class="note-toolbar-actions">
+        <div class="note-mode-group" role="group" aria-label="Editor mode">
+          <button onclick={() => mode = 'source'} aria-pressed={mode === 'source'} aria-label="Source" title="Source"><Icon name="source-code" size={14} /></button>
+          <button onclick={() => mode = 'live'} aria-pressed={mode === 'live'} aria-label="Live" title="Live"><Icon name="rich-page" size={14} /></button>
+          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read"><Icon name="book-open" size={14} /></button>
+        </div>
+        <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>
+        <details class="note-more-menu" bind:open={moreMenuOpen}>
+          <summary aria-label="More note actions" title="More note actions"><Icon name="ellipsis" size={14} /></summary>
+          <PopupMenu class="note-more-content">
+            <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
+            <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
             <div class="popup-menu-divider"></div>
-            <strong>Page width</strong>
-            {#each pageWidthPresets as preset (preset.value)}
-              <button class="popup-menu-item" aria-pressed={pageWidth === preset.value} title={preset.title} onclick={() => { moreMenuOpen = false; void onSetPageWidth?.(preset.value) }}>{preset.label}{#if pageWidth === preset.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-            {/each}
-          {/if}
-        </PopupMenu>
-      </details>
+            <strong>Read surface</strong>
+            <button class="popup-menu-item" aria-pressed={readSurface === 'framed'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('framed') }}>Framed{#if readSurface === 'framed'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item" aria-pressed={readSurface === 'seamless'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('seamless') }}>Seamless{#if readSurface === 'seamless'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            {#if pageWidthPresets.length}
+              <div class="popup-menu-divider"></div>
+              <strong>Page width</strong>
+              {#each pageWidthPresets as preset (preset.value)}
+                <button class="popup-menu-item" aria-pressed={pageWidth === preset.value} title={preset.title} onclick={() => { moreMenuOpen = false; void onSetPageWidth?.(preset.value) }}>{preset.label}{#if pageWidth === preset.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+              {/each}
+            {/if}
+          </PopupMenu>
+        </details>
+      </div>
     {/if}
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->

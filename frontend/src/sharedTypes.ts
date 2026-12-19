@@ -1,6 +1,6 @@
 // Types shared across multiple UI components. Component-local types stay in their own files.
 
-export type ThemeId = 'warm-charcoal' | 'warm-paper'
+export type ThemeId = 'warm-charcoal' | 'warm-paper' | 'sage-dark' | 'sage-light'
 export type NoteMode = 'live' | 'source' | 'read'
 export type SurfaceMode = 'framed' | 'seamless'
 export type PageWidthPreset = '74ch' | '96ch' | '100%'

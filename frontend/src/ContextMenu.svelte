@@ -56,6 +56,7 @@
     void y
     void items
     let cancelled = false
+    const openedAt = performance.now()
     void tick().then(() => {
       if (cancelled || !menuEl) return
       clampPosition()
@@ -68,7 +69,18 @@
     function handleContextMenu(event: MouseEvent) {
       if (menuEl && !menuEl.contains(event.target as Node)) onClose(false)
     }
-    function handleScroll() {
+    function handleScroll(event: Event) {
+      // Ignore programmatic CodeMirror scroll adjustments triggered when opening a menu blurs a wrapped line.
+      if (
+        performance.now() - openedAt < 150
+        && event.target instanceof Element
+        && event.target.closest('.cm-scroller')
+      ) {
+        return
+      }
+      onClose(false)
+    }
+    function handleWheel() {
       onClose(false)
     }
     function handleResize() {
@@ -109,6 +121,7 @@
     document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('contextmenu', handleContextMenu, true)
     window.addEventListener('scroll', handleScroll, true)
+    window.addEventListener('wheel', handleWheel, { capture: true, passive: true })
     window.addEventListener('resize', handleResize)
     window.addEventListener('blur', handleBlur)
     document.addEventListener('keydown', handleKeydown, true)
@@ -118,6 +131,7 @@
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('contextmenu', handleContextMenu, true)
       window.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('wheel', handleWheel, true)
       window.removeEventListener('resize', handleResize)
       window.removeEventListener('blur', handleBlur)
       document.removeEventListener('keydown', handleKeydown, true)

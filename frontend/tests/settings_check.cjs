@@ -161,8 +161,23 @@ const net = require('node:net');
     await page.goto(baseUrl);
 
     // 1. Blocked extensions stay locked while startup settings are loading.
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
+    const openSettings = async () => {
+      await page.locator('.settings-menu > summary').click();
+      await page.getByRole('button', { name: 'Open Settings' }).click();
+      await page.locator('.settings-modal[role="dialog"]').waitFor();
+      assert.equal(await page.locator('.document-tabs-list [role="tab"]', { hasText: 'Settings' }).count(), 0);
+      assert.equal(await page.locator('.settings-document-tab').count(), 0);
+    };
+    const closeSettingsByButton = async () => {
+      await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+      await page.locator('.settings-modal').waitFor({ state: 'detached' });
+    };
+    const closeSettingsByEscape = async () => {
+      await page.keyboard.press('Escape');
+      await page.locator('.settings-modal').waitFor({ state: 'detached' });
+    };
+
+    await openSettings();
     await page.getByRole('tab', { name: 'Application' }).click();
     const extInput = page.locator('#settings-blocked-extensions');
     await extInput.waitFor();
@@ -177,22 +192,28 @@ const net = require('node:net');
 
     // Workspace actions in Settings and the picker share the same list.
     await page.evaluate(() => { window.workspaceChoice = 'extra'; });
-    await page.locator('.settings-tab:not(.inactive)').getByRole('button', { name: 'Add workspace...' }).click();
-    await page.locator('.settings-tab:not(.inactive)').getByText('extra', { exact: true }).waitFor();
+    await page.locator('.settings-modal').getByRole('button', { name: 'Add workspace...' }).click();
+    await page.locator('.settings-modal').getByText('extra', { exact: true }).waitFor();
+    await closeSettingsByButton();
     await page.locator('.workspace-picker > summary').click();
     await page.getByRole('button', { name: 'extra', exact: true }).waitFor();
     await page.locator('.workspace-picker > summary').click();
+    await openSettings();
+    await page.getByRole('tab', { name: 'Application' }).click();
     await page.evaluate(() => { window.workspaceChoice = 'relocated'; });
-    await page.locator('.settings-tab:not(.inactive)').getByRole('button', { name: 'Change path for extra' }).click();
-    await page.locator('.settings-tab:not(.inactive)').getByText('relocated', { exact: true }).waitFor();
+    await page.locator('.settings-modal').getByRole('button', { name: 'Change path for extra' }).click();
+    await page.locator('.settings-modal').getByText('relocated', { exact: true }).waitFor();
     page.once('dialog', (dialog) => dialog.accept());
-    await page.locator('.settings-tab:not(.inactive)').getByRole('button', { name: 'Remove relocated' }).click();
-    assert.equal(await page.locator('.settings-tab:not(.inactive)').getByText('relocated', { exact: true }).count(), 0);
+    await page.locator('.settings-modal').getByRole('button', { name: 'Remove relocated' }).click();
+    assert.equal(await page.locator('.settings-modal').getByText('relocated', { exact: true }).count(), 0);
+    await closeSettingsByEscape();
     await page.locator('.workspace-picker > summary').click();
     assert.equal(await page.getByRole('button', { name: 'relocated', exact: true }).count(), 0);
     await page.locator('.workspace-picker > summary').click();
 
     // 2. Concurrent typing while saving .foo must not be cleared when .foo completes.
+    await openSettings();
+    await page.getByRole('tab', { name: 'Application' }).click();
     await page.evaluate(() => window.holdBlockedSave());
     await extInput.fill('.foo');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -216,6 +237,7 @@ const net = require('node:net');
     await page.getByRole('alert').filter({ hasText: 'Could not save blocked extensions.' }).waitFor();
     assert.equal(await page.getByRole('listitem').filter({ hasText: '.bad' }).count(), 0);
     assert.equal(await extInput.inputValue(), '.bad');
+    await closeSettingsByEscape();
 
     // 4. OutlinePanel preserves filter across hide/show, jumps to heading, and updates on tab switch.
     await page.locator('.workspace-picker > summary').click();
@@ -224,6 +246,7 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'note.md', exact: true }).click();
     await page.locator('.note-outline a').first().waitFor();
     assert.equal(await page.locator('.note-outline a').count(), 3);
+    await page.getByRole('button', { name: 'Toggle heading filter' }).click();
     await page.getByLabel('Filter headings').fill('child');
     assert.equal(await page.locator('.note-outline a').count(), 2);
     await page.getByRole('button', { name: 'Toggle contents panel' }).click();
@@ -264,13 +287,19 @@ const net = require('node:net');
     assert.equal(await page.evaluate(() => window.copiedText), "print('hi')");
 
     // 6. Typography font weight selector persists and updates CSS variable.
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await openSettings();
     await page.getByRole('tab', { name: 'Workspace' }).click();
+    await page.locator('.setting-select > summary[aria-label="Reading font weight"]').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.settings-modal').count(), 1);
+    assert.equal(await page.locator('.settings-modal details.setting-select[open]').count(), 0);
     await page.locator('.setting-select > summary[aria-label="Reading font weight"]').click();
     await page.getByRole('button', { name: 'Medium', exact: true }).click();
     await page.waitForFunction(() => window.appearance.font_weights.body === 500);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--font-weight-body').trim()), '500');
+    assert.equal(await page.locator('.document-tabs-list [role="tab"]', { hasText: 'note.md' }).count(), 1);
+    await closeSettingsByButton();
+    await page.locator('.note-panel[data-note-path="note.md"]:not(.inactive)').waitFor();
 
     // 7. Markdown regressions: no Setext block swallowing, nested heading jumpToHeading, code language labels/highlighting.
     await page.getByRole('button', { name: 'regressions.md', exact: true }).click();
@@ -331,10 +360,8 @@ const net = require('node:net');
     assert.equal(await page.evaluate(() => window.copiedText), 'raw line one\nraw line two');
 
     // 9. Markdown styles and theme-scoped color overrides apply in both Live Preview and Read mode, switch by theme, and reset.
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await openSettings();
     await page.getByRole('tab', { name: 'Workspace' }).click();
-    await page.getByText('Customize Markdown colors and styles').click();
 
     await page.locator('.setting-select > summary[aria-label="Heading font"]').click();
     await page.locator('.popup-menu[aria-label="Heading font"] button', { hasText: 'Georgia (Serif)' }).click();
@@ -361,6 +388,8 @@ const net = require('node:net');
     await page.getByLabel('Table striped rows').check();
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-table-border-color').trim()), '#887766');
     assert.notEqual(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-table-stripe-bg').trim()), 'transparent');
+    // Escape closes Settings modal even while a disclosure section is expanded.
+    await closeSettingsByEscape();
 
     // Open styled.md and move cursor to Tail line so Live Preview renders idle nodes.
     await page.getByRole('button', { name: 'styled.md', exact: true }).click();
@@ -425,8 +454,7 @@ const net = require('node:net');
     assert.deepEqual(readStyles, liveStyles);
 
     // Switch theme to Warm Paper: warm-charcoal color overrides disappear, formatting persists.
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await openSettings();
     await page.locator('.setting-select > summary[aria-label="Theme"]').click();
     await page.getByRole('button', { name: 'Warm Paper', exact: true }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-paper');
@@ -452,15 +480,18 @@ const net = require('node:net');
     assert.equal((await modePicker.innerText()).trim(), 'Live');
     for (const mode of ['Source', 'Read', 'Live']) {
       await modePicker.click();
-      await page.getByRole('button', { name: mode, exact: true }).click();
+      await page.locator('.settings-modal').getByRole('button', { name: mode, exact: true }).click();
       await modePicker.getByText(mode, { exact: true }).waitFor();
+      assert.equal(await page.locator('.document-tabs-list [role="tab"]', { hasText: 'styled.md' }).count(), 1);
+      await closeSettingsByButton();
       await page.getByRole('button', { name: 'Close styled.md', exact: true }).click();
       await styledPanel.waitFor({ state: 'detached' });
       await page.getByRole('button', { name: 'styled.md', exact: true }).click();
       const activeMode = styledPanel.getByRole('button', { name: mode, exact: true, pressed: true });
       await activeMode.waitFor();
-      await page.getByRole('tab', { name: 'Settings' }).click();
+      await openSettings();
     }
+    await closeSettingsByEscape();
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
 

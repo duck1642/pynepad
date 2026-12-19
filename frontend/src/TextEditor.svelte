@@ -6,7 +6,6 @@
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import {
-    buildBreadcrumb,
     createBaseEditorExtensions,
     foldGutterExtension,
     isClickOnScrollbar,
@@ -113,8 +112,6 @@
     },
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
-
-  let breadcrumb = $derived(buildBreadcrumb(session.path ?? filePath, workspaceName))
 
   $effect(() => {
     const key = tabKey
@@ -275,18 +272,17 @@
       <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
       <button class="icon-button note-nav-btn" onclick={() => onNavigateForward?.()} disabled={!canGoForward || freezeEditors} aria-label="Navigate forward" title="Navigate forward"><Icon name="arrow-right" size={14} /></button>
     </div>
-    <div class="note-breadcrumb" title={session.path ?? filePath}>
-      {#if breadcrumb.prefix}<span class="note-breadcrumb-dir">{breadcrumb.prefix}</span>{/if}{#if breadcrumb.file}<span class="note-breadcrumb-file">{breadcrumb.file}</span>{/if}
-    </div>
     {#if session.path}
-      <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" /></button>
-      <details class="note-more-menu" bind:open={moreMenuOpen}>
-        <summary aria-label="More file actions" title="More file actions"><Icon name="ellipsis" /></summary>
-        <PopupMenu class="note-more-content">
-          <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
-          <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
-        </PopupMenu>
-      </details>
+      <div class="note-toolbar-actions">
+        <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>
+        <details class="note-more-menu" bind:open={moreMenuOpen}>
+          <summary aria-label="More file actions" title="More file actions"><Icon name="ellipsis" size={14} /></summary>
+          <PopupMenu class="note-more-content">
+            <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
+            <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
+          </PopupMenu>
+        </details>
+      </div>
     {/if}
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->

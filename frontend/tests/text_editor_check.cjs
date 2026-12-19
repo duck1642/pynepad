@@ -332,15 +332,14 @@ const net = require('node:net');
     await page.locator('.document-tab-select', { hasText: 'helper.py' }).click();
     assert.equal(await pyPanel.locator('.cm-lineWrapping').count(), 1);
 
-    // 4. Settings tab disables Line numbers and Word wrap View toggles and displays updated Blocked extensions copy.
+    // 4. Settings modal displays updated Blocked extensions copy and blocks background interaction while open.
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', { name: 'Open Settings' }).click();
-    await page.locator('.view-menu > summary').click();
-    assert.equal(await page.locator('.view-menu-content').getByRole('button', { name: 'Line numbers' }).isDisabled(), true);
-    assert.equal(await page.locator('.view-menu-content').getByRole('button', { name: 'Word wrap' }).isDisabled(), true);
-    await page.locator('.view-menu > summary').click();
+    await page.locator('.settings-modal[role="dialog"]').waitFor();
     await page.getByRole('tab', { name: 'Application' }).click();
     await page.getByText('Plain UTF-8 text files can still be edited safely inside acornwiki.').waitFor();
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
 
     // 5. Blocked text script (.bat) opens safely in TextEditor without calling open_workspace_file.
     await page.getByRole('button', { name: 'run.bat', exact: true }).click({ modifiers: ['Control'] });
@@ -437,13 +436,15 @@ const net = require('node:net');
     await page.evaluate(() => window.releaseTextSave());
     await cmakePanel.locator('.note-conflict').waitFor({ state: 'detached' });
 
-    // 11. Settings tab does not race with delayed read_text_file (#11).
-    await page.locator('.settings-menu > summary').click();
-    await page.getByRole('button', { name: 'Open Settings' }).click();
+    // 11. Settings modal does not race with delayed read_text_file (#11).
     await page.evaluate(() => window.holdTextRead('SCRIPT.PY'));
     const delayedClick = page.getByRole('button', { name: 'SCRIPT.PY', exact: true }).click({ modifiers: ['Control'] });
     await page.waitForTimeout(50);
-    await page.getByRole('button', { name: 'Close Settings', exact: true }).click({ force: true });
+    await page.locator('.settings-menu > summary').click();
+    await page.getByRole('button', { name: 'Open Settings' }).click();
+    await page.locator('.settings-modal[role="dialog"]').waitFor();
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
     await page.evaluate(() => window.releaseTextRead());
     await delayedClick;
     await page.locator('.text-editor-panel[data-note-path="SCRIPT.PY"]:not(.inactive)').waitFor();

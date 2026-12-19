@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import type { IndexStatus, LinkResult } from './sharedTypes'
 
   let {
@@ -12,6 +13,10 @@
     error,
     outgoingError = '',
     unresolvedError = '',
+    filterQuery = '',
+    incomingOpen = $bindable(true),
+    outgoingOpen = $bindable(true),
+    unresolvedOpen = $bindable(true),
     onOpenBacklink,
     onOpenOutgoingLink,
     onRebuildIndex,
@@ -26,12 +31,31 @@
     error: string
     outgoingError?: string
     unresolvedError?: string
+    filterQuery?: string
+    incomingOpen?: boolean
+    outgoingOpen?: boolean
+    unresolvedOpen?: boolean
     onOpenBacklink: (link: LinkResult, newTab: boolean) => void | Promise<void>
     onOpenOutgoingLink?: (link: LinkResult, newTab: boolean) => void | Promise<void>
     onRebuildIndex: () => void | Promise<void>
   } = $props()
 
-  let activeView = $state<'incoming' | 'outgoing' | 'unresolved'>('incoming')
+  let normalizedFilter = $derived(filterQuery.trim().toLowerCase())
+  let filtering = $derived(normalizedFilter.length > 0)
+
+  function matchesFilter(link: LinkResult): boolean {
+    if (!normalizedFilter) return true
+    return (
+      link.source.toLowerCase().includes(normalizedFilter)
+      || link.target.toLowerCase().includes(normalizedFilter)
+      || link.fragment.toLowerCase().includes(normalizedFilter)
+      || link.destination.toLowerCase().includes(normalizedFilter)
+    )
+  }
+
+  let filteredIncoming = $derived(filtering ? links.filter(matchesFilter) : links)
+  let filteredOutgoing = $derived(filtering ? outgoingLinks.filter(matchesFilter) : outgoingLinks)
+  let filteredUnresolved = $derived(filtering ? unresolvedLinks.filter(matchesFilter) : unresolvedLinks)
 
   function fileNameOf(path: string): string {
     return path.split(/[\\/]/).pop() ?? path
@@ -96,126 +120,157 @@
     {@const showIncomingCount = status.state === 'ready' && !loading && !error}
     {@const showOutgoingCount = status.state === 'ready' && !loading && !outgoingError}
     {@const showUnresolvedCount = status.state === 'ready' && !unresolvedLoading && !unresolvedError}
-    <div class="links-subtabs" role="group" aria-label="Link views">
-      <button
-        type="button"
-        class="links-subtab"
-        aria-pressed={activeView === 'incoming'}
-        onclick={() => { activeView = 'incoming' }}
-      >
-        <span>Incoming</span>
-        {#if showIncomingCount}<span class="links-subtab-count">{links.length}</span>{/if}
-      </button>
-      <button
-        type="button"
-        class="links-subtab"
-        aria-pressed={activeView === 'outgoing'}
-        onclick={() => { activeView = 'outgoing' }}
-      >
-        <span>Outgoing</span>
-        {#if showOutgoingCount}<span class="links-subtab-count">{outgoingLinks.length}</span>{/if}
-      </button>
-      <button
-        type="button"
-        class="links-subtab"
-        aria-pressed={activeView === 'unresolved'}
-        onclick={() => { activeView = 'unresolved' }}
-      >
-        <span>Unresolved</span>
-        {#if showUnresolvedCount}<span class="links-subtab-count">{unresolvedLinks.length}</span>{/if}
-      </button>
+    <div class="links-accordions" aria-label="Link views">
+      <section class="links-section" data-links-section="incoming">
+        <button
+          type="button"
+          class="links-section-head"
+          aria-expanded={incomingOpen}
+          onclick={() => { incomingOpen = !incomingOpen }}
+        >
+          <span class="links-section-title">
+            <Icon name={incomingOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+            <span>Incoming</span>
+          </span>
+          {#if showIncomingCount}<span class="links-section-count">{filteredIncoming.length}</span>{/if}
+        </button>
+        {#if incomingOpen}
+          <div class="links-section-body">
+            {#if loading}
+              <p class="outline-empty" role="status">Loading backlinks...</p>
+            {:else if error}
+              <div class="backlinks-error" role="alert">
+                <p>{error}</p>
+                <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
+              </div>
+            {:else if !notePath || links.length === 0}
+              <p class="outline-empty">No backlinks to this note.</p>
+            {:else if filteredIncoming.length === 0}
+              <p class="outline-empty">No matching links.</p>
+            {:else}
+              <nav class="backlinks-nav" aria-label="Note backlinks">
+                <ul>
+                  {#each filteredIncoming as link, index (`${index}:${link.source}:${link.byte_start}`)}
+                    {@render linkRow(
+                      link,
+                      `${link.source}:${link.line}:${link.column}`,
+                      fileNameOf(link.source),
+                      link.source,
+                      link.destination,
+                      link.destination,
+                      false,
+                      onOpenBacklink,
+                    )}
+                  {/each}
+                </ul>
+              </nav>
+            {/if}
+          </div>
+        {/if}
+      </section>
+
+      <section class="links-section" data-links-section="outgoing">
+        <button
+          type="button"
+          class="links-section-head"
+          aria-expanded={outgoingOpen}
+          onclick={() => { outgoingOpen = !outgoingOpen }}
+        >
+          <span class="links-section-title">
+            <Icon name={outgoingOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+            <span>Outgoing</span>
+          </span>
+          {#if showOutgoingCount}<span class="links-section-count">{filteredOutgoing.length}</span>{/if}
+        </button>
+        {#if outgoingOpen}
+          <div class="links-section-body">
+            {#if loading}
+              <p class="outline-empty" role="status">Loading outgoing links...</p>
+            {:else if outgoingError}
+              <div class="backlinks-error" role="alert">
+                <p>{outgoingError}</p>
+                <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
+              </div>
+            {:else if !notePath}
+              <p class="outline-empty">Open a Markdown note to see outgoing links.</p>
+            {:else if outgoingLinks.length === 0}
+              <p class="outline-empty">No outgoing links in this note.</p>
+            {:else if filteredOutgoing.length === 0}
+              <p class="outline-empty">No matching links.</p>
+            {:else}
+              <nav class="backlinks-nav" aria-label="Outgoing links">
+                <ul>
+                  {#each filteredOutgoing as link, index (`${index}:${link.source}:${link.byte_start}`)}
+                    {@const targetLabel = withFragment(fileNameOf(link.target), link.fragment)}
+                    {@const targetPath = withFragment(link.target, link.fragment)}
+                    {@const destinationLabel = link.destination || targetPath}
+                    {@const openHandler = link.resolved ? onOpenOutgoingLink : (onOpenOutgoingLink ?? onOpenBacklink)}
+                    {@render linkRow(
+                      link,
+                      link.resolved ? targetPath : `${link.source}:${link.line}:${link.column}`,
+                      targetLabel,
+                      targetPath,
+                      destinationLabel,
+                      destinationLabel,
+                      !link.resolved,
+                      openHandler,
+                    )}
+                  {/each}
+                </ul>
+              </nav>
+            {/if}
+          </div>
+        {/if}
+      </section>
+
+      <section class="links-section" data-links-section="unresolved">
+        <button
+          type="button"
+          class="links-section-head"
+          aria-expanded={unresolvedOpen}
+          onclick={() => { unresolvedOpen = !unresolvedOpen }}
+        >
+          <span class="links-section-title">
+            <Icon name={unresolvedOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+            <span>Unresolved</span>
+          </span>
+          {#if showUnresolvedCount}<span class="links-section-count">{filteredUnresolved.length}</span>{/if}
+        </button>
+        {#if unresolvedOpen}
+          <div class="links-section-body">
+            {#if unresolvedLoading}
+              <p class="outline-empty" role="status">Loading unresolved links...</p>
+            {:else if unresolvedError}
+              <div class="backlinks-error" role="alert">
+                <p>{unresolvedError}</p>
+                <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
+              </div>
+            {:else if unresolvedLinks.length === 0}
+              <p class="outline-empty">No unresolved links in this workspace.</p>
+            {:else if filteredUnresolved.length === 0}
+              <p class="outline-empty">No matching links.</p>
+            {:else}
+              <nav class="backlinks-nav" aria-label="Unresolved links">
+                <ul>
+                  {#each filteredUnresolved as link, index (`${index}:${link.source}:${link.byte_start}`)}
+                    {@const targetPath = withFragment(link.target, link.fragment)}
+                    {@render linkRow(
+                      link,
+                      `${link.source}:${link.line}:${link.column}`,
+                      fileNameOf(link.source),
+                      link.source,
+                      `-> ${targetPath}`,
+                      targetPath,
+                      false,
+                      onOpenBacklink,
+                    )}
+                  {/each}
+                </ul>
+              </nav>
+            {/if}
+          </div>
+        {/if}
+      </section>
     </div>
-    {#if activeView === 'incoming'}
-      {#if loading}
-        <p class="outline-empty" role="status">Loading backlinks...</p>
-      {:else if error}
-        <div class="backlinks-error" role="alert">
-          <p>{error}</p>
-          <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
-        </div>
-      {:else if !notePath || links.length === 0}
-        <p class="outline-empty">No backlinks to this note.</p>
-      {:else}
-        <nav class="backlinks-nav" aria-label="Note backlinks">
-          <ul>
-            {#each links as link, index (`${index}:${link.source}:${link.byte_start}`)}
-              {@render linkRow(
-                link,
-                `${link.source}:${link.line}:${link.column}`,
-                fileNameOf(link.source),
-                link.source,
-                link.destination,
-                link.destination,
-                false,
-                onOpenBacklink,
-              )}
-            {/each}
-          </ul>
-        </nav>
-      {/if}
-    {:else if activeView === 'outgoing'}
-      {#if loading}
-        <p class="outline-empty" role="status">Loading outgoing links...</p>
-      {:else if outgoingError}
-        <div class="backlinks-error" role="alert">
-          <p>{outgoingError}</p>
-          <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
-        </div>
-      {:else if !notePath}
-        <p class="outline-empty">Open a Markdown note to see outgoing links.</p>
-      {:else if outgoingLinks.length === 0}
-        <p class="outline-empty">No outgoing links in this note.</p>
-      {:else}
-        <nav class="backlinks-nav" aria-label="Outgoing links">
-          <ul>
-            {#each outgoingLinks as link, index (`${index}:${link.source}:${link.byte_start}`)}
-              {@const targetLabel = withFragment(fileNameOf(link.target), link.fragment)}
-              {@const targetPath = withFragment(link.target, link.fragment)}
-              {@const destinationLabel = link.destination || targetPath}
-              {@const openHandler = link.resolved ? onOpenOutgoingLink : (onOpenOutgoingLink ?? onOpenBacklink)}
-              {@render linkRow(
-                link,
-                link.resolved ? targetPath : `${link.source}:${link.line}:${link.column}`,
-                targetLabel,
-                targetPath,
-                destinationLabel,
-                destinationLabel,
-                !link.resolved,
-                openHandler,
-              )}
-            {/each}
-          </ul>
-        </nav>
-      {/if}
-    {:else}
-      {#if unresolvedLoading}
-        <p class="outline-empty" role="status">Loading unresolved links...</p>
-      {:else if unresolvedError}
-        <div class="backlinks-error" role="alert">
-          <p>{unresolvedError}</p>
-          <button type="button" class="text-button" onclick={() => onRebuildIndex()}>Rebuild index</button>
-        </div>
-      {:else if unresolvedLinks.length === 0}
-        <p class="outline-empty">No unresolved links in this workspace.</p>
-      {:else}
-        <nav class="backlinks-nav" aria-label="Unresolved links">
-          <ul>
-            {#each unresolvedLinks as link, index (`${index}:${link.source}:${link.byte_start}`)}
-              {@const targetPath = withFragment(link.target, link.fragment)}
-              {@render linkRow(
-                link,
-                `${link.source}:${link.line}:${link.column}`,
-                fileNameOf(link.source),
-                link.source,
-                `-> ${targetPath}`,
-                targetPath,
-                false,
-                onOpenBacklink,
-              )}
-            {/each}
-          </ul>
-        </nav>
-      {/if}
-    {/if}
   {/if}
 </div>

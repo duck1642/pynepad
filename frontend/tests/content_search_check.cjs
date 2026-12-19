@@ -186,18 +186,22 @@ async function maybeScreenshot(page, filename) {
     await page.getByRole('button', { name: 'test', exact: true }).click();
     await page.getByRole('button', { name: 'alpha.md', exact: true }).waitFor();
 
-    // 1. Ctrl+K opens and focuses top-center CommandSearch; Escape dismisses it; Name search works.
+    // 1. Ctrl+P opens and focuses top-center CommandSearch; Ctrl+K does NOT open it; Escape dismisses it; Name search works.
     await page.keyboard.press('Control+k');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.cmd-search-dropdown').count(), 0, 'Ctrl+K should not open CommandSearch');
+
+    await page.keyboard.press('Control+p');
     const dropdown = page.locator('.cmd-search-dropdown');
     await dropdown.waitFor();
     const searchInput = page.locator('.top-bar-center').getByLabel('Search files');
-    assert.equal(await searchInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+K should focus the search input');
+    assert.equal(await searchInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+P should focus the search input');
     await searchInput.fill('alpha');
     await dropdown.locator('.search-results .search-result', { hasText: 'alpha.md' }).waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+p');
     await dropdown.waitFor();
     await searchInput.fill('');
     await page.keyboard.press('Escape');

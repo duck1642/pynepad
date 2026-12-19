@@ -62,6 +62,8 @@
     jumpToHeading?: (id: string) => void
     navigateToFragment?: (fragment: string) => Promise<void>
     navigateToLocation?: (line: number, column: number) => Promise<void>
+    toggleReadMode?: () => void
+    toggleSourceLiveMode?: () => void
   }
   type WorkspaceAppearance = {
     theme: string
@@ -661,19 +663,82 @@
         closeSettingsTab()
         return
       }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (modalOpen || moving || tabsLocked) return
+        if (event.key === 'ArrowLeft' && canGoBack) {
+          event.preventDefault()
+          void navigateBack()
+          return
+        }
+        if (event.key === 'ArrowRight' && canGoForward) {
+          event.preventDefault()
+          void navigateForward()
+          return
+        }
+        return
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toLowerCase()
+      if (event.shiftKey) {
+        if (key === 'm') {
+          if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+            event.preventDefault()
+            editors[activeTab.key]?.toggleReadMode?.()
+          }
+        } else if (key === 'e') {
+          if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+            event.preventDefault()
+            editors[activeTab.key]?.toggleSourceLiveMode?.()
+          }
+        } else if (key === 'f') {
+          if (!modalOpen && !moving && !tabsLocked) {
+            event.preventDefault()
+            handleOpenSearch('content')
+          }
+        } else if (key === 'h') {
+          if (!modalOpen && !moving && !tabsLocked) {
+            event.preventDefault()
+            handleOpenSearch('content', { replace: true })
+          }
+        } else if (key === 'b') {
+          if (!event.repeat && !modalOpen) {
+            event.preventDefault()
+            toggleFilePanel()
+          }
+        } else if (key === 'o') {
+          if (!event.repeat && !modalOpen) {
+            event.preventDefault()
+            toggleOutlinePanel()
+          }
+        }
+        return
+      }
       if (key === 'p') {
         event.preventDefault()
         if (tabsLocked || moving || modalOpen) return
         handleOpenSearch()
         return
       }
-      if (key === 'k') {
-        if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('.cm-editor'))) return
-        event.preventDefault()
-        if (tabsLocked || moving || modalOpen) return
-        handleOpenSearch()
+      if (key === ',') {
+        if (!event.repeat && !(bulkClose || movePrompt || deletePrompt || inputPrompt)) {
+          event.preventDefault()
+          if (settingsTabOpen) closeSettingsTab()
+          else openSettingsTab()
+        }
+        return
+      }
+      if (key === 'w') {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTabKey) {
+          event.preventDefault()
+          void closeNoteTab(activeTabKey)
+        }
+        return
+      }
+      if (key === 'n') {
+        if (!event.repeat && !modalOpen && !moving && !creating && !tabsLocked && workspaceId) {
+          event.preventDefault()
+          void createEntry('note')
+        }
         return
       }
       if (key !== 's') return
@@ -1944,10 +2009,10 @@
       menu.open = false
     }
   }
-  function handleOpenSearch() {
+  function handleOpenSearch(mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) {
     if (tabsLocked || moving || modalOpen) return
     closeOpenPopups()
-    void commandSearch?.openAndFocus()
+    void commandSearch?.openAndFocus(mode, options)
   }
   function isThemeId(value: string): value is ThemeId {
     return value === 'warm-charcoal' || value === 'warm-paper' || value === 'sage-dark' || value === 'sage-light'
@@ -2722,12 +2787,12 @@
   <div class="workspace-layout" class:files-hidden={!filePanelOpen} class:outline-open={showRightPanel} bind:clientWidth={layoutWidth} style:--files-width={`${panelWidths.files}px`} style:--contents-width={`${panelWidths.contents}px`} inert={modalOpen}>
     <nav class="activity-bar" aria-label="Application tools">
       <button class="activity-button" class:active={filePanelOpen} onclick={() => filePanelOpen = true} aria-label="Files" aria-pressed={filePanelOpen} title="Files"><Icon name="folder" /></button>
-      <button type="button" class="activity-button" onclick={handleOpenSearch} aria-label="Search" title="Search (Ctrl+K)"><Icon name="search" size={18} /></button>
+      <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title="Search (Ctrl+P)"><Icon name="search" size={18} /></button>
       <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
       <button class="activity-button" disabled aria-label="Command palette" title="Command palette is not available yet"><Icon name="terminal" /></button>
       <div class="activity-spacer"></div>
       <details bind:open={settingsOpen} class="settings-menu">
-        <summary class="activity-button" aria-label="Settings" title="Settings"><Icon name="settings" /></summary>
+        <summary class="activity-button" aria-label="Settings" title="Settings (Ctrl+,)"><Icon name="settings" /></summary>
         <PopupMenu class="settings-content">
           <button class="popup-menu-item" aria-label="Open Settings" onclick={openSettingsTab}><span>Settings...</span></button>
           <div class="popup-menu-divider"></div>

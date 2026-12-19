@@ -113,8 +113,14 @@
         : 'Search files...',
   )
 
-  export async function openAndFocus() {
+  export async function openAndFocus(initialMode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) {
     if (!workspaceId || moving) return
+    if (initialMode && searchMode !== initialMode) {
+      setSearchMode(initialMode)
+    }
+    if (initialMode === 'content' && options?.replace !== undefined) {
+      replaceOpen = Boolean(options.replace)
+    }
     openDropdown()
     await tick()
     searchInput?.focus()
@@ -775,7 +781,7 @@
         searchFiles()
       }}
     />
-    <kbd class="cmd-search-kbd" aria-hidden="true">Ctrl+K</kbd>
+    <kbd class="cmd-search-kbd" aria-hidden="true">Ctrl+P</kbd>
   </div>
 
   {#if dropdownOpen && workspaceId && !moving}

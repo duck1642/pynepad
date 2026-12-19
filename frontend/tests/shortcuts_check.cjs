@@ -1,0 +1,194 @@
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
+const net = require('node:net');
+
+(async () => {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const vite = spawn(
+    process.execPath,
+    [path.resolve(__dirname, '../node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    { cwd: path.resolve(__dirname, '..'), stdio: 'ignore' },
+  );
+  let browser;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try { if ((await fetch(baseUrl)).ok) break; } catch {}
+      if (attempt >= 100 || vite.exitCode !== null) throw Error('Vite did not start');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err));
+
+    await page.addInitScript(() => {
+      const notes = new Map([
+        ['alpha.md', { content: '# Alpha\n\nword\n', version: '1', has_bom: false }],
+        ['beta.md', { content: '# Beta\n\nSecond note.\n', version: '1', has_bom: false }],
+      ]);
+      const treeSnapshot = {
+        workspace_id: 'w',
+        revision: 1,
+        watcher_error: null,
+        directories: [{
+          workspace_id: 'w',
+          path: '',
+          items: [
+            { name: 'alpha.md', is_directory: false, modified_time: null },
+            { name: 'beta.md', is_directory: false, modified_time: null },
+          ],
+          loading: false,
+          stale: false,
+          error: null,
+        }],
+      };
+      window.pywebview = {
+        state: new EventTarget(),
+        api: {
+          get_settings: async () => ({
+            workspaces: ['test'],
+            blocked_extensions: [],
+            editor: { autosave: false, auto_reload: true, reload_notice: true },
+          }),
+          get_workspace_settings: async () => ({
+            automatic_link_update: true,
+            link_update_scope: 'skip_hidden',
+            new_notes_folder: '.',
+            default_note_mode: 'live',
+            deletion_mode: 'recycle_bin',
+            appearance: {
+              theme: 'warm-charcoal',
+              surface_mode: 'seamless',
+              page_width: '96ch',
+              fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] },
+              font_sizes: { ui: 14, body: 16, monospace: 14 },
+              font_weights: { ui: 400, body: 400, monospace: 400 },
+              file_icons: { set: 'minimal', extensions: {} },
+            },
+          }),
+          open_workspace: async () => treeSnapshot,
+          get_tree: async () => treeSnapshot,
+          refresh_tree: async () => treeSnapshot,
+          set_open_files: async () => {},
+          read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
+          search_workspace: async () => ({ items: [], truncated: false, error: null }),
+          search_workspace_content: async () => ({ results: [], truncated: false, cancelled: false, error: null }),
+          cancel_workspace_content_search: async () => {},
+        },
+      };
+    });
+
+    await page.goto(baseUrl);
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await page.getByRole('button', { name: 'alpha.md', exact: true }).waitFor();
+
+    // 1. Ctrl+K outside editor does NOT open CommandSearch; Ctrl+P does.
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.cmd-search-dropdown').count(), 0);
+    await page.keyboard.press('Control+p');
+    const dropdown = page.locator('.cmd-search-dropdown');
+    await dropdown.waitFor();
+    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+P');
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    // Open alpha.md (defaults to Live).
+    await page.getByRole('button', { name: 'alpha.md', exact: true }).click();
+    const alphaPanel = page.locator('.note-panel[data-note-path="alpha.md"]:not(.inactive)');
+    await alphaPanel.waitFor();
+    await alphaPanel.getByRole('button', { name: 'Live', exact: true, pressed: true }).waitFor();
+
+    // 2. Ctrl+Shift+E toggles Live <-> Source; Ctrl+Shift+M toggles Read and restores previous edit mode.
+    await page.keyboard.press('Control+Shift+e');
+    await alphaPanel.getByRole('button', { name: 'Source', exact: true, pressed: true }).waitFor();
+    await page.keyboard.press('Control+Shift+m');
+    await alphaPanel.getByRole('button', { name: 'Read', exact: true, pressed: true }).waitFor();
+    await page.keyboard.press('Control+Shift+m');
+    await alphaPanel.getByRole('button', { name: 'Source', exact: true, pressed: true }).waitFor();
+    await page.keyboard.press('Control+Shift+e');
+    await alphaPanel.getByRole('button', { name: 'Live', exact: true, pressed: true }).waitFor();
+
+    // 3. CodeMirror shortcuts Ctrl+B, Ctrl+E, and Ctrl+K inside editor still work without conflicts.
+    await alphaPanel.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nhello');
+    await page.keyboard.press('Shift+Home');
+    await page.keyboard.press('Control+b');
+    await page.waitForFunction(() => document.querySelector('.note-panel:not(.inactive) .cm-content')?.textContent?.includes('**hello**'));
+    await page.keyboard.press('Control+e');
+    await page.waitForFunction(() => document.querySelector('.note-panel:not(.inactive) .cm-content')?.textContent?.includes('**`hello`**'));
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' ');
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.querySelector('.note-panel:not(.inactive) .cm-content')?.textContent?.includes('[link](url)'));
+    assert.equal(await dropdown.count(), 0);
+    // Undo back to clean state so Ctrl+W closes without prompt.
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Control+z');
+    await page.keyboard.press('Escape');
+
+    // 4. Ctrl+Shift+F opens Content search; Ctrl+Shift+H opens Content search with Replace bar.
+    await page.keyboard.press('Control+Shift+f');
+    await dropdown.waitFor();
+    await dropdown.getByRole('button', { name: 'Content', exact: true, pressed: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    await page.keyboard.press('Control+Shift+h');
+    await dropdown.waitFor();
+    await dropdown.getByRole('button', { name: 'Content', exact: true, pressed: true }).waitFor();
+    await dropdown.getByLabel('Replace with', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    // 5. Ctrl+Shift+B toggles file tree; Ctrl+Shift+O toggles right sidebar.
+    await page.keyboard.press('Control+Shift+b');
+    await page.locator('.workspace-layout.files-hidden').waitFor();
+    await page.keyboard.press('Control+Shift+b');
+    await page.locator('.workspace-layout:not(.files-hidden)').waitFor();
+
+    await page.keyboard.press('Control+Shift+o');
+    await page.locator('.workspace-layout:not(.outline-open)').waitFor();
+    await page.keyboard.press('Control+Shift+o');
+    await page.locator('.workspace-layout.outline-open').waitFor();
+
+    // 6. Ctrl+, toggles Settings modal.
+    await page.keyboard.press('Control+,');
+    await page.locator('.settings-modal[role="dialog"]').waitFor();
+    await page.keyboard.press('Control+,');
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
+
+    // 7. Alt+ArrowLeft / Alt+ArrowRight navigates history between alpha.md and beta.md.
+    await page.getByRole('button', { name: 'beta.md', exact: true }).click({ modifiers: ['Control'] });
+    const betaPanel = page.locator('.note-panel[data-note-path="beta.md"]:not(.inactive)');
+    await betaPanel.waitFor();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await alphaPanel.waitFor();
+    await page.keyboard.press('Alt+ArrowRight');
+    await betaPanel.waitFor();
+
+    // 8. Ctrl+W closes the active tab (beta.md).
+    await page.keyboard.press('Control+w');
+    await betaPanel.waitFor({ state: 'detached' });
+    await alphaPanel.waitFor();
+
+    assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
+    console.log('headless keyboard shortcut checks passed');
+  } finally {
+    if (browser) await browser.close();
+    vite.kill();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

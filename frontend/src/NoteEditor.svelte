@@ -110,6 +110,7 @@
   const livePreviewCompartment = new Compartment()
 
   let mode = $state<NoteMode>(untrack(() => defaultMode))
+  let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
   let moreMenuOpen = $state(false)
   let outlineReady = $state(false)
   let fetchedMediaUrl = $state('')
@@ -682,6 +683,23 @@
   export function discardForClose(): Promise<boolean> { return session.discardForClose() }
   export function relocatePath(newPath: string) { session.relocate(newPath) }
   export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
+  export function toggleReadMode() {
+    if (mode === 'read') {
+      mode = lastEditMode
+    } else {
+      lastEditMode = mode
+      mode = 'read'
+    }
+  }
+  export function toggleSourceLiveMode() {
+    if (mode === 'source') {
+      mode = 'live'
+      lastEditMode = 'live'
+    } else {
+      mode = 'source'
+      lastEditMode = 'source'
+    }
+  }
 </script>
 
 <section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath}>
@@ -693,9 +711,9 @@
     {#if session.path}
       <div class="note-toolbar-actions">
         <div class="note-mode-group" role="group" aria-label="Editor mode">
-          <button onclick={() => mode = 'source'} aria-pressed={mode === 'source'} aria-label="Source" title="Source"><Icon name="source-code" size={14} /></button>
-          <button onclick={() => mode = 'live'} aria-pressed={mode === 'live'} aria-label="Live" title="Live"><Icon name="rich-page" size={14} /></button>
-          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read"><Icon name="book-open" size={14} /></button>
+          <button onclick={() => { mode = 'source'; lastEditMode = 'source' }} aria-pressed={mode === 'source'} aria-label="Source" title="Source mode (Ctrl+Shift+E)"><Icon name="source-code" size={14} /></button>
+          <button onclick={() => { mode = 'live'; lastEditMode = 'live' }} aria-pressed={mode === 'live'} aria-label="Live" title="Live preview (Ctrl+Shift+E)"><Icon name="rich-page" size={14} /></button>
+          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read mode (Ctrl+Shift+M)"><Icon name="book-open" size={14} /></button>
         </div>
         <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>
         <details class="note-more-menu" bind:open={moreMenuOpen}>

@@ -1,10 +1,14 @@
 <script lang="ts" module>
+  import type { IconName } from './icons'
+
   export type ContextMenuItem =
     | { kind: 'divider' }
     | {
         kind: 'action'
         id: string
         label: string
+        icon?: IconName
+        danger?: boolean
         disabled?: boolean
         title?: string
         onSelect: () => void
@@ -13,6 +17,7 @@
 
 <script lang="ts">
   import { tick } from 'svelte'
+  import Icon from './Icon.svelte'
 
   let {
     open,
@@ -160,11 +165,12 @@
         <button
           type="button"
           class="popup-menu-item"
+          class:popup-menu-item-danger={item.danger}
           role="menuitem"
           disabled={item.disabled}
           title={item.title}
           onclick={() => activate(item)}
-        >{item.label}</button>
+        ><span class="context-menu-icon" aria-hidden="true">{#if item.icon}<Icon name={item.icon} size={14} />{/if}</span><span>{item.label}</span></button>
       {/if}
     {/each}
   </div>

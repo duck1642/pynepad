@@ -1568,35 +1568,35 @@
   }
   function fileContextItems(path: string): ContextMenuItem[] {
     return [
-      { kind: 'action', id: 'open', label: 'Open', disabled: tabsLocked, onSelect: () => void openFile(path) },
-      { kind: 'action', id: 'open-new-tab', label: 'Open in new tab', disabled: tabsLocked, onSelect: () => openFileInNewTabFromMenu(path) },
-      { kind: 'action', id: 'open-in-split', label: 'Open in split view', disabled: tabsLocked || moving, onSelect: () => void openFileInSplitFromMenu(path) },
-      { kind: 'action', id: 'open-default', label: 'Open with default app', onSelect: () => void openTreeFile(path) },
-      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', onSelect: () => void revealTreeEntry(path) },
+      { kind: 'action', id: 'open', label: 'Open', icon: 'file', disabled: tabsLocked, onSelect: () => void openFile(path) },
+      { kind: 'action', id: 'open-new-tab', label: 'Open in new tab', icon: 'plus', disabled: tabsLocked, onSelect: () => openFileInNewTabFromMenu(path) },
+      { kind: 'action', id: 'open-in-split', label: 'Open in split view', icon: 'columns', disabled: tabsLocked || moving, onSelect: () => void openFileInSplitFromMenu(path) },
+      { kind: 'action', id: 'open-default', label: 'Open with default app', icon: 'external-link', onSelect: () => void openTreeFile(path) },
+      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(path) },
       { kind: 'divider' },
-      { kind: 'action', id: 'rename', label: 'Rename', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, false) },
-      { kind: 'action', id: 'move', label: 'Move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, false) },
+      { kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, false) },
+      { kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, false) },
       { kind: 'divider' },
-      { kind: 'action', id: 'delete', label: 'Delete', disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, false) },
+      { kind: 'action', id: 'delete', label: 'Delete', icon: 'trash', danger: true, disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, false) },
     ]
   }
   function folderContextItems(path: string): ContextMenuItem[] {
     return [
-      { kind: 'action', id: 'new-note', label: 'New note', disabled: creating || moving, onSelect: () => void createEntry('note', path) },
-      { kind: 'action', id: 'new-folder', label: 'New folder', disabled: creating || moving, onSelect: () => void createEntry('folder', path) },
-      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', onSelect: () => void revealTreeEntry(path) },
+      { kind: 'action', id: 'new-note', label: 'New note', icon: 'file-plus', disabled: creating || moving, onSelect: () => void createEntry('note', path) },
+      { kind: 'action', id: 'new-folder', label: 'New folder', icon: 'folder-plus', disabled: creating || moving, onSelect: () => void createEntry('folder', path) },
+      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(path) },
       { kind: 'divider' },
-      { kind: 'action', id: 'rename', label: 'Rename', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, true) },
-      { kind: 'action', id: 'move', label: 'Move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, true) },
+      { kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, true) },
+      { kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, true) },
       { kind: 'divider' },
-      { kind: 'action', id: 'delete', label: 'Delete', disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, true) },
+      { kind: 'action', id: 'delete', label: 'Delete', icon: 'trash', danger: true, disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, true) },
     ]
   }
   function treeEmptyContextItems(): ContextMenuItem[] {
     return [
-      { kind: 'action', id: 'new-note', label: 'New note', disabled: creating || moving, onSelect: () => void createEntry('note', '') },
-      { kind: 'action', id: 'new-folder', label: 'New folder', disabled: creating || moving, onSelect: () => void createEntry('folder', '') },
-      { kind: 'action', id: 'refresh', label: 'Refresh', onSelect: () => void refreshTree('') },
+      { kind: 'action', id: 'new-note', label: 'New note', icon: 'file-plus', disabled: creating || moving, onSelect: () => void createEntry('note', '') },
+      { kind: 'action', id: 'new-folder', label: 'New folder', icon: 'folder-plus', disabled: creating || moving, onSelect: () => void createEntry('folder', '') },
+      { kind: 'action', id: 'refresh', label: 'Refresh', icon: 'refresh', onSelect: () => void refreshTree('') },
     ]
   }
   function tabContextItems(key: string, filePath?: string): ContextMenuItem[] {
@@ -1606,10 +1606,10 @@
     const tabIndex = paneKeys.indexOf(key)
     const hasRightTabs = tabIndex !== -1 && tabIndex < paneKeys.length - 1
     const items: ContextMenuItem[] = [
-      { kind: 'action', id: 'close', label: 'Close', disabled: tabsLocked, onSelect: () => void closeNoteTab(key) },
-      { kind: 'action', id: 'close-others', label: 'Close others', disabled: tabsLocked || paneKeys.length <= 1, onSelect: () => void closeOtherTabs(key) },
-      { kind: 'action', id: 'close-right', label: 'Close to the right', disabled: tabsLocked || !hasRightTabs, onSelect: () => void closeTabsToRight(key) },
-      { kind: 'action', id: 'close-all', label: 'Close all', disabled: tabsLocked || totalTabs === 0, onSelect: () => void closeAllOpenTabs() },
+      { kind: 'action', id: 'close', label: 'Close', icon: 'x', disabled: tabsLocked, onSelect: () => void closeNoteTab(key) },
+      { kind: 'action', id: 'close-others', label: 'Close others', icon: 'x', disabled: tabsLocked || paneKeys.length <= 1, onSelect: () => void closeOtherTabs(key) },
+      { kind: 'action', id: 'close-right', label: 'Close to the right', icon: 'arrow-right', disabled: tabsLocked || !hasRightTabs, onSelect: () => void closeTabsToRight(key) },
+      { kind: 'action', id: 'close-all', label: 'Close all', icon: 'x', disabled: tabsLocked || totalTabs === 0, onSelect: () => void closeAllOpenTabs() },
     ]
     items.push({ kind: 'divider' })
     if (!splitOpen) {
@@ -1617,6 +1617,7 @@
         kind: 'action',
         id: 'open-split',
         label: 'Open in split view',
+        icon: 'columns',
         disabled: tabsLocked || moving,
         onSelect: () => openSplitForTab(key),
       })
@@ -1625,6 +1626,7 @@
         kind: 'action',
         id: pane === 'left' ? 'move-right-pane' : 'move-left-pane',
         label: pane === 'left' ? 'Move to right pane' : 'Move to left pane',
+        icon: pane === 'left' ? 'arrow-right' : 'arrow-left',
         disabled: tabsLocked || moving,
         onSelect: () => moveTabAcrossPanes(key, pane === 'left' ? 'right' : 'left'),
       })
@@ -1632,16 +1634,17 @@
         kind: 'action',
         id: 'close-split',
         label: 'Close split view',
+        icon: 'x',
         disabled: tabsLocked || moving,
         onSelect: () => closeSplitView(),
       })
     }
     if (filePath) {
       items.push({ kind: 'divider' })
-      items.push({ kind: 'action', id: 'rename', label: 'Rename', disabled: tabsLocked || moving, onSelect: () => void renameEntry(filePath, false) })
-      items.push({ kind: 'action', id: 'move', label: 'Move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(filePath, false) })
+      items.push({ kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(filePath, false) })
+      items.push({ kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(filePath, false) })
       items.push({ kind: 'divider' })
-      items.push({ kind: 'action', id: 'reveal', label: 'Reveal in Explorer', onSelect: () => void revealTreeEntry(filePath) })
+      items.push({ kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(filePath) })
     }
     return items
   }

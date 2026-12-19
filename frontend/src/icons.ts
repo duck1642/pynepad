@@ -44,7 +44,12 @@ export const icons = {
   "expand": "<path d=\"m7 15 5 5 5-5\" />\n  <path d=\"m7 9 5-5 5 5\" />",
   "ellipsis": "<circle cx=\"12\" cy=\"12\" r=\"1\" />\n  <circle cx=\"19\" cy=\"12\" r=\"1\" />\n  <circle cx=\"5\" cy=\"12\" r=\"1\" />",
   "plus": "<path d=\"M12 5v14\" />\n  <path d=\"M5 12h14\" />",
-  "wrap-text": "<path d=\"M3 6h18\" />\n  <path d=\"M3 12h15a3 3 0 1 1 0 6h-4\" />\n  <polyline points=\"16 16 14 18 16 20\" />\n  <path d=\"M3 18h7\" />"
+  "wrap-text": "<path d=\"M3 6h18\" />\n  <path d=\"M3 12h15a3 3 0 1 1 0 6h-4\" />\n  <polyline points=\"16 16 14 18 16 20\" />\n  <path d=\"M3 18h7\" />",
+  "external-link": "<path d=\"M15 3h6v6\" />\n  <path d=\"M10 14 21 3\" />\n  <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\" />",
+  "pencil": "<path d=\"M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z\" />",
+  "trash": "<path d=\"M3 6h18\" />\n  <path d=\"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6\" />\n  <path d=\"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2\" />",
+  "columns": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M12 3v18\" />",
+  "folder-open": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\" />"
 } as const
 
 export type IconName = keyof typeof icons

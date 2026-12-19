@@ -63,6 +63,7 @@
     onRefresh,
     onCreateEntry,
     onDeleteEntry,
+    onDropMove,
     onContextMenu,
     footer,
   }: {
@@ -86,6 +87,7 @@
     onRefresh: (path: string | null) => void | Promise<void>
     onCreateEntry: (kind: 'note' | 'folder') => void | Promise<void>
     onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
+    onDropMove?: (source: string, targetDir: string, isDirectory: boolean) => void | Promise<void>
     onContextMenu: (target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) => void
     footer?: Snippet
   } = $props()
@@ -93,6 +95,8 @@
   const rowHeight = 28
   const overscan = 8
   const refreshIndicatorDelay = 400
+  const hoverExpandDelay = 550
+  const TREE_DRAG_MIME = 'application/x-acornwiki-tree-entry'
 
   let sortMenuOpen = $state(false)
   let scrollTop = $state(0)
@@ -100,7 +104,11 @@
   let viewport: HTMLDivElement | undefined = $state()
   let showWorkspaceLoading = $state(false)
   let delayedRefreshes = $state<string[]>([])
+  let dragSource = $state<{ path: string; isDirectory: boolean } | null>(null)
+  let dropTarget = $state<{ kind: 'folder'; path: string } | { kind: 'root' } | null>(null)
   const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  let hoverExpandTimer: ReturnType<typeof setTimeout> | null = null
+  let hoverExpandPath = ''
 
   let rootDirectory = $derived(directories[''])
   let expandedSet = $derived(new Set(expandedFolders))
@@ -115,8 +123,158 @@
     refreshTimers.clear()
   }
 
+  function clearHoverExpand() {
+    if (hoverExpandTimer !== null) {
+      clearTimeout(hoverExpandTimer)
+      hoverExpandTimer = null
+    }
+    hoverExpandPath = ''
+  }
+
+  function clearDragState() {
+    clearHoverExpand()
+    dragSource = null
+    dropTarget = null
+  }
+
+  function parentOf(path: string): string {
+    const normalized = path.replace(/\\/g, '/')
+    const idx = normalized.lastIndexOf('/')
+    return idx === -1 ? '' : normalized.slice(0, idx)
+  }
+
+  function canDropInto(source: { path: string; isDirectory: boolean }, targetDir: string): boolean {
+    if (moving || !workspaceId) return false
+    const parentKey = normalizePathKey(parentOf(source.path))
+    const targetKey = normalizePathKey(targetDir)
+    if (parentKey === targetKey) return false
+    if (source.isDirectory) {
+      const sourceKey = normalizePathKey(source.path)
+      if (targetKey === sourceKey || targetKey.startsWith(`${sourceKey}/`)) return false
+    }
+    return true
+  }
+
+  function handleEntryDragStart(event: DragEvent, path: string, isDirectory: boolean) {
+    if (moving || !workspaceId) {
+      event.preventDefault()
+      return
+    }
+    dragSource = { path, isDirectory }
+    dropTarget = null
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData(TREE_DRAG_MIME, JSON.stringify(dragSource))
+      event.dataTransfer.setData('text/plain', path)
+    }
+  }
+
+  function handleEntryDragEnd() {
+    clearDragState()
+  }
+
+  function scheduleHoverExpand(folderPath: string) {
+    if (expandedSet.has(folderPath)) {
+      clearHoverExpand()
+      return
+    }
+    if (hoverExpandPath === folderPath && hoverExpandTimer !== null) return
+    clearHoverExpand()
+    hoverExpandPath = folderPath
+    hoverExpandTimer = setTimeout(() => {
+      hoverExpandTimer = null
+      const pathToExpand = hoverExpandPath
+      hoverExpandPath = ''
+      if (dragSource && !expandedSet.has(pathToExpand)) {
+        void onToggleFolder(pathToExpand)
+      }
+    }, hoverExpandDelay)
+  }
+
+  function handleFolderDragOver(event: DragEvent, folderPath: string) {
+    if (!dragSource) return
+    event.stopPropagation()
+    if (canDropInto(dragSource, folderPath)) {
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+      dropTarget = { kind: 'folder', path: folderPath }
+      scheduleHoverExpand(folderPath)
+    } else {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+      if (dropTarget?.kind === 'folder' && dropTarget.path === folderPath) dropTarget = null
+      clearHoverExpand()
+    }
+  }
+
+  function handleFolderDragLeave(event: DragEvent, folderPath: string) {
+    const next = event.relatedTarget as Node | null
+    if (next && (event.currentTarget as HTMLElement).contains(next)) return
+    if (dropTarget?.kind === 'folder' && dropTarget.path === folderPath) dropTarget = null
+    if (hoverExpandPath === folderPath) clearHoverExpand()
+  }
+
+  function handleFolderDrop(event: DragEvent, folderPath: string) {
+    if (!dragSource) return
+    event.preventDefault()
+    event.stopPropagation()
+    const source = dragSource
+    clearDragState()
+    if (canDropInto(source, folderPath)) {
+      void onDropMove?.(source.path, folderPath, source.isDirectory)
+    }
+  }
+
+  function handleFileDragOver(event: DragEvent, filePath: string) {
+    if (!dragSource) return
+    // Let root-level files bubble to the viewport so nested items can drop back to workspace root.
+    if (parentOf(filePath) === '') return
+    event.stopPropagation()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    dropTarget = null
+    clearHoverExpand()
+  }
+
+  function handleFileDrop(event: DragEvent, filePath: string) {
+    if (!dragSource) return
+    if (parentOf(filePath) === '') return
+    event.preventDefault()
+    event.stopPropagation()
+    clearDragState()
+  }
+
+  function handleViewportDragOver(event: DragEvent) {
+    if (!dragSource) return
+    if (canDropInto(dragSource, '')) {
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+      dropTarget = { kind: 'root' }
+      clearHoverExpand()
+    } else {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+      if (dropTarget?.kind === 'root') dropTarget = null
+    }
+  }
+
+  function handleViewportDragLeave(event: DragEvent) {
+    const next = event.relatedTarget as Node | null
+    if (next && (event.currentTarget as HTMLElement).contains(next)) return
+    if (dropTarget?.kind === 'root') dropTarget = null
+    clearHoverExpand()
+  }
+
+  function handleViewportDrop(event: DragEvent) {
+    if (!dragSource) return
+    event.preventDefault()
+    const source = dragSource
+    clearDragState()
+    if (canDropInto(source, '')) {
+      void onDropMove?.(source.path, '', source.isDirectory)
+    }
+  }
+
   onDestroy(() => {
     clearRefreshTimers()
+    clearHoverExpand()
   })
 
   // Reset panel-local scroll and delayed refresh timers only when the active workspace actually changes.
@@ -130,6 +288,7 @@
       scrollTop = 0
       if (viewport) viewport.scrollTop = 0
       clearRefreshTimers()
+      clearDragState()
       delayedRefreshes = []
     })
   })
@@ -306,6 +465,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tree-viewport"
+        class:drop-target-root={dropTarget?.kind === 'root'}
         bind:this={viewport}
         bind:clientHeight={viewportHeight}
         tabindex="-1"
@@ -313,6 +473,9 @@
         onscroll={handleTreeScroll}
         oncontextmenu={(event) => openMouseContext(event, { kind: 'empty' })}
         onkeydown={(event) => { if (event.target === event.currentTarget) openKeyboardContext(event, { kind: 'empty' }) }}
+        ondragover={handleViewportDragOver}
+        ondragleave={handleViewportDragLeave}
+        ondrop={handleViewportDrop}
       >
         <ul class="tree-list">
           <li aria-hidden="true" style={`height: ${startRow * rowHeight}px`}></li>
@@ -326,6 +489,14 @@
                   {#if row.item.is_directory}
                     <button
                       class="tree-folder"
+                      class:dragging={dragSource?.path === row.path}
+                      class:drop-target={dropTarget?.kind === 'folder' && dropTarget.path === row.path}
+                      draggable={!moving}
+                      ondragstart={(event) => handleEntryDragStart(event, row.path, true)}
+                      ondragend={handleEntryDragEnd}
+                      ondragover={(event) => handleFolderDragOver(event, row.path)}
+                      ondragleave={(event) => handleFolderDragLeave(event, row.path)}
+                      ondrop={(event) => handleFolderDrop(event, row.path)}
                       onclick={() => onToggleFolder(row.path)}
                       oncontextmenu={(event) => openMouseContext(event, { kind: 'folder', path: row.path })}
                       onkeydown={(event) => { if (!handleEntryShortcut(event, { kind: 'folder', path: row.path })) void handleTreeKeydown(event) }}
@@ -340,6 +511,12 @@
                       class="tree-file"
                       class:tree-note={isMarkdownPath(row.path)}
                       class:selected={selected}
+                      class:dragging={dragSource?.path === row.path}
+                      draggable={!moving}
+                      ondragstart={(event) => handleEntryDragStart(event, row.path, false)}
+                      ondragend={handleEntryDragEnd}
+                      ondragover={(event) => handleFileDragOver(event, row.path)}
+                      ondrop={(event) => handleFileDrop(event, row.path)}
                       aria-current={selected ? 'true' : undefined}
                       title={row.item.name}
                       onclick={(event) => onOpenFile(row.path, event.ctrlKey || event.metaKey)}

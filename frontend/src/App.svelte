@@ -2131,6 +2131,22 @@
     await performMove(normalized, destination, isDirectory)
   }
 
+  async function dropMoveEntry(source: string, targetDir: string, isDirectory: boolean) {
+    if (!workspaceId || moving || tabsLocked) return
+    const normalizedSource = source.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const normalizedTarget = targetDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const baseName = normalizedSource.split('/').pop() ?? ''
+    if (!baseName) return
+    const destination = normalizedTarget ? `${normalizedTarget}/${baseName}` : baseName
+    if (notePathKey(destination) === notePathKey(normalizedSource)) return
+    if (isDirectory) {
+      const sourceKey = notePathKey(normalizedSource)
+      const targetKey = notePathKey(normalizedTarget)
+      if (targetKey === sourceKey || targetKey.startsWith(`${sourceKey}/`)) return
+    }
+    await performMove(normalizedSource, destination, isDirectory)
+  }
+
   async function performMove(source: string, destination: string, isDirectory: boolean) {
     const requestedWorkspaceId = workspaceId
     return serializeTabAction(async () => {
@@ -2633,6 +2649,7 @@
       onRefresh={refreshTree}
       onCreateEntry={(kind) => createEntry(kind)}
       onDeleteEntry={(path, isDirectory) => deleteEntry(path, isDirectory)}
+      onDropMove={dropMoveEntry}
       onContextMenu={handleTreeContextMenu}
     >
       {#snippet footer()}

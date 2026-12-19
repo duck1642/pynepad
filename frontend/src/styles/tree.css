@@ -47,6 +47,15 @@
 .tree-status-message { color: var(--ink-muted); }
 
 .tree-viewport { flex: 1; min-height: 0; overflow: auto; outline: none; }
+.tree-viewport.drop-target-root { outline: 1px dashed var(--accent); outline-offset: -2px; border-radius: var(--radius-row); }
+.tree-folder.dragging,
+.tree-file.dragging { opacity: 0.45; }
+.tree-folder.drop-target {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 .tree-list { margin: 0; padding: 0; list-style: none; }
 .tree-entry { position: relative; height: 28px; overflow: hidden; }
 .tree-indent-guide { position: absolute; top: 0; bottom: 0; z-index: 1; width: 1px; background: var(--guide); pointer-events: none; }

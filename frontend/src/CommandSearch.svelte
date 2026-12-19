@@ -48,6 +48,11 @@
   let treeQuery = $state('')
   let searchMode = $state<'name' | 'content' | 'metadata'>('name')
   let caseMode = $state<ContentSearchCaseMode>('ignore_case')
+  let regexMode = $state(false)
+  let pathFilter = $state('')
+  let extensionFilter = $state('')
+  let filtersOpen = $state(false)
+  let hasActiveContentFilters = $derived(Boolean(pathFilter.trim() || extensionFilter.trim()))
   let searchResults = $state<{ path: string; is_directory: boolean }[]>([])
   let contentResults = $state<ContentSearchHit[]>([])
   let searchStatus = $state('')
@@ -157,6 +162,10 @@
       }
       dropdownOpen = false
       treeQuery = ''
+      regexMode = false
+      pathFilter = ''
+      extensionFilter = ''
+      filtersOpen = false
       searchResults = []
       contentResults = []
       searchStatus = ''
@@ -373,6 +382,13 @@
     const id = workspaceId
     const mode = searchMode
     const activeCaseMode = caseMode
+    const activeRegexMode = regexMode
+    const activePathFilter = pathFilter.trim() || null
+    const parsedExtensions = extensionFilter
+      .split(/[\s,]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+    const activeExtensions = parsedExtensions.length > 0 ? parsedExtensions : null
     const query = mode === 'content' ? treeQuery : treeQuery.trim()
     searchResults = []
     contentResults = []
@@ -404,7 +420,7 @@
           return
         }
         const snapshots = getDirtySnapshots?.() ?? []
-        const result = await searchContentApi(id, query, activeCaseMode, null, null, 500, snapshots)
+        const result = await searchContentApi(id, query, activeCaseMode, activePathFilter, activeExtensions, 500, snapshots, activeRegexMode)
         if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'content' || result.cancelled) return
         contentResults = result.results
         if (result.error) {
@@ -452,6 +468,26 @@
 
   function toggleCaseMode() {
     caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
+    dropdownOpen = true
+    if (searchMode === 'content' && treeQuery.length > 0) {
+      searchFiles()
+    }
+  }
+
+  function toggleRegexMode() {
+    regexMode = !regexMode
+    dropdownOpen = true
+    if (searchMode === 'content' && treeQuery.length > 0) {
+      searchFiles()
+    }
+  }
+
+  function toggleFilters() {
+    filtersOpen = !filtersOpen
+    dropdownOpen = true
+  }
+
+  function handleContentFilterInput() {
     dropdownOpen = true
     if (searchMode === 'content' && treeQuery.length > 0) {
       searchFiles()
@@ -608,10 +644,48 @@
               aria-pressed={caseMode === 'match_case'}
               onclick={toggleCaseMode}
             >Aa</button>
+            <button
+              type="button"
+              class="search-case-button"
+              aria-label="Use regular expression"
+              title="Use regular expression"
+              aria-pressed={regexMode}
+              onclick={toggleRegexMode}
+            >.*</button>
+            <button
+              type="button"
+              class="search-case-button"
+              class:has-active-filters={hasActiveContentFilters}
+              aria-label="Filter by path or extension"
+              title="Filter by path or extension"
+              aria-pressed={filtersOpen || hasActiveContentFilters}
+              onclick={toggleFilters}
+            ><Icon name="sort" size={12} /></button>
           {/if}
           <kbd class="cmd-search-esc" aria-hidden="true">ESC</kbd>
         </div>
       </div>
+
+      {#if searchMode === 'content' && (filtersOpen || hasActiveContentFilters)}
+        <div class="cmd-search-filters" role="group" aria-label="Content search filters">
+          <input
+            type="text"
+            class="cmd-search-filter-input"
+            aria-label="Filter by path"
+            placeholder="Path (e.g. docs/)"
+            bind:value={pathFilter}
+            oninput={handleContentFilterInput}
+          />
+          <input
+            type="text"
+            class="cmd-search-filter-input"
+            aria-label="Filter by extensions"
+            placeholder="Ext (e.g. .md, .py)"
+            bind:value={extensionFilter}
+            oninput={handleContentFilterInput}
+          />
+        </div>
+      {/if}
 
       <div class="cmd-search-body search-results">
         {#if searchMode === 'metadata'}

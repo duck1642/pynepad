@@ -502,6 +502,7 @@ class Bridge:
         extensions: list[str] | None = None,
         limit: int = 500,
         snapshots: list[SearchSnapshot] | None = None,
+        regex: bool = False,
     ) -> SearchResponse:
         """Search disk text and optional in-memory editor snapshots."""
         with self._lock:
@@ -533,6 +534,7 @@ class Bridge:
             snapshots=() if snapshots is None else snapshots,
             ignore=tree.ignore,
             on_validated=activate_search,
+            regex=regex,
         )
 
     def cancel_workspace_content_search(self, workspace_id: str) -> None:

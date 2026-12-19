@@ -96,6 +96,7 @@
       extensions?: string[] | null,
       limit?: number,
       snapshots?: SearchSnapshot[],
+      regex?: boolean,
     ) => Promise<ContentSearchResponse>
     cancel_workspace_content_search?: (id: string) => Promise<void>
     get_index_status?: (id: string) => Promise<IndexStatus>

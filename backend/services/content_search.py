@@ -36,7 +36,6 @@ _RG_ARGUMENTS = (
     "--no-heading",
     "--null",
     "--color=never",
-    "--fixed-strings",
     "--text",
     f"--max-columns={RG_MAX_COLUMNS}",
     "--max-columns-preview",
@@ -146,6 +145,7 @@ def search_content(
     snapshots: Sequence[SearchSnapshot] = (),
     ignore: WorkspaceIgnore | None = None,
     on_validated: Callable[[], None] | None = None,
+    regex: bool = False,
 ) -> SearchResponse:
     """Search literal text in the workspace and optional unsaved editor snapshots.
 
@@ -167,6 +167,8 @@ def search_content(
         raise ValueError("Search terms must fit on one line")
     if case_mode not in ("ignore_case", "match_case"):
         raise ValueError("Unsupported case mode")
+    if not isinstance(regex, bool):
+        raise TypeError("regex must be a boolean")
     if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
         raise ValueError(f"Result limit must be between 1 and {MAX_RESULTS}")
     if path_filter is not None and not isinstance(path_filter, str):
@@ -254,6 +256,7 @@ def search_content(
             input_file=None,
             snapshot_path=relative,
             cancelled=cancel_event,
+            regex=regex,
         )
         if truncated:
             response["truncated"] = True
@@ -277,7 +280,7 @@ def search_content(
         and response["error"] is None
     ):
         batch: list[str] = []
-        batch_length = _rg_command_length(rg, query, case_mode, path_count=0)
+        batch_length = _rg_command_length(rg, query, case_mode, path_count=0, regex=regex)
         for directory, folders, files in os.walk(
             root, followlinks=False, onerror=on_walk_error
         ):
@@ -347,10 +350,11 @@ def search_content(
                         input_file=None,
                         snapshot_path=None,
                         cancelled=cancel_event,
+                        regex=regex,
                     )
                     batch = []
                     batch_length = _rg_command_length(
-                        rg, query, case_mode, path_count=0
+                        rg, query, case_mode, path_count=0, regex=regex
                     )
                     if truncated:
                         response["truncated"] = True
@@ -375,6 +379,7 @@ def search_content(
                                 input_file=source,
                                 snapshot_path=relative,
                                 cancelled=cancel_event,
+                                regex=regex,
                             )
                     except (OSError, ValueError) as error:
                         on_walk_error(error)
@@ -415,6 +420,7 @@ def search_content(
                 input_file=None,
                 snapshot_path=None,
                 cancelled=cancel_event,
+                regex=regex,
             )
             response["truncated"] = truncated
             response["cancelled"] = was_cancelled
@@ -569,9 +575,16 @@ def _argument_length(relative: str) -> int:
 
 
 def _rg_command_length(
-    executable: str, query: str, case_mode: CaseMode, *, path_count: int
+    executable: str,
+    query: str,
+    case_mode: CaseMode,
+    *,
+    path_count: int,
+    regex: bool = False,
 ) -> int:
     base = [executable, *_RG_ARGUMENTS]
+    if not regex:
+        base.append("--fixed-strings")
     if case_mode == "ignore_case":
         base.append("--ignore-case")
     base.extend(("--regexp", query, "--"))
@@ -588,8 +601,12 @@ def _make_command(
     query: str,
     case_mode: CaseMode,
     paths: Sequence[str] | None,
+    *,
+    regex: bool = False,
 ) -> list[str]:
     command = [executable, *_RG_ARGUMENTS]
+    if not regex:
+        command.append("--fixed-strings")
     if case_mode == "ignore_case":
         command.append("--ignore-case")
     command.extend(("--regexp", query, "--"))
@@ -611,9 +628,10 @@ def _run_rg(
     input_file: BinaryIO | None,
     snapshot_path: str | None,
     cancelled: threading.Event,
+    regex: bool = False,
 ) -> tuple[bool, bool, str | None]:
     """Run one rg invocation and stream bounded match records to the caller."""
-    command = _make_command(executable, query, case_mode, paths)
+    command = _make_command(executable, query, case_mode, paths, regex=regex)
     snapshot_lines = _split_lines(input_content) if input_content is not None else None
     records: Queue[_RgRecord] = Queue(maxsize=32)
     stop_reader = threading.Event()

@@ -106,8 +106,8 @@ async function maybeScreenshot(page, filename) {
           cancel_workspace_content_search: async () => {
             window.cancelSearchCalls += 1;
           },
-          search_workspace_content: async (_id, query, caseMode, _pathFilter, _extensions, _limit, snapshots) => {
-            window.contentSearchCalls.push({ query, caseMode, snapshots });
+          search_workspace_content: async (_id, query, caseMode, pathFilter, extensions, _limit, snapshots, regex) => {
+            window.contentSearchCalls.push({ query, caseMode, pathFilter, extensions, snapshots, regex });
             if (query === 'slow_old') {
               await new Promise((resolve) => setTimeout(resolve, 450));
               return {
@@ -242,6 +242,25 @@ async function maybeScreenshot(page, filename) {
     // 7. Leading and trailing whitespace is preserved verbatim in Content mode.
     await contentInput.fill('  CamelCaseValue ');
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === '  CamelCaseValue '));
+
+    // 8. Regex toggle and path/extension filter inputs forward parameters to backend.
+    await contentInput.fill('foo.*bar');
+    await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'foo.*bar' && c.regex === false));
+    await dropdown.getByRole('button', { name: 'Use regular expression', exact: true }).click();
+    await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'foo.*bar' && c.regex === true));
+    await dropdown.getByRole('button', { name: 'Filter by path or extension', exact: true }).click();
+    await dropdown.getByLabel('Filter by path', { exact: true }).fill('docs/');
+    await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'foo.*bar' && c.pathFilter === 'docs/'));
+    await dropdown.getByLabel('Filter by extensions', { exact: true }).fill('.md, .py');
+    await page.waitForFunction(() => window.contentSearchCalls.some((c) =>
+      c.query === 'foo.*bar'
+      && c.pathFilter === 'docs/'
+      && Array.isArray(c.extensions)
+      && c.extensions.length === 2
+      && c.extensions[0] === '.md'
+      && c.extensions[1] === '.py'
+      && c.regex === true
+    ));
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless content search checks passed');

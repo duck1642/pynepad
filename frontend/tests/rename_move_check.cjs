@@ -252,12 +252,20 @@ const net = require('node:net');
     const scrollBefore = await page.locator('.note-panel[data-note-path="outside.md"] .cm-scroller').evaluate((el) => el.scrollTop);
     assert.ok(scrollBefore > 100);
 
+    const submitInputPrompt = async (value) => {
+      const dialog = page.locator('.input-prompt-dialog[role="dialog"]');
+      await dialog.waitFor();
+      await dialog.locator('.input-prompt-field').fill(value);
+      await dialog.locator('.input-prompt-field').press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+    };
+
     // 1. Dirty Markdown note + Cancel aborts move cleanly with tabs untouched.
     await page.locator('.note-panel[data-note-path="outside.md"] .cm-content').click();
     await page.keyboard.type('DRAFT ');
-    page.once('dialog', (dialog) => dialog.accept('archive/docs'));
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await submitInputPrompt('archive/docs');
     await page.locator('.move-prompt-dialog').waitFor();
     assert.ok((await page.locator('.move-prompt-dialog .bulk-close-list').innerText()).includes('outside.md'));
     await page.locator('.move-prompt-dialog').getByRole('button', { name: 'Cancel' }).click();
@@ -273,9 +281,9 @@ const net = require('node:net');
     await page.locator('.document-tab-select', { hasText: 'outside.md' }).click();
 
     await page.evaluate(() => { window.failNextSave = true; });
-    page.once('dialog', (dialog) => dialog.accept('archive/docs'));
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await submitInputPrompt('archive/docs');
     await page.locator('.move-prompt-dialog').waitFor();
     const promptList = await page.locator('.move-prompt-dialog .bulk-close-list').innerText();
     assert.ok(promptList.includes('outside.md') && promptList.includes('docs/notes.txt'));
@@ -286,9 +294,9 @@ const net = require('node:net');
 
     // 3. Plan failure keeps all tabs open after Save and continue succeeds.
     await page.evaluate(() => { window.failNextPlan = true; });
-    page.once('dialog', (dialog) => dialog.accept('archive/docs'));
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await submitInputPrompt('archive/docs');
     await page.locator('.move-prompt-dialog').waitFor();
     await page.locator('.move-prompt-dialog').getByRole('button', { name: 'Save and continue' }).click();
     await page.locator('.workspace-message[role="alert"]').filter({ hasText: 'Could not complete the move' }).waitFor();
@@ -297,9 +305,9 @@ const net = require('node:net');
     // 4. Successful folder move (docs -> archive/docs) with partial failure reporting, in-place tab update, link rewrite, preserved unrelated folder & scroll!
     await page.evaluate(() => { window.partialFailurePath = 'archive/docs/sibling.md'; });
     await page.locator('.note-panel[data-note-path="outside.md"] .cm-scroller').evaluate((el) => { el.scrollTop = 180; });
-    page.once('dialog', (dialog) => dialog.accept('archive/docs'));
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await submitInputPrompt('archive/docs');
     await page.locator('.workspace-message').filter({ hasText: 'archive/docs/sibling.md: Note changed on disk' }).waitFor();
 
     // All 3 tabs stayed open, active tab is still outside.md, moved tabs updated paths in place!
@@ -320,32 +328,32 @@ const net = require('node:net');
 
     // 5. Text editor '...' menu Rename changes .txt -> .py (updates language highlighting), and blocks .py -> .md!
     await page.locator('.document-tab-select', { hasText: 'notes.txt' }).click();
-    page.once('dialog', (dialog) => dialog.accept('notes.py'));
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.txt"] .note-more-menu > summary').click();
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.txt"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('notes.py');
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').waitFor();
     assert.equal(await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .text-editor-lang').innerText(), 'Python');
 
     // Attempt .py -> .md and .py -> .pdf are both rejected cleanly without closing tab.
-    page.once('dialog', (dialog) => dialog.accept('notes.md'));
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('notes.md');
     await page.locator('.workspace-message').filter({ hasText: 'cannot be renamed to .md' }).waitFor();
-    page.once('dialog', (dialog) => dialog.accept('notes.pdf'));
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('notes.pdf');
     await page.locator('.workspace-message').filter({ hasText: 'text and external file types' }).waitFor();
     assert.equal(await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').count(), 1);
 
     // 6. Rename via tab context menu rejects path separators, and works for a valid filename!
-    page.once('dialog', (dialog) => dialog.accept('bad/name.md'));
     await page.locator('.document-tab-select', { hasText: 'outside.md' }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('bad/name.md');
     await page.locator('.workspace-message').filter({ hasText: 'path separators' }).waitFor();
 
-    page.once('dialog', (dialog) => dialog.accept('home.md'));
     await page.locator('.document-tab-select', { hasText: 'outside.md' }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('home.md');
     await page.locator('.note-panel[data-note-path="home.md"]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('.document-tab-select', { hasText: 'home.md' }).count(), 1);
 

@@ -162,6 +162,7 @@
   import DraftRecovery from './DraftRecovery.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
   import SettingsView from './SettingsView.svelte'
+  import InputPrompt, { type InputPromptSpec } from './InputPrompt.svelte'
   import TopBar from './TopBar.svelte'
   import {
     activateTab,
@@ -486,7 +487,9 @@
   let deleteDialogCancelButton = $state<HTMLButtonElement | null>(null)
   let creating = $state(false)
   let moving = $state(false)
-  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || settingsTabOpen))
+  let inputPrompt = $state<InputPromptSpec | null>(null)
+  let inputPromptResolve: ((value: string | null) => void) | undefined
+  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen))
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
@@ -623,7 +626,7 @@
     function onFocus() { void refreshTree(null); scheduleNoteChecks() }
     function onKeydown(event: KeyboardEvent) {
       if (event.key === 'Escape' && settingsTabOpen && !event.defaultPrevented) {
-        if (bulkClose || movePrompt || deletePrompt) return
+        if (bulkClose || movePrompt || deletePrompt || inputPrompt) return
         if (document.querySelector('.settings-modal details.setting-select[open]')) return
         event.preventDefault()
         closeSettingsTab()
@@ -2039,11 +2042,30 @@
       for (const folder of affected) applySnapshot(await api.set_directory_visible(id, folder, !closing))
     } catch (error) { if (id === workspaceId) { setWorkspaceMessage('Could not update the folder.'); console.error(error) } }
   }
+  function askInputPrompt(spec: InputPromptSpec): Promise<string | null> {
+    if (inputPrompt) return Promise.resolve(null)
+    return new Promise<string | null>((resolve) => {
+      inputPromptResolve = resolve
+      inputPrompt = spec
+    })
+  }
+  function resolveInputPrompt(value: string | null) {
+    const resolve = inputPromptResolve
+    inputPromptResolve = undefined
+    inputPrompt = null
+    resolve?.(value)
+  }
   async function createEntry(kind: 'note' | 'folder', targetFolder = creationFolder) {
     const api = window.pywebview?.api
     const id = workspaceId
     if (!api || !id || creating) return
-    const name = window.prompt(kind === 'note' ? 'New note name:' : 'New folder name:')
+    const name = await askInputPrompt({
+      title: kind === 'note' ? 'New note' : 'New folder',
+      placeholder: kind === 'note' ? 'e.g. Meeting notes' : 'e.g. projects',
+      hint: targetFolder ? `Location: ${targetFolder}/` : 'Location: workspace root',
+      confirmLabel: 'Create',
+      selectMode: 'end',
+    })
     if (name === null) return
     creating = true
     clearWorkspaceMessage()
@@ -2101,7 +2123,12 @@
     const slash = normalized.lastIndexOf('/')
     const parent = slash >= 0 ? normalized.slice(0, slash) : ''
     const currentName = slash >= 0 ? normalized.slice(slash + 1) : normalized
-    const raw = window.prompt(isDirectory ? 'Rename folder to:' : 'Rename file to:', currentName)
+    const raw = await askInputPrompt({
+      title: isDirectory ? 'Rename folder' : 'Rename file',
+      initialValue: currentName,
+      confirmLabel: 'Rename',
+      selectMode: isDirectory ? 'all' : 'stem',
+    })
     if (raw === null) return
     const trimmed = raw.trim()
     if (!trimmed) {
@@ -2120,7 +2147,13 @@
   async function moveEntry(source: string, isDirectory = false) {
     if (!workspaceId || moving || tabsLocked) return
     const normalized = source.replace(/\\/g, '/')
-    const raw = window.prompt('Move to (workspace-relative path, e.g. folder/note.md):', normalized)
+    const raw = await askInputPrompt({
+      title: isDirectory ? 'Move folder' : 'Move file',
+      initialValue: normalized,
+      hint: 'Workspace-relative path (e.g. folder/note.md)',
+      confirmLabel: 'Move',
+      selectMode: 'all',
+    })
     if (raw === null) return
     const destination = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     if (!destination) {
@@ -3009,6 +3042,13 @@
         />
       </div>
     </div>
+  {/if}
+  {#if inputPrompt}
+    <InputPrompt
+      prompt={inputPrompt}
+      onSubmit={(val) => resolveInputPrompt(val)}
+      onCancel={() => resolveInputPrompt(null)}
+    />
   {/if}
   <ContextMenu
     open={Boolean(contextMenu)}

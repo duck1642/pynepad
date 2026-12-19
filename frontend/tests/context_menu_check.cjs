@@ -198,8 +198,15 @@ const net = require('node:net');
       await menu.locator('[role="menuitem"]').allInnerTexts(),
       ['New note', 'New folder', 'Reveal in Explorer', 'Rename', 'Move', 'Delete'],
     );
-    page.once('dialog', (dialog) => dialog.accept('Inside'));
+    const submitInputPrompt = async (value) => {
+      const dialog = page.locator('.input-prompt-dialog[role="dialog"]');
+      await dialog.waitFor();
+      await dialog.locator('.input-prompt-field').fill(value);
+      await dialog.locator('.input-prompt-field').press('Enter');
+      await dialog.waitFor({ state: 'detached' });
+    };
     await menu.getByRole('menuitem', { name: 'New note', exact: true }).click();
+    await submitInputPrompt('Inside');
     await page.waitForFunction(() => window.createdNotes.some((n) => n.dir === 'docs' && n.full === 'docs/Inside.md'));
     await page.getByRole('button', { name: 'Inside.md', exact: true }).waitFor();
 
@@ -214,8 +221,8 @@ const net = require('node:net');
       await menu.locator('[role="menuitem"]').allInnerTexts(),
       ['New note', 'New folder', 'Refresh'],
     );
-    page.once('dialog', (dialog) => dialog.accept('RootFolder'));
     await menu.getByRole('menuitem', { name: 'New folder', exact: true }).click();
+    await submitInputPrompt('RootFolder');
     await page.waitForFunction(() => window.createdDirs.some((d) => d.dir === '' && d.full === 'RootFolder'));
     await page.locator('.tree-viewport').click({ button: 'right', position: { x: 40, y: 420 } });
     await menu.getByRole('menuitem', { name: 'Refresh', exact: true }).click();

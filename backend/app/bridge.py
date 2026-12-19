@@ -362,6 +362,16 @@ class Bridge:
             settings["deletion_mode"] = mode
             save_workspace_settings(tree.root, settings)
 
+    def set_automatic_link_update(self, workspace_id: str, enabled: bool) -> None:
+        """Enable or disable automatic Markdown link updates on rename or move."""
+        if not isinstance(enabled, bool):
+            raise TypeError("automatic_link_update must be a boolean")
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            settings = load_workspace_settings(tree.root)
+            settings["automatic_link_update"] = enabled
+            save_workspace_settings(tree.root, settings)
+
     def set_link_update_scope(self, workspace_id: str, scope: str) -> None:
         """Choose whether automatic link rewrites scan hidden notes."""
         with self._lock:

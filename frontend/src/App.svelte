@@ -17,6 +17,7 @@
     FlatOutlineHeading,
     IndexStatus,
     LinkResult,
+    LinkUpdateScope,
     LoadedFileSnapshot,
     MarkdownAppearance,
     MetadataFacetsResult,
@@ -85,10 +86,12 @@
     remove_workspace: (path: string) => Promise<string[]>
     relocate_workspace: (oldPath: string, newPath: string) => Promise<string[]>
     set_editor_preference: (name: string, value: boolean) => Promise<void>
-    get_workspace_settings: (path: string) => Promise<{ automatic_link_update: boolean; appearance: WorkspaceAppearance; new_notes_folder: string; default_note_mode: NoteMode; deletion_mode?: DeletionMode }>
+    get_workspace_settings: (path: string) => Promise<{ automatic_link_update: boolean; link_update_scope?: LinkUpdateScope; appearance: WorkspaceAppearance; new_notes_folder: string; default_note_mode: NoteMode; deletion_mode?: DeletionMode }>
     set_new_items_folder: (id: string, folder: string) => Promise<void>
     set_default_note_mode: (id: string, mode: NoteMode) => Promise<void>
     set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
+    set_automatic_link_update?: (id: string, enabled: boolean) => Promise<void>
+    set_link_update_scope?: (id: string, scope: LinkUpdateScope) => Promise<void>
     delete_entry?: (id: string, path: string, expectedMode: SupportedDeletionMode) => Promise<{ path: string; is_directory: boolean; mode: string; warning: string | null }>
     search_workspace: (id: string, query: string) => Promise<{ items: { path: string; is_directory: boolean }[]; truncated: boolean; error: string | null }>
     search_workspace_content?: (
@@ -515,7 +518,11 @@
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
-  let automaticLinkUpdate = true
+  let automaticLinkUpdate = $state(true)
+  let automaticLinkUpdateSaving = $state(false)
+  let linkUpdateScope = $state<LinkUpdateScope>('skip_hidden')
+  let linkUpdateScopeSaving = $state(false)
+  let linkUpdateMessage = $state('')
   let watcherError = $state<string | null>(null)
   $effect(() => {
     document.documentElement.dataset.theme = appearance.theme
@@ -1880,6 +1887,11 @@
       deletionMode = 'recycle_bin'
       deletionModeSaving = false
       deletionModeMessage = ''
+      automaticLinkUpdate = true
+      automaticLinkUpdateSaving = false
+      linkUpdateScope = 'skip_hidden'
+      linkUpdateScopeSaving = false
+      linkUpdateMessage = ''
       sortMode = 'alphabetic'
       splitRatio = 0.5
       try {
@@ -1898,6 +1910,7 @@
         })
         selectedWorkspace = path
         automaticLinkUpdate = preferences.automatic_link_update !== false
+        linkUpdateScope = preferences.link_update_scope === 'include_hidden' ? 'include_hidden' : 'skip_hidden'
         creationFolder = !preferences.new_notes_folder || preferences.new_notes_folder === '.' ? '' : preferences.new_notes_folder
         creationFolderInput = preferences.new_notes_folder || '.'
         defaultNoteMode = preferences.default_note_mode ?? 'live'
@@ -2443,6 +2456,44 @@
       console.error(error)
     } finally {
       if (id === workspaceId) deletionModeSaving = false
+    }
+  }
+
+  async function setAutomaticLinkUpdate(enabled: boolean) {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api?.set_automatic_link_update || !id || automaticLinkUpdateSaving || moving || tabsLocked) return
+    automaticLinkUpdateSaving = true
+    linkUpdateMessage = ''
+    try {
+      await api.set_automatic_link_update(id, enabled)
+      if (id !== workspaceId) return
+      automaticLinkUpdate = enabled
+      linkUpdateMessage = enabled ? 'Automatic link updates enabled.' : 'Automatic link updates disabled.'
+    } catch (error) {
+      if (id === workspaceId) linkUpdateMessage = 'Could not save automatic link update setting.'
+      console.error(error)
+    } finally {
+      if (id === workspaceId) automaticLinkUpdateSaving = false
+    }
+  }
+
+  async function setLinkUpdateScope(scope: LinkUpdateScope) {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api?.set_link_update_scope || !id || linkUpdateScopeSaving || moving || tabsLocked) return
+    linkUpdateScopeSaving = true
+    linkUpdateMessage = ''
+    try {
+      await api.set_link_update_scope(id, scope)
+      if (id !== workspaceId) return
+      linkUpdateScope = scope
+      linkUpdateMessage = 'Link update scope saved.'
+    } catch (error) {
+      if (id === workspaceId) linkUpdateMessage = 'Could not save link update scope.'
+      console.error(error)
+    } finally {
+      if (id === workspaceId) linkUpdateScopeSaving = false
     }
   }
 
@@ -3052,6 +3103,11 @@
           {deletionMode}
           {deletionModeSaving}
           {deletionModeMessage}
+          {automaticLinkUpdate}
+          {automaticLinkUpdateSaving}
+          {linkUpdateScope}
+          {linkUpdateScopeSaving}
+          {linkUpdateMessage}
           {blockedExtensions}
           {blockedMessage}
           {blockedSaving}
@@ -3062,6 +3118,8 @@
           onSaveCreationFolder={saveCreationFolder}
           onSetDefaultNoteMode={setDefaultNoteMode}
           onSetDeletionMode={setDeletionMode}
+          onSetAutomaticLinkUpdate={setAutomaticLinkUpdate}
+          onSetLinkUpdateScope={setLinkUpdateScope}
           onUpdateBlockedExtensions={updateBlockedExtensions}
           onPing={ping}
           onSetDebug={setDebug}

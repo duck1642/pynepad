@@ -96,7 +96,11 @@ const net = require('node:net');
         directories: [{ workspace_id: 'w', path: '', items, loading: false, stale: false, error: null }],
       });
       window.blockedSaveCalls = [];
+      window.linkUpdateCalls = [];
+      window.linkUpdateScopeCalls = [];
       let defaultNoteMode = 'live';
+      let automaticLinkUpdate = true;
+      let linkUpdateScope = 'skip_hidden';
       window.releaseSettings = () => releaseSettings();
       window.holdBlockedSave = () => { holdBlocked = true; };
       window.releaseBlockedSave = () => { holdBlocked = false; releaseBlocked?.(); releaseBlocked = undefined; };
@@ -141,12 +145,21 @@ const net = require('node:net');
             }
           },
           get_workspace_settings: async () => ({
-            automatic_link_update: true,
+            automatic_link_update: automaticLinkUpdate,
+            link_update_scope: linkUpdateScope,
             appearance: window.appearance,
             new_notes_folder: '.',
             default_note_mode: defaultNoteMode,
           }),
           set_default_note_mode: async (_id, mode) => { defaultNoteMode = mode; },
+          set_automatic_link_update: async (_id, enabled) => {
+            automaticLinkUpdate = enabled;
+            window.linkUpdateCalls.push(enabled);
+          },
+          set_link_update_scope: async (_id, scope) => {
+            linkUpdateScope = scope;
+            window.linkUpdateScopeCalls.push(scope);
+          },
           set_workspace_appearance: async (id, patch) => { Object.assign(window.appearance, patch); },
           open_workspace: async () => snap(),
           get_tree: async () => snap(),
@@ -491,6 +504,25 @@ const net = require('node:net');
       await activeMode.waitFor();
       await openSettings();
     }
+
+    const scopePicker = page.locator('summary[aria-label="Markdown link update scope"]');
+    assert.equal((await scopePicker.innerText()).trim(), 'Skip hidden notes');
+    await scopePicker.click();
+    await page.locator('.settings-modal').getByRole('button', { name: 'Include hidden notes', exact: true }).click();
+    await scopePicker.getByText('Include hidden notes', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.linkUpdateScopeCalls), ['include_hidden']);
+
+    const autoLinkToggle = page.getByRole('checkbox', { name: 'Automatic Markdown link updates' });
+    assert.equal(await autoLinkToggle.isChecked(), true);
+    await autoLinkToggle.click();
+    await page.waitForFunction(() => window.linkUpdateCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.linkUpdateCalls), [false]);
+    assert.equal(await scopePicker.getAttribute('aria-disabled'), 'true');
+    await autoLinkToggle.click();
+    await page.waitForFunction(() => window.linkUpdateCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.linkUpdateCalls), [false, true]);
+    assert.equal(await scopePicker.getAttribute('aria-disabled'), 'false');
+
     await closeSettingsByEscape();
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);

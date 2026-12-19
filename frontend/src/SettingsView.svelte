@@ -10,6 +10,7 @@
     DeletionMode,
     EditorPreferences,
     FrontmatterFontRole,
+    LinkUpdateScope,
     MarkdownAppearance,
     MarkdownColorRole,
     NoteMode,
@@ -43,6 +44,11 @@
     deletionMode = 'recycle_bin',
     deletionModeSaving = false,
     deletionModeMessage = '',
+    automaticLinkUpdate = true,
+    automaticLinkUpdateSaving = false,
+    linkUpdateScope = 'skip_hidden',
+    linkUpdateScopeSaving = false,
+    linkUpdateMessage = '',
     blockedExtensions,
     blockedMessage,
     blockedSaving,
@@ -53,6 +59,8 @@
     onSaveCreationFolder,
     onSetDefaultNoteMode,
     onSetDeletionMode,
+    onSetAutomaticLinkUpdate,
+    onSetLinkUpdateScope,
     onUpdateBlockedExtensions,
     onPing,
     onSetDebug,
@@ -80,6 +88,11 @@
     deletionMode?: DeletionMode
     deletionModeSaving?: boolean
     deletionModeMessage?: string
+    automaticLinkUpdate?: boolean
+    automaticLinkUpdateSaving?: boolean
+    linkUpdateScope?: LinkUpdateScope
+    linkUpdateScopeSaving?: boolean
+    linkUpdateMessage?: string
     blockedExtensions: string
     blockedMessage: string
     blockedSaving: boolean
@@ -90,6 +103,8 @@
     onSaveCreationFolder: () => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSetDeletionMode?: (mode: SupportedDeletionMode) => void | Promise<void>
+    onSetAutomaticLinkUpdate?: (enabled: boolean) => void | Promise<void>
+    onSetLinkUpdateScope?: (scope: LinkUpdateScope) => void | Promise<void>
     onUpdateBlockedExtensions: (transform: (current: string[]) => string[]) => Promise<boolean>
     onPing: () => void | Promise<void>
     onSetDebug: (input: HTMLInputElement) => void | Promise<void>
@@ -340,6 +355,14 @@
     { value: 'permanent', label: 'Permanently delete' },
   ]
   let deletionModeMenuOpen = $state(false)
+  const linkUpdateScopeOptions: { value: LinkUpdateScope; label: string }[] = [
+    { value: 'skip_hidden', label: 'Skip hidden notes' },
+    { value: 'include_hidden', label: 'Include hidden notes' },
+  ]
+  let linkUpdateScopeMenuOpen = $state(false)
+  let linkUpdateScopeLabel = $derived(
+    linkUpdateScopeOptions.find((option) => option.value === linkUpdateScope)?.label ?? 'Skip hidden notes',
+  )
   let deletionModeLabel = $derived(
     deletionMode === 'permanent'
       ? 'Permanently delete'
@@ -354,7 +377,9 @@
   const noteModes: NoteMode[] = ['live', 'source', 'read']
   let noteModeMenuOpen = $state(false)
   let showDefaultNoteMode = $derived(matches('default markdown note mode', 'live preview', 'source', 'read mode', 'workspace files'))
-  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showDeletionMode || showDefaultNoteMode))
+  let showAutomaticLinkUpdate = $derived(matches('automatic link update', 'markdown links', 'rename', 'move', 'rewrite', 'workspace files'))
+  let showLinkUpdateScope = $derived(matches('link update scope', 'hidden notes', 'skip hidden', 'include hidden', 'markdown links', 'workspace files'))
+  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
@@ -393,7 +418,7 @@
       { id: 'typography', label: 'Typography', scope: 'workspace', count: (showUiFont ? 1 : 0) + (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
       { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 5 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
-      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
+      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0), visible: showEditorGroup, level: 0 },
@@ -435,6 +460,8 @@
   let modCreationFolder = $derived(creationFolderInput.trim() !== '' && creationFolderInput.trim() !== '.')
   let modDefaultNoteMode = $derived(defaultNoteMode !== 'live')
   let modDeletionMode = $derived(deletionMode !== 'recycle_bin')
+  let modAutomaticLinkUpdate = $derived(!automaticLinkUpdate)
+  let modLinkUpdateScope = $derived(linkUpdateScope !== 'skip_hidden')
 
   function scrollToGroup(groupId: string) {
     activeGroupId = groupId
@@ -1087,6 +1114,56 @@
                           aria-pressed={selected}
                           disabled={!workspaceId || deletionModeSaving}
                           onclick={() => { deletionModeMenuOpen = false; void onSetDeletionMode?.(option.value) }}
+                        >
+                          {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        </button>
+                      {/each}
+                    </PopupMenu>
+                  </details>
+                </div>
+              </div>
+            {/if}
+            {#if showAutomaticLinkUpdate}
+              <label class="setting-row setting-row-toggle" class:is-modified={modAutomaticLinkUpdate}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Files:</span><span class="setting-label">Automatic Markdown link updates</span></div>
+                  <span class="setting-desc">Automatically rewrite supported Markdown links when renaming or moving files and folders.</span>
+                </div>
+                <div class="setting-control">
+                  <input
+                    class="setting-switch"
+                    type="checkbox"
+                    aria-label="Automatic Markdown link updates"
+                    checked={automaticLinkUpdate}
+                    disabled={!workspaceId || automaticLinkUpdateSaving}
+                    onchange={(event) => void onSetAutomaticLinkUpdate?.(event.currentTarget.checked)}
+                  />
+                </div>
+              </label>
+            {/if}
+            {#if showLinkUpdateScope}
+              <div class="setting-row" class:is-modified={modLinkUpdateScope}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Files:</span><span class="setting-label">Markdown link update scope</span></div>
+                  <span class="setting-desc">Choose whether automatic link updates skip or include notes hidden by .acornwikiignore.</span>
+                  {#if linkUpdateMessage}
+                    <span role="status" class="setting-feedback">{linkUpdateMessage}</span>
+                  {/if}
+                </div>
+                <div class="setting-control">
+                  <details class="setting-select" bind:open={linkUpdateScopeMenuOpen}>
+                    <summary aria-label="Markdown link update scope" aria-disabled={!workspaceId || linkUpdateScopeSaving || !automaticLinkUpdate} onclick={(event) => { if (!workspaceId || linkUpdateScopeSaving || !automaticLinkUpdate) event.preventDefault() }}>
+                      <span>{linkUpdateScopeLabel}</span>
+                      <Icon name="chevron-down" size={14} />
+                    </summary>
+                    <PopupMenu class="setting-select-menu" label="Markdown link update scope">
+                      {#each linkUpdateScopeOptions as option (option.value)}
+                        {@const selected = linkUpdateScope === option.value}
+                        <button
+                          class="popup-menu-item"
+                          aria-pressed={selected}
+                          disabled={!workspaceId || linkUpdateScopeSaving || !automaticLinkUpdate}
+                          onclick={() => { linkUpdateScopeMenuOpen = false; void onSetLinkUpdateScope?.(option.value) }}
                         >
                           {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
                         </button>

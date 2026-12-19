@@ -51,14 +51,22 @@ const net = require('node:net');
           error: null,
         }],
       };
+      window.shortcutSaveCalls = [];
+      let shortcutOverrides = {};
       window.pywebview = {
         state: new EventTarget(),
         api: {
           get_settings: async () => ({
             workspaces: ['test'],
             blocked_extensions: [],
+            shortcuts: shortcutOverrides,
             editor: { autosave: false, auto_reload: true, reload_notice: true },
           }),
+          set_shortcuts: async (next) => {
+            shortcutOverrides = { ...next };
+            window.shortcutSaveCalls.push({ ...next });
+            return { ...shortcutOverrides };
+          },
           get_workspace_settings: async () => ({
             automatic_link_update: true,
             link_update_scope: 'skip_hidden',
@@ -181,6 +189,46 @@ const net = require('node:net');
     await page.keyboard.press('Control+w');
     await betaPanel.waitFor({ state: 'detached' });
     await alphaPanel.waitFor();
+
+    // 9. Customize Quick search shortcut in Settings -> Application -> Keyboard shortcuts.
+    await page.keyboard.press('Control+,');
+    const settingsModal = page.locator('.settings-modal[role="dialog"]');
+    await settingsModal.waitFor();
+    await settingsModal.getByRole('tab', { name: 'Application' }).click();
+    const editSearchBtn = settingsModal.getByRole('button', { name: 'Edit Quick search shortcut', exact: true });
+    await editSearchBtn.waitFor();
+
+    // Conflict detection when assigning Ctrl+S (used by Save file).
+    await editSearchBtn.click();
+    await editSearchBtn.press('Control+s');
+    await settingsModal.locator('.shortcut-feedback[role="alert"]', { hasText: 'Save file' }).waitFor();
+
+    // Rebind Quick search to Ctrl+Shift+P.
+    await editSearchBtn.press('Control+Shift+p');
+    await page.waitForFunction(() => window.shortcutSaveCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.shortcutSaveCalls[0]), { search: 'Ctrl+Shift+P' });
+    await page.keyboard.press('Escape');
+    await settingsModal.waitFor({ state: 'detached' });
+
+    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+Shift+P');
+    await page.keyboard.press('Control+p');
+    await page.waitForTimeout(100);
+    assert.equal(await dropdown.count(), 0);
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
+
+    // Reset Quick search back to default Ctrl+P.
+    await page.keyboard.press('Control+,');
+    await settingsModal.waitFor();
+    await settingsModal.getByRole('tab', { name: 'Application' }).click();
+    await settingsModal.getByRole('button', { name: 'Reset Quick search shortcut', exact: true }).click();
+    await page.waitForFunction(() => window.shortcutSaveCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.shortcutSaveCalls[1]), {});
+    await page.keyboard.press('Escape');
+    await settingsModal.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+P');
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless keyboard shortcut checks passed');

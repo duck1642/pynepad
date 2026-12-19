@@ -568,6 +568,42 @@
 .setting-switch:disabled { opacity: 0.45; cursor: not-allowed; }
 .setting-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.shortcut-recorder-btn {
+  min-width: 116px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.7857rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.shortcut-recorder-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.shortcut-recorder-btn.recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.shortcut-recorder-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.shortcut-recorder-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.shortcut-feedback {
+  margin: 0 18px 8px;
+}
+
 @media (max-width: 700px) {
   .settings-modal-backdrop { padding: 12px; }
   .settings-header { padding: 12px 48px 0 14px; }

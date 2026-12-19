@@ -1,6 +1,14 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
+  import {
+    SHORTCUT_DEFINITIONS,
+    formatShortcutDisplay,
+    isValidCustomShortcut,
+    resolveShortcuts,
+    shortcutFromEvent,
+    type ShortcutActionId,
+  } from './shortcuts'
   import type {
     AppearanceFonts,
     AppearanceFontSizes,
@@ -34,6 +42,9 @@
     debugEnabled,
     debugSaving,
     debugMessage,
+    shortcutOverrides = {},
+    shortcutsSaving = false,
+    shortcutsMessage = '',
     editorPreferenceSaving,
     settingsMessage,
     creationFolderInput = $bindable(),
@@ -64,6 +75,7 @@
     onUpdateBlockedExtensions,
     onPing,
     onSetDebug,
+    onSetShortcuts,
   }: {
     active: boolean
     workspaceId: string | null
@@ -78,6 +90,9 @@
     debugEnabled: boolean
     debugSaving: boolean
     debugMessage: string
+    shortcutOverrides?: Record<string, string>
+    shortcutsSaving?: boolean
+    shortcutsMessage?: string
     editorPreferenceSaving: Partial<Record<keyof EditorPreferences, boolean>>
     settingsMessage: string
     creationFolderInput: string
@@ -108,6 +123,7 @@
     onUpdateBlockedExtensions: (transform: (current: string[]) => string[]) => Promise<boolean>
     onPing: () => void | Promise<void>
     onSetDebug: (input: HTMLInputElement) => void | Promise<void>
+    onSetShortcuts?: (shortcuts: Record<string, string>) => void | Promise<void>
   } = $props()
 
   const themeOptions: { value: ThemeId; label: string }[] = [
@@ -400,6 +416,86 @@
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
   let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice))
 
+  let recordingShortcutId = $state<ShortcutActionId | null>(null)
+  let shortcutConflict = $state('')
+  let effectiveShortcuts = $derived(resolveShortcuts(shortcutOverrides))
+  let visibleShortcuts = $derived.by(() => {
+    const q = normalizedQuery
+    if (!q) return SHORTCUT_DEFINITIONS
+    return SHORTCUT_DEFINITIONS.filter((def) => {
+      const binding = effectiveShortcuts[def.id]
+      return [
+        def.label,
+        def.description,
+        binding,
+        formatShortcutDisplay(binding),
+        'keyboard',
+        'shortcuts',
+        'keybindings',
+      ].some((term) => term.toLowerCase().includes(q))
+    })
+  })
+  let showShortcutsGroup = $derived((searching || scope === 'application') && visibleShortcuts.length > 0)
+
+  function startRecordingShortcut(id: ShortcutActionId) {
+    if (shortcutsSaving) return
+    recordingShortcutId = id
+    shortcutConflict = ''
+  }
+
+  function handleShortcutKeydown(event: KeyboardEvent, def: (typeof SHORTCUT_DEFINITIONS)[number]) {
+    if (recordingShortcutId !== def.id) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      recordingShortcutId = null
+      shortcutConflict = ''
+      return
+    }
+    if ((event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      const next = { ...shortcutOverrides, [def.id]: '' }
+      recordingShortcutId = null
+      shortcutConflict = ''
+      void onSetShortcuts?.(next)
+      return
+    }
+    const combo = shortcutFromEvent(event)
+    if (!combo) return
+    if (!isValidCustomShortcut(combo)) {
+      shortcutConflict = 'Include Ctrl, Alt, or a function key (F1-F12).'
+      return
+    }
+    const conflict = SHORTCUT_DEFINITIONS.find((other) => other.id !== def.id && effectiveShortcuts[other.id] === combo)
+    if (conflict) {
+      shortcutConflict = `${formatShortcutDisplay(combo)} is already assigned to ${conflict.label}.`
+      return
+    }
+    const next = { ...shortcutOverrides }
+    if (combo === def.defaultBinding) {
+      delete next[def.id]
+    } else {
+      next[def.id] = combo
+    }
+    recordingShortcutId = null
+    shortcutConflict = ''
+    void onSetShortcuts?.(next)
+  }
+
+  function resetShortcut(id: ShortcutActionId) {
+    if (!Object.prototype.hasOwnProperty.call(shortcutOverrides, id)) return
+    const next = { ...shortcutOverrides }
+    delete next[id]
+    shortcutConflict = ''
+    recordingShortcutId = null
+    void onSetShortcuts?.(next)
+  }
+
+  function resetAllShortcuts() {
+    shortcutConflict = ''
+    recordingShortcutId = null
+    void onSetShortcuts?.({})
+  }
+
   let showBlocked = $derived(matches('blocked extensions', 'file access', 'extensions', 'exe', 'bat'))
   let showFileAccessGroup = $derived((searching || scope === 'application') && showBlocked)
 
@@ -408,7 +504,7 @@
   let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder'))
 
   let hasAnyMatch = $derived(
-    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
+    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
 
   type TocEntry = { id: string; label: string; scope: Scope; count: number; visible: boolean; level: 0 | 1 }
@@ -422,6 +518,7 @@
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'file-access', label: 'File access', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
       { id: 'connection', label: 'Connection', scope: 'application', count: showConnection ? 2 : 0, visible: showConnectionGroup, level: 0 },
     ]
@@ -1325,6 +1422,62 @@
                 </div>
               </label>
             {/if}
+          </div>
+        </section>
+      {/if}
+
+      {#if showShortcutsGroup}
+        <section class="settings-group" data-settings-group="shortcuts">
+          <div class="settings-group-header">
+            <h2>Keyboard shortcuts</h2>
+            {#if searching}<span class="settings-group-scope">Application</span>{/if}
+          </div>
+          <div class="settings-group-items">
+            {#if shortcutConflict}
+              <p class="setting-feedback shortcut-feedback" role="alert">{shortcutConflict}</p>
+            {:else if shortcutsMessage}
+              <p class="setting-feedback shortcut-feedback" role="status">{shortcutsMessage}</p>
+            {/if}
+            {#each visibleShortcuts as def (def.id)}
+              {@const modified = Object.prototype.hasOwnProperty.call(shortcutOverrides, def.id)}
+              {@const recording = recordingShortcutId === def.id}
+              <div class="setting-row" class:is-modified={modified}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Shortcuts:</span><span class="setting-label">{def.label}</span></div>
+                  <span class="setting-desc">{def.description}</span>
+                </div>
+                <div class="setting-control">
+                  <button
+                    type="button"
+                    class="shortcut-recorder-btn"
+                    class:recording
+                    data-shortcut-recorder={recording ? 'true' : undefined}
+                    aria-label={`Edit ${def.label} shortcut`}
+                    title={recording ? 'Press a key combination, Backspace to clear, or Esc to cancel' : 'Click to record a new shortcut'}
+                    disabled={shortcutsSaving}
+                    onclick={() => startRecordingShortcut(def.id)}
+                    onkeydown={(event) => handleShortcutKeydown(event, def)}
+                    onblur={() => { if (recordingShortcutId === def.id) { recordingShortcutId = null; shortcutConflict = '' } }}
+                  >{recording ? 'Press keys...' : formatShortcutDisplay(effectiveShortcuts[def.id])}</button>
+                  <button
+                    type="button"
+                    class="text-button text-button-compact"
+                    aria-label={`Reset ${def.label} shortcut`}
+                    disabled={!modified || shortcutsSaving}
+                    onclick={() => resetShortcut(def.id)}
+                  >Reset</button>
+                </div>
+              </div>
+            {/each}
+            <div class="setting-row theme-actions-row">
+              <span class="setting-desc">Click a shortcut to rebind it. Press Backspace to clear or Esc to cancel.</span>
+              <button
+                type="button"
+                class="text-button"
+                disabled={Object.keys(shortcutOverrides).length === 0 || shortcutsSaving}
+                onclick={resetAllShortcuts}
+              >Reset all shortcuts</button>
+            </div>
           </div>
         </section>
       {/if}

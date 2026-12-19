@@ -38,6 +38,7 @@
   import type { WorkspaceSession } from './sessionLayout'
 
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './FileTreePanel.svelte'
+  import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './shortcuts'
 
   type TreeSnapshot = {
     workspace_id: string; revision: number; directories: DirectorySnapshot[]
@@ -81,8 +82,9 @@
   }
   type TreeApi = {
     ping: () => Promise<string>
-    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
+    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; shortcuts?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
     set_debug: (enabled: boolean) => Promise<void>
+    set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
     choose_workspace_directory: () => Promise<string | null>
     add_workspace: (path: string) => Promise<string[]>
     remove_workspace: (path: string) => Promise<string[]>
@@ -297,6 +299,10 @@
   let debugEnabled = $state(false)
   let debugSaving = $state(false)
   let debugMessage = $state('')
+  let shortcutOverrides = $state<Record<string, string>>({})
+  let shortcutsSaving = $state(false)
+  let shortcutsMessage = $state('')
+  let effectiveShortcuts = $derived(resolveShortcuts(shortcutOverrides))
   let editorPreferenceSaving = $state<Partial<Record<keyof EditorPreferences, boolean>>>({})
   let settingsMessage = $state('')
   let loadingWorkspace = $state(false)
@@ -656,6 +662,7 @@
     }
     function onFocus() { void refreshTree(null); scheduleNoteChecks() }
     function onKeydown(event: KeyboardEvent) {
+      if (event.target instanceof Element && event.target.closest('[data-shortcut-recorder]')) return
       if (event.key === 'Escape' && settingsTabOpen && !event.defaultPrevented) {
         if (bulkClose || movePrompt || deletePrompt || inputPrompt) return
         if (document.querySelector('.settings-modal details.setting-select[open]')) return
@@ -663,63 +670,7 @@
         closeSettingsTab()
         return
       }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        if (modalOpen || moving || tabsLocked) return
-        if (event.key === 'ArrowLeft' && canGoBack) {
-          event.preventDefault()
-          void navigateBack()
-          return
-        }
-        if (event.key === 'ArrowRight' && canGoForward) {
-          event.preventDefault()
-          void navigateForward()
-          return
-        }
-        return
-      }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const key = event.key.toLowerCase()
-      if (event.shiftKey) {
-        if (key === 'm') {
-          if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-            event.preventDefault()
-            editors[activeTab.key]?.toggleReadMode?.()
-          }
-        } else if (key === 'e') {
-          if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-            event.preventDefault()
-            editors[activeTab.key]?.toggleSourceLiveMode?.()
-          }
-        } else if (key === 'f') {
-          if (!modalOpen && !moving && !tabsLocked) {
-            event.preventDefault()
-            handleOpenSearch('content')
-          }
-        } else if (key === 'h') {
-          if (!modalOpen && !moving && !tabsLocked) {
-            event.preventDefault()
-            handleOpenSearch('content', { replace: true })
-          }
-        } else if (key === 'b') {
-          if (!event.repeat && !modalOpen) {
-            event.preventDefault()
-            toggleFilePanel()
-          }
-        } else if (key === 'o') {
-          if (!event.repeat && !modalOpen) {
-            event.preventDefault()
-            toggleOutlinePanel()
-          }
-        }
-        return
-      }
-      if (key === 'p') {
-        event.preventDefault()
-        if (tabsLocked || moving || modalOpen) return
-        handleOpenSearch()
-        return
-      }
-      if (key === ',') {
+      if (matchesShortcut(event, effectiveShortcuts.open_settings)) {
         if (!event.repeat && !(bulkClose || movePrompt || deletePrompt || inputPrompt)) {
           event.preventDefault()
           if (settingsTabOpen) closeSettingsTab()
@@ -727,21 +678,83 @@
         }
         return
       }
-      if (key === 'w') {
+      if (matchesShortcut(event, effectiveShortcuts.navigate_back)) {
+        if (!modalOpen && !moving && !tabsLocked && canGoBack) {
+          event.preventDefault()
+          void navigateBack()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.navigate_forward)) {
+        if (!modalOpen && !moving && !tabsLocked && canGoForward) {
+          event.preventDefault()
+          void navigateForward()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.toggle_read_mode)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+          event.preventDefault()
+          editors[activeTab.key]?.toggleReadMode?.()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.toggle_source_live)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+          event.preventDefault()
+          editors[activeTab.key]?.toggleSourceLiveMode?.()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.content_search)) {
+        if (!modalOpen && !moving && !tabsLocked) {
+          event.preventDefault()
+          handleOpenSearch('content')
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.content_replace)) {
+        if (!modalOpen && !moving && !tabsLocked) {
+          event.preventDefault()
+          handleOpenSearch('content', { replace: true })
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.toggle_files_panel)) {
+        if (!event.repeat && !modalOpen) {
+          event.preventDefault()
+          toggleFilePanel()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.toggle_outline_panel)) {
+        if (!event.repeat && !modalOpen) {
+          event.preventDefault()
+          toggleOutlinePanel()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.search)) {
+        event.preventDefault()
+        if (tabsLocked || moving || modalOpen) return
+        handleOpenSearch()
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.close_tab)) {
         if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTabKey) {
           event.preventDefault()
           void closeNoteTab(activeTabKey)
         }
         return
       }
-      if (key === 'n') {
+      if (matchesShortcut(event, effectiveShortcuts.new_note)) {
         if (!event.repeat && !modalOpen && !moving && !creating && !tabsLocked && workspaceId) {
           event.preventDefault()
           void createEntry('note')
         }
         return
       }
-      if (key !== 's') return
+      if (!matchesShortcut(event, effectiveShortcuts.save)) return
       const instance = activeTabKey ? editors[activeTabKey] : undefined
       if (!instance) return
       event.preventDefault()
@@ -784,10 +797,28 @@
       blockedExtensions = (settings.blocked_extensions ?? []).join(', ')
       editorPreferences = settings.editor ?? defaultEditorPreferences
       debugEnabled = settings.debug ?? false
+      shortcutOverrides = settings.shortcuts ?? {}
       editorPreferencesLoaded = true
       workspacesLoaded = true
     }
     catch (error) { setWorkspaceMessage('Could not load workspaces.'); console.error(error) }
+  }
+
+  async function updateShortcuts(nextOverrides: Record<string, string>) {
+    const api = window.pywebview?.api
+    if (!api?.set_shortcuts || shortcutsSaving) return
+    shortcutsSaving = true
+    shortcutsMessage = ''
+    try {
+      const saved = await api.set_shortcuts(nextOverrides)
+      shortcutOverrides = saved ?? nextOverrides
+      shortcutsMessage = 'Shortcuts saved.'
+    } catch (error) {
+      shortcutsMessage = 'Could not save keyboard shortcuts.'
+      console.error(error)
+    } finally {
+      shortcutsSaving = false
+    }
   }
 
   async function manageWorkspace(action: 'add' | 'remove' | 'relocate', path = '') {
@@ -2773,6 +2804,7 @@
         indexState={indexStatus.state}
         {moving}
         {fileIconFor}
+        searchShortcut={effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : ''}
         getDirtySnapshots={collectDirtySnapshots}
         onFilesReplaced={() => void checkRegisteredNotes()}
         onOpen={closeOpenPopups}
@@ -2787,12 +2819,12 @@
   <div class="workspace-layout" class:files-hidden={!filePanelOpen} class:outline-open={showRightPanel} bind:clientWidth={layoutWidth} style:--files-width={`${panelWidths.files}px`} style:--contents-width={`${panelWidths.contents}px`} inert={modalOpen}>
     <nav class="activity-bar" aria-label="Application tools">
       <button class="activity-button" class:active={filePanelOpen} onclick={() => filePanelOpen = true} aria-label="Files" aria-pressed={filePanelOpen} title="Files"><Icon name="folder" /></button>
-      <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title="Search (Ctrl+P)"><Icon name="search" size={18} /></button>
+      <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title={effectiveShortcuts.search ? `Search (${formatShortcutDisplay(effectiveShortcuts.search)})` : 'Search'}><Icon name="search" size={18} /></button>
       <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
       <button class="activity-button" disabled aria-label="Command palette" title="Command palette is not available yet"><Icon name="terminal" /></button>
       <div class="activity-spacer"></div>
       <details bind:open={settingsOpen} class="settings-menu">
-        <summary class="activity-button" aria-label="Settings" title="Settings (Ctrl+,)"><Icon name="settings" /></summary>
+        <summary class="activity-button" aria-label="Settings" title={effectiveShortcuts.open_settings ? `Settings (${formatShortcutDisplay(effectiveShortcuts.open_settings)})` : 'Settings'}><Icon name="settings" /></summary>
         <PopupMenu class="settings-content">
           <button class="popup-menu-item" aria-label="Open Settings" onclick={openSettingsTab}><span>Settings...</span></button>
           <div class="popup-menu-divider"></div>
@@ -3158,6 +3190,9 @@
           {debugEnabled}
           {debugSaving}
           {debugMessage}
+          {shortcutOverrides}
+          {shortcutsSaving}
+          {shortcutsMessage}
           {editorPreferenceSaving}
           {settingsMessage}
           bind:creationFolderInput
@@ -3188,6 +3223,7 @@
           onUpdateBlockedExtensions={updateBlockedExtensions}
           onPing={ping}
           onSetDebug={setDebug}
+          onSetShortcuts={updateShortcuts}
         />
       </div>
     </div>

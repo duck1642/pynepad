@@ -13,7 +13,12 @@ from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app import recovery
-from backend.app.settings import SETTINGS_PATH, load_settings, save_settings
+from backend.app.settings import (
+    SETTINGS_PATH,
+    SHORTCUT_ACTION_IDS,
+    load_settings,
+    save_settings,
+)
 from backend.app.workspace import (
     load_workspace_settings,
     save_workspace_settings,
@@ -305,6 +310,23 @@ class Bridge:
             settings = load_settings(SETTINGS_PATH)
             settings["debug"] = enabled
             save_settings(SETTINGS_PATH, settings)
+
+    def set_shortcuts(self, shortcuts: dict[str, str]) -> dict[str, str]:
+        """Save application keyboard shortcut overrides."""
+        if not isinstance(shortcuts, dict):
+            raise TypeError("shortcuts must be a dictionary of action ids to bindings")
+        cleaned: dict[str, str] = {}
+        for action_id, binding in shortcuts.items():
+            if not isinstance(action_id, str) or action_id not in SHORTCUT_ACTION_IDS:
+                raise ValueError(f"Unknown shortcut action: {action_id}")
+            if not isinstance(binding, str):
+                raise TypeError(f"Shortcut binding for {action_id} must be a string")
+            cleaned[action_id] = binding.strip()
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["shortcuts"] = cleaned
+            save_settings(SETTINGS_PATH, settings)
+            return cleaned
 
     def set_editor_preference(self, name: str, value: bool) -> None:
         """Update one editor preference without replacing workspace choices."""

@@ -11,6 +11,21 @@ DEFAULT_BLOCKED_EXTENSIONS = (
     ".wsf", ".wsh", ".msc", ".msi", ".msp", ".scr", ".hta", ".cpl",
     ".jar", ".lnk", ".url", ".app", ".sh", ".command", ".desktop", ".pyw",
 )
+SHORTCUT_ACTION_IDS: tuple[str, ...] = (
+    "search",
+    "content_search",
+    "content_replace",
+    "save",
+    "toggle_read_mode",
+    "toggle_source_live",
+    "toggle_files_panel",
+    "toggle_outline_panel",
+    "open_settings",
+    "new_note",
+    "close_tab",
+    "navigate_back",
+    "navigate_forward",
+)
 
 
 def default_settings() -> dict[str, object]:
@@ -21,6 +36,7 @@ def default_settings() -> dict[str, object]:
         "editor": default_editor_settings(),
         "debug": False,
         "blocked_extensions": list(DEFAULT_BLOCKED_EXTENSIONS),
+        "shortcuts": {},
     }
 
 
@@ -62,6 +78,19 @@ def validate_settings(settings: dict[str, object]) -> None:
         for ext in extension_items
     ):
         raise ValueError("blocked_extensions must contain extensions such as .exe")
+
+    shortcuts = settings["shortcuts"]
+    if not isinstance(shortcuts, dict):
+        raise ValueError("shortcuts must be an object mapping action ids to bindings")
+    for action_id, binding in shortcuts.items():
+        if not isinstance(action_id, str) or action_id not in SHORTCUT_ACTION_IDS:
+            raise ValueError(f"Unknown shortcut action: {action_id}")
+        if (
+            not isinstance(binding, str)
+            or len(binding) > 64
+            or any(char in binding for char in ("\n", "\r", "\x00"))
+        ):
+            raise ValueError(f"Invalid shortcut binding for {action_id}")
 
 
 def create_settings(path: Path) -> None:
@@ -115,5 +144,7 @@ def load_settings(path: Path) -> dict[str, object]:
         data["blocked_extensions"] = list(DEFAULT_BLOCKED_EXTENSIONS)
     if "debug" not in data:
         data["debug"] = False
+    if "shortcuts" not in data:
+        data["shortcuts"] = {}
     validate_settings(data)
     return data

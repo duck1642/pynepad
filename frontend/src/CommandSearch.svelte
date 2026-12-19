@@ -22,6 +22,7 @@
     indexState,
     moving = false,
     fileIconFor,
+    searchShortcut = 'Ctrl+P',
     getDirtySnapshots,
     onFilesReplaced,
     onOpenFile,
@@ -35,6 +36,7 @@
     indexState?: 'scanning' | 'ready' | 'error'
     moving?: boolean
     fileIconFor: (name: string) => FileIconId
+    searchShortcut?: string
     getDirtySnapshots?: () => SearchSnapshot[]
     onFilesReplaced?: (paths: string[]) => void
     onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
@@ -781,7 +783,7 @@
         searchFiles()
       }}
     />
-    <kbd class="cmd-search-kbd" aria-hidden="true">Ctrl+P</kbd>
+    {#if searchShortcut}<kbd class="cmd-search-kbd" aria-hidden="true">{searchShortcut}</kbd>{/if}
   </div>
 
   {#if dropdownOpen && workspaceId && !moving}

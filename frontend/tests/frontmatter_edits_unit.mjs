@@ -110,6 +110,35 @@ function apply(text, edit) {
   assert.equal(parseFrontmatter(afterNull).kind, 'valid')
 }
 
+// 3b. Flow and block mapping scalar edits with comma in value
+{
+  const flowDoc = '---\n{title: old, other: keep}\n---\n# Body'
+  const flowEdit = planEditScalarField(flowDoc, 'title', 'foo, bar')
+  assert.ok(flowEdit, 'Expected flow mapping edit')
+  assert.equal(flowDoc.slice(flowEdit.from, flowEdit.to), 'old')
+  const flowNext = apply(flowDoc, flowEdit)
+  assert.equal(flowNext, '---\n{title: "foo, bar", other: keep}\n---\n# Body')
+  const flowParsed = parseFrontmatter(flowNext)
+  assert.equal(flowParsed.kind, 'valid')
+  assert.deepEqual(
+    flowParsed.fields.map((f) => [f.key, f.value]),
+    [['title', { kind: 'text', text: 'foo, bar' }], ['other', { kind: 'text', text: 'keep' }]],
+  )
+
+  const blockDoc = '---\ntitle: old\nother: keep\n---\n# Body'
+  const blockEdit = planEditScalarField(blockDoc, 'title', 'foo, bar')
+  assert.ok(blockEdit, 'Expected block mapping edit')
+  assert.equal(blockDoc.slice(blockEdit.from, blockEdit.to), 'old')
+  const blockNext = apply(blockDoc, blockEdit)
+  assert.equal(blockNext, '---\ntitle: foo, bar\nother: keep\n---\n# Body')
+  const blockParsed = parseFrontmatter(blockNext)
+  assert.equal(blockParsed.kind, 'valid')
+  assert.deepEqual(
+    blockParsed.fields.map((f) => [f.key, f.value]),
+    [['title', { kind: 'text', text: 'foo, bar' }], ['other', { kind: 'text', text: 'keep' }]],
+  )
+}
+
 // 4. Scalar editing with CRLF + BOM preserves CRLF and offsets
 {
   const doc = '\uFEFF---\r\ntitle: Old # c\r\nother: Keep\r\n---\r\n\r\n# Body'

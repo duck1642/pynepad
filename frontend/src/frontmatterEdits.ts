@@ -383,17 +383,30 @@ export function planEditScalarField(docText: string, fieldKey: string, nextValue
   const inspected = inspectScalarNode(pair.value, ast.innerNormalized)
   if (!inspected.editable || !inspected.scalar?.range) return null
   const [from, to] = inspected.scalar.range
-  const encoded = encodeYamlScalar(nextValue, inspected.scalar.type ?? 'PLAIN', false)
+  const encoded = encodeYamlScalar(nextValue, inspected.scalar.type ?? 'PLAIN', ast.map.flow === true)
   let insert = encoded
   if (from === to) {
     if (from > 0 && ast.innerNormalized[from - 1] === ':') insert = ` ${insert}`
     if (ast.innerNormalized[to] === '#') insert = `${insert} `
   }
-  return validateEdit(docText, {
+  const edit = validateEdit(docText, {
     from: toDocPos(ast, from),
     to: toDocPos(ast, to),
     insert,
   })
+  if (!edit) return null
+  const nextAst = parseFrontmatterAst(applyTextEdit(docText, edit))
+  if (!nextAst) return null
+  const prevKeys = ast.map.items.map(getPairKey)
+  const nextKeys = nextAst.map.items.map(getPairKey)
+  if (prevKeys.length !== nextKeys.length || prevKeys.some((key, index) => key !== nextKeys[index])) {
+    return null
+  }
+  const nextPair = findPair(nextAst.map, fieldKey)
+  if (!nextPair) return null
+  const nextInspected = inspectScalarNode(nextPair.value, nextAst.innerNormalized)
+  if (!nextInspected.editable || nextInspected.rawText !== nextValue) return null
+  return edit
 }
 
 export function planEditListItem(docText: string, fieldKey: string, itemIndex: number, nextValue: string): TextEdit | null {

@@ -6,7 +6,7 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TypedDict
 
@@ -143,32 +143,54 @@ def _read_versioned_text(root: Path, relative: str) -> tuple[str, str, bool] | N
     return text, hashlib.sha256(data).hexdigest(), has_bom
 
 
-def _build_line_previews(
+_LINE_BREAK_RE = re.compile(r"\r\n|\n|\r")
+
+
+def _iter_lines_with_endings(text: str) -> Iterator[tuple[str, str]]:
+    """Yield (line_body, line_ending) pairs without feeding line breaks to regex."""
+    start = 0
+    for match in _LINE_BREAK_RE.finditer(text):
+        yield text[start:match.start()], match.group(0)
+        start = match.end()
+    if start < len(text):
+        yield text[start:], ""
+
+
+def _replace_lines(
     pattern: re.Pattern[str],
     text: str,
     replacement: str,
     regex: bool,
-) -> list[ReplaceLinePreview]:
+    *,
+    collect_previews: bool,
+) -> tuple[str, int, list[ReplaceLinePreview]]:
+    """Apply replacement line by line, preserving original line endings and EOF."""
+    output_parts: list[str] = []
     previews: list[ReplaceLinePreview] = []
-    for line_number, raw_line in enumerate(text.split("\n"), start=1):
-        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
-        match = pattern.search(line)
-        if match is None:
-            continue
+    total_count = 0
+    for line_number, (line, ending) in enumerate(
+        _iter_lines_with_endings(text), start=1
+    ):
         new_line, count = _apply_to_text(pattern, line, replacement, regex)
-        if count == 0 or new_line == line:
-            continue
-        match_index = match.start()
-        previews.append(
-            {
-                "line": line_number,
-                "before": _excerpt(line, match_index),
-                "after": _excerpt(new_line, match_index),
-            }
-        )
-        if len(previews) >= MAX_PREVIEW_LINES_PER_FILE:
-            break
-    return previews
+        if count:
+            total_count += count
+            if (
+                collect_previews
+                and len(previews) < MAX_PREVIEW_LINES_PER_FILE
+                and new_line != line
+            ):
+                match = pattern.search(line)
+                match_index = match.start() if match is not None else 0
+                previews.append(
+                    {
+                        "line": line_number,
+                        "before": _excerpt(line, match_index),
+                        "after": _excerpt(new_line, match_index),
+                    }
+                )
+        output_parts.append(new_line)
+        output_parts.append(ending)
+    return "".join(output_parts), total_count, previews
 
 
 def preview_replace(
@@ -258,7 +280,9 @@ def preview_replace(
                 continue
             text, version, _has_bom = loaded
             try:
-                _new_text, count = _apply_to_text(pattern, text, replacement, regex)
+                _new_text, count, previews = _replace_lines(
+                    pattern, text, replacement, regex, collect_previews=True
+                )
             except re.error as error:
                 response["error"] = f"Invalid replacement pattern: {error}"
                 response["files"] = []
@@ -270,7 +294,6 @@ def preview_replace(
             if len(response["files"]) >= limit:
                 response["truncated"] = True
                 return response
-            previews = _build_line_previews(pattern, text, replacement, regex)
             response["files"].append(
                 {
                     "path": relative,
@@ -357,7 +380,9 @@ def apply_replace(
             continue
 
         try:
-            new_text, count = _apply_to_text(pattern, text, replacement, regex)
+            new_text, count, _previews = _replace_lines(
+                pattern, text, replacement, regex, collect_previews=False
+            )
             if count == 0:
                 continue
             if normalized.lower().endswith(".md"):

@@ -131,6 +131,56 @@ class ContentReplaceTests(unittest.TestCase):
         preview = preview_replace(self.root, "token", "done", ignore=ignore)
         self.assertEqual([f["path"] for f in preview["files"]], ["visible.md"])
 
+    def test_regex_line_based_regressions_preserve_line_endings(self) -> None:
+        cases = [
+            ("anchors.md", b"foo\nfoo\nfoo", r"^foo", 3, 3, b"X\nX\nX"),
+            ("crossline.md", b"a\nb", r"a\s+b", 0, 0, b"a\nb"),
+            ("crlf_dotstar.md", b"foo\r\nbar\r\n", r"foo.*", 1, 1, b"X\r\nbar\r\n"),
+        ]
+        for name, initial_bytes, pattern, expected_matches, expected_previews, expected_bytes in cases:
+            with self.subTest(name=name, pattern=pattern):
+                file_path = self.root / name
+                file_path.write_bytes(initial_bytes)
+
+                preview = preview_replace(
+                    self.root,
+                    pattern,
+                    "X",
+                    regex=True,
+                    path_filter=name,
+                )
+                self.assertIsNone(preview["error"])
+                self.assertEqual(preview["total_matches"], expected_matches)
+                if expected_matches == 0:
+                    self.assertEqual(preview["files"], [])
+                else:
+                    self.assertEqual(len(preview["files"]), 1)
+                    self.assertEqual(preview["files"][0]["match_count"], expected_matches)
+                    self.assertEqual(len(preview["files"][0]["previews"]), expected_previews)
+                    targets = [{"path": f["path"], "version": f["version"]} for f in preview["files"]]
+                    result = apply_replace(self.root, pattern, "X", targets, regex=True)
+                    self.assertEqual(result["failures"], [])
+                    self.assertEqual(result["updated"], [name])
+                    self.assertEqual(result["total_replacements"], expected_matches)
+
+                self.assertEqual(file_path.read_bytes(), expected_bytes)
+
+    def test_preview_line_cap_does_not_limit_count_or_apply(self) -> None:
+        many = self.root / "many.md"
+        many.write_bytes(b"".join(b"foo\n" for _ in range(12)))
+
+        preview = preview_replace(self.root, r"^foo", "X", regex=True, path_filter="many.md")
+        self.assertIsNone(preview["error"])
+        self.assertEqual(preview["files"][0]["match_count"], 12)
+        self.assertEqual(len(preview["files"][0]["previews"]), 10)
+        self.assertEqual(preview["total_matches"], 12)
+
+        targets = [{"path": f["path"], "version": f["version"]} for f in preview["files"]]
+        result = apply_replace(self.root, r"^foo", "X", targets, regex=True)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(result["total_replacements"], 12)
+        self.assertEqual(many.read_bytes(), b"".join(b"X\n" for _ in range(12)))
+
 
 if __name__ == "__main__":
     unittest.main()

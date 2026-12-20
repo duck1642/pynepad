@@ -6,6 +6,10 @@ import tempfile
 from pathlib import Path
 
 SETTINGS_PATH: Path = Path.home() / "acornwiki" / "settings.json"
+ZOOM_MIN = 80
+ZOOM_MAX = 200
+ZOOM_STEP = 10
+ZOOM_DEFAULT = 100
 DEFAULT_BLOCKED_EXTENSIONS = (
     ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".msc", ".msi", ".msp", ".scr", ".hta", ".cpl",
@@ -37,6 +41,7 @@ def default_settings() -> dict[str, object]:
         "debug": False,
         "blocked_extensions": list(DEFAULT_BLOCKED_EXTENSIONS),
         "shortcuts": {},
+        "zoom": ZOOM_DEFAULT,
     }
 
 
@@ -92,6 +97,10 @@ def validate_settings(settings: dict[str, object]) -> None:
         ):
             raise ValueError(f"Invalid shortcut binding for {action_id}")
 
+    zoom = settings["zoom"]
+    if type(zoom) is not int or not ZOOM_MIN <= zoom <= ZOOM_MAX:
+        raise ValueError(f"zoom must be an integer between {ZOOM_MIN} and {ZOOM_MAX}")
+
 
 def create_settings(path: Path) -> None:
     """Create default settings if the file does not already exist."""
@@ -146,5 +155,7 @@ def load_settings(path: Path) -> dict[str, object]:
         data["debug"] = False
     if "shortcuts" not in data:
         data["shortcuts"] = {}
+    if "zoom" not in data:
+        data["zoom"] = ZOOM_DEFAULT
     validate_settings(data)
     return data

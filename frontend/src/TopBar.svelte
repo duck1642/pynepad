@@ -10,10 +10,14 @@
     activeDocumentKind,
     activeViewSettings,
     viewMenuOpen = $bindable(false),
+    zoomPercent = 100,
     inert = false,
     onToggleFilePanel,
     onToggleOutlinePanel,
     onToggleEditorViewSetting,
+    onZoomIn,
+    onZoomOut,
+    onResetZoom,
     center,
   }: {
     filePanelOpen: boolean
@@ -21,10 +25,14 @@
     activeDocumentKind: DocumentKind | null
     activeViewSettings: EditorViewSettings | null
     viewMenuOpen: boolean
+    zoomPercent?: number
     inert?: boolean
     onToggleFilePanel: () => void
     onToggleOutlinePanel: () => void
     onToggleEditorViewSetting: (setting: keyof EditorViewSettings) => void
+    onZoomIn?: () => void
+    onZoomOut?: () => void
+    onResetZoom?: () => void
     center?: Snippet
   } = $props()
 </script>
@@ -55,6 +63,22 @@
           aria-pressed={activeViewSettings?.wordWrap ?? false}
           onclick={() => onToggleEditorViewSetting('wordWrap')}
         >Word wrap{#if activeViewSettings?.wordWrap}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+        <div class="popup-menu-divider"></div>
+        <button
+          class="popup-menu-item"
+          disabled={zoomPercent >= 200}
+          onclick={() => onZoomIn?.()}
+        ><span>Zoom in</span><span class="popup-menu-mark">Ctrl++</span></button>
+        <button
+          class="popup-menu-item"
+          disabled={zoomPercent <= 80}
+          onclick={() => onZoomOut?.()}
+        ><span>Zoom out</span><span class="popup-menu-mark">Ctrl+-</span></button>
+        <button
+          class="popup-menu-item"
+          disabled={zoomPercent === 100}
+          onclick={() => onResetZoom?.()}
+        ><span>Reset zoom ({zoomPercent}%)</span><span class="popup-menu-mark">Ctrl+0</span></button>
       </PopupMenu>
     </details>
     <button class="menu-item" disabled title="This menu is not available yet">Navigate</button>

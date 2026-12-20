@@ -53,6 +53,7 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
             raise RuntimeError("PyWebView window could not be created")
         # PyWebView types Window.state as a property rather than its state object.
         bridge._attach_window(window)  # pyright: ignore[reportArgumentType]
+        window.events.loaded += bridge._on_window_loaded
         window.events.closing += bridge._request_close
         webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
         debug = bridge.get_settings()["debug"]

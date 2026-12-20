@@ -82,9 +82,14 @@
   }
   type TreeApi = {
     ping: () => Promise<string>
-    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; shortcuts?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
+    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; shortcuts?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
     set_debug: (enabled: boolean) => Promise<void>
     set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
+    get_zoom?: () => Promise<number>
+    set_zoom?: (percent: number) => Promise<number>
+    zoom_in?: () => Promise<number>
+    zoom_out?: () => Promise<number>
+    reset_zoom?: () => Promise<number>
     choose_workspace_directory: () => Promise<string | null>
     add_workspace: (path: string) => Promise<string[]>
     remove_workspace: (path: string) => Promise<string[]>
@@ -303,6 +308,7 @@
   let shortcutsSaving = $state(false)
   let shortcutsMessage = $state('')
   let effectiveShortcuts = $derived(resolveShortcuts(shortcutOverrides))
+  let zoomPercent = $state(100)
   let editorPreferenceSaving = $state<Partial<Record<keyof EditorPreferences, boolean>>>({})
   let settingsMessage = $state('')
   let loadingWorkspace = $state(false)
@@ -614,6 +620,11 @@
       if (detail?.key === 'file_tree_revision') { void syncTree(); scheduleNoteChecks() }
       if (detail?.key === 'note_revision') scheduleNoteChecks()
       if (detail?.key === 'index_revision') indexRevision += 1
+      if (detail?.key === 'zoom_revision') {
+        void window.pywebview?.api?.get_zoom?.().then((val) => {
+          if (typeof val === 'number') zoomPercent = val
+        }).catch(() => {})
+      }
       if (detail?.key === 'close_request') void closeWindow()
     }
     async function closeWindow() {
@@ -663,6 +674,23 @@
     function onFocus() { void refreshTree(null); scheduleNoteChecks() }
     function onKeydown(event: KeyboardEvent) {
       if (event.target instanceof Element && event.target.closest('[data-shortcut-recorder]')) return
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (event.key === '+' || event.code === 'NumpadAdd' || (!event.shiftKey && event.key === '=')) {
+          event.preventDefault()
+          void handleZoomIn()
+          return
+        }
+        if (!event.shiftKey && (event.key === '-' || event.code === 'NumpadSubtract')) {
+          event.preventDefault()
+          void handleZoomOut()
+          return
+        }
+        if (!event.shiftKey && (event.key === '0' || event.code === 'Numpad0')) {
+          event.preventDefault()
+          void handleResetZoom()
+          return
+        }
+      }
       if (event.key === 'Escape' && settingsTabOpen && !event.defaultPrevented) {
         if (bulkClose || movePrompt || deletePrompt || inputPrompt) return
         if (document.querySelector('.settings-modal details.setting-select[open]')) return
@@ -798,10 +826,38 @@
       editorPreferences = settings.editor ?? defaultEditorPreferences
       debugEnabled = settings.debug ?? false
       shortcutOverrides = settings.shortcuts ?? {}
+      zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
       editorPreferencesLoaded = true
       workspacesLoaded = true
     }
     catch (error) { setWorkspaceMessage('Could not load workspaces.'); console.error(error) }
+  }
+
+  async function handleZoomIn() {
+    const api = window.pywebview?.api
+    if (!api?.zoom_in) return
+    try {
+      const next = await api.zoom_in()
+      if (typeof next === 'number') zoomPercent = next
+    } catch (error) { console.error(error) }
+  }
+
+  async function handleZoomOut() {
+    const api = window.pywebview?.api
+    if (!api?.zoom_out) return
+    try {
+      const next = await api.zoom_out()
+      if (typeof next === 'number') zoomPercent = next
+    } catch (error) { console.error(error) }
+  }
+
+  async function handleResetZoom() {
+    const api = window.pywebview?.api
+    if (!api?.reset_zoom) return
+    try {
+      const next = await api.reset_zoom()
+      if (typeof next === 'number') zoomPercent = next
+    } catch (error) { console.error(error) }
   }
 
   async function updateShortcuts(nextOverrides: Record<string, string>) {
@@ -2791,10 +2847,14 @@
     {activeDocumentKind}
     {activeViewSettings}
     bind:viewMenuOpen
+    {zoomPercent}
     inert={modalOpen}
     onToggleFilePanel={toggleFilePanel}
     onToggleOutlinePanel={toggleOutlinePanel}
     onToggleEditorViewSetting={toggleEditorViewSetting}
+    onZoomIn={handleZoomIn}
+    onZoomOut={handleZoomOut}
+    onResetZoom={handleResetZoom}
   >
     {#snippet center()}
       <CommandSearch

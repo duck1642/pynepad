@@ -321,16 +321,23 @@
 .backlink-line {
   flex: 0 0 auto;
   color: var(--ink-faint);
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: 0.75rem;
 }
 .backlink-destination {
   color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-family: inherit;
+  font-size: 0.7857rem;
   line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.backlink-highlight {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
 }
 
 @media (max-width: 720px) {

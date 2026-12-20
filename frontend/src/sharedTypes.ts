@@ -200,6 +200,9 @@ export type LinkResult = {
   byte_start: number
   byte_end: number
   resolved: boolean
+  excerpt?: string
+  highlight_start?: number
+  highlight_end?: number
 }
 
 export type MetadataPropertyItem = {

@@ -50,7 +50,21 @@
       || link.target.toLowerCase().includes(normalizedFilter)
       || link.fragment.toLowerCase().includes(normalizedFilter)
       || link.destination.toLowerCase().includes(normalizedFilter)
+      || (link.excerpt ?? '').toLowerCase().includes(normalizedFilter)
     )
+  }
+
+  function splitExcerpt(link: LinkResult): { before: string; match: string; after: string } | null {
+    const text = link.excerpt ?? ''
+    if (!text) return null
+    const start = Math.max(0, Math.min(link.highlight_start ?? 0, text.length))
+    const end = Math.max(start, Math.min(link.highlight_end ?? start, text.length))
+    if (end <= start) return { before: text, match: '', after: '' }
+    return {
+      before: text.slice(0, start),
+      match: text.slice(start, end),
+      after: text.slice(end),
+    }
   }
 
   let filteredIncoming = $derived(filtering ? links.filter(matchesFilter) : links)
@@ -76,6 +90,7 @@
   showUnresolvedBadge: boolean,
   handler: ((link: LinkResult, newTab: boolean) => void | Promise<void>) | undefined,
 )}
+  {@const parts = splitExcerpt(link)}
   <li>
     <button
       type="button"
@@ -94,7 +109,13 @@
           <span class="backlink-line">:{link.line}</span>
         </span>
       </span>
-      <span class="backlink-destination" title={destinationTitle}>{destinationText}</span>
+      <span class="backlink-destination" title={parts ? link.excerpt : destinationTitle}>
+        {#if parts}
+          {parts.before}{#if parts.match}<mark class="backlink-highlight">{parts.match}</mark>{/if}{parts.after}
+        {:else}
+          {destinationText}
+        {/if}
+      </span>
     </button>
   </li>
 {/snippet}

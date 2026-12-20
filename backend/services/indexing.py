@@ -27,11 +27,17 @@ from backend.modules.notes import resolve_note_link
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
-INDEX_SCHEMA_VERSION = 3
+INDEX_SCHEMA_VERSION = 4
 _LEADING_WS_RE = re.compile(r"^[ \t]+")
 _YAML_PROPERTY_PREFIX_RE = re.compile(
     r"\A(?:(?:&[^\s,\[\]{}]+|!<[^>]*>|![^\s,\[\]{}]*)[ \t\r\n]+)+"
 )
+_INLINE_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_REF_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\[[^\]]*\]")
+_LEADING_BLOCK_PREFIX_RE = re.compile(r"^(?:(?:>+\s*)|(?:#{1,6}\s+)|(?:[-*+]\s+))+")
+_WS_RUN_RE = re.compile(r"[ \t]+")
+_EXCERPT_BEFORE_CHARS = 44
+_EXCERPT_AFTER_CHARS = 54
 
 
 def _escape_like(value: str) -> str:
@@ -57,6 +63,9 @@ class LinkResult(TypedDict):
     byte_start: int
     byte_end: int
     resolved: bool
+    excerpt: str
+    highlight_start: int
+    highlight_end: int
 
 
 class MetadataPropertyItem(TypedDict):
@@ -195,6 +204,9 @@ class WorkspaceIndex:
                 column_number INTEGER NOT NULL,
                 byte_start INTEGER NOT NULL,
                 byte_end INTEGER NOT NULL,
+                excerpt TEXT NOT NULL DEFAULT '',
+                highlight_start INTEGER NOT NULL DEFAULT 0,
+                highlight_end INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (source_key, byte_start)
             )
             """
@@ -340,7 +352,8 @@ class WorkspaceIndex:
             rows = connection.execute(
                 """
                 SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end
+                       column_number, byte_start, byte_end,
+                       excerpt, highlight_start, highlight_end
                 FROM links
                 WHERE source_key = ?
                 ORDER BY line, column_number, byte_start
@@ -370,7 +383,8 @@ class WorkspaceIndex:
             rows = connection.execute(
                 """
                 SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end
+                       column_number, byte_start, byte_end,
+                       excerpt, highlight_start, highlight_end
                 FROM links
                 WHERE target_key = ?
                 ORDER BY source COLLATE NOCASE, line, column_number, byte_start
@@ -398,7 +412,8 @@ class WorkspaceIndex:
         if source is None:
             sql = """
                 SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end
+                       column_number, byte_start, byte_end,
+                       excerpt, highlight_start, highlight_end
                 FROM links ORDER BY source COLLATE NOCASE, line, column_number,
                     byte_start
             """
@@ -409,7 +424,8 @@ class WorkspaceIndex:
                 return []
             sql = """
                 SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end
+                       column_number, byte_start, byte_end,
+                       excerpt, highlight_start, highlight_end
                 FROM links WHERE source_key = ?
                 ORDER BY line, column_number, byte_start
             """
@@ -1100,12 +1116,16 @@ class WorkspaceIndex:
             if not self._is_markdown(target_path):
                 continue
             line, column = self._line_column(content_bytes, line_starts, start)
+            excerpt, highlight_start, highlight_end = self._build_link_excerpt(
+                content_bytes, line_starts, start, end, destination
+            )
             connection.execute(
                 """
                 INSERT INTO links (
                     source_key, source, target_key, target, fragment, destination,
-                    line, column_number, byte_start, byte_end
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    line, column_number, byte_start, byte_end,
+                    excerpt, highlight_start, highlight_end
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     path_key,
@@ -1118,6 +1138,9 @@ class WorkspaceIndex:
                     column,
                     start,
                     end,
+                    excerpt,
+                    highlight_start,
+                    highlight_end,
                 ),
             )
 
@@ -1323,6 +1346,65 @@ class WorkspaceIndex:
         }
 
     @staticmethod
+    def _build_link_excerpt(
+        content_bytes: bytes,
+        line_starts: list[int],
+        byte_start: int,
+        byte_end: int,
+        destination: str,
+    ) -> tuple[str, int, int]:
+        """Build a bounded UI-ready context excerpt and UTF-16 highlight offsets."""
+        if not line_starts:
+            return "", 0, 0
+        line_index = max(0, bisect_right(line_starts, byte_start) - 1)
+        line_start = line_starts[line_index]
+        if line_index + 1 < len(line_starts):
+            line_end = line_starts[line_index + 1]
+        else:
+            line_end = len(content_bytes)
+        while line_end > line_start and content_bytes[line_end - 1 : line_end] in (b"\n", b"\r"):
+            line_end -= 1
+
+        safe_start = max(line_start, min(byte_start, line_end))
+        safe_end = max(safe_start, min(byte_end, line_end))
+
+        before_raw = content_bytes[line_start:safe_start].decode("utf-8", errors="replace")
+        link_raw = content_bytes[safe_start:safe_end].decode("utf-8", errors="replace")
+        after_raw = content_bytes[safe_end:line_end].decode("utf-8", errors="replace")
+
+        def flatten_links(text: str) -> str:
+            text = _INLINE_MD_LINK_RE.sub(lambda m: m.group(1), text)
+            text = _REF_MD_LINK_RE.sub(lambda m: m.group(1), text)
+            return text
+
+        inline_match = _INLINE_MD_LINK_RE.fullmatch(link_raw)
+        ref_match = _REF_MD_LINK_RE.fullmatch(link_raw)
+        if inline_match is not None:
+            label = inline_match.group(1).strip() or destination
+        elif ref_match is not None:
+            label = ref_match.group(1).strip() or destination
+        else:
+            stripped = link_raw.strip()
+            if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ('"', "'"):
+                stripped = stripped[1:-1]
+            label = stripped or destination
+
+        before = _WS_RUN_RE.sub(" ", flatten_links(before_raw))
+        after = _WS_RUN_RE.sub(" ", flatten_links(after_raw))
+        before = _LEADING_BLOCK_PREFIX_RE.sub("", before.lstrip())
+        after = after.rstrip()
+
+        if len(before) > _EXCERPT_BEFORE_CHARS:
+            before = "…" + before[-_EXCERPT_BEFORE_CHARS:].lstrip()
+        if len(after) > _EXCERPT_AFTER_CHARS:
+            after = after[:_EXCERPT_AFTER_CHARS].rstrip() + "…"
+
+        excerpt = f"{before}{label}{after}"
+        highlight_start = len(before.encode("utf-16-le")) // 2
+        highlight_end = highlight_start + len(label.encode("utf-16-le")) // 2
+        return excerpt, highlight_start, highlight_end
+
+    @staticmethod
     def _result_from_row(row: sqlite3.Row, *, resolved: bool) -> LinkResult:
         target = row["target"]
         return {
@@ -1335,4 +1417,7 @@ class WorkspaceIndex:
             "byte_start": int(row["byte_start"]),
             "byte_end": int(row["byte_end"]),
             "resolved": resolved,
+            "excerpt": str(row["excerpt"]),
+            "highlight_start": int(row["highlight_start"]),
+            "highlight_end": int(row["highlight_end"]),
         }

@@ -835,6 +835,73 @@ class WorkspaceIndexTests(unittest.TestCase):
         )
         self.assertEqual(facets["tags"], [{"tag": "focus", "count": 1}])
 
+    def test_link_excerpts_unicode_bom_crlf_multilink_yaml_and_v3_rebuild(self) -> None:
+        (self.root / "kume.md").write_text("# Kümeler\n", encoding="utf-8")
+        (self.root / "diger.md").write_text("# Diğer\n", encoding="utf-8")
+        long_prefix = "Çok uzun giriş metni " * 5
+        long_suffix = " devam eden açıklama metni" * 5
+        content = (
+            "---\r\n"
+            "topics:\r\n"
+            '  - "[Kümeler](kume.md)"\r\n'
+            "---\r\n"
+            "\r\n"
+            "😀 Giriş [Kümeler](kume.md) ve [Diğer](diger.md) sonu.\r\n"
+            f"{long_prefix}[Kümeler](kume.md){long_suffix}\r\n"
+        )
+        (self.root / "source.md").write_bytes(UTF8_BOM + content.encode("utf-8"))
+
+        # Seed a legacy v3 database without excerpt columns to verify clean rebuild.
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.database_path)
+        conn.execute("CREATE TABLE links (source_key TEXT, source TEXT)")
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+        conn.close()
+
+        self._start()
+        outgoing = self.index.outgoing("source.md")
+        self.assertEqual(len(outgoing), 4)
+
+        # Verify v3 schema was upgraded cleanly.
+        conn = sqlite3.connect(self.database_path)
+        try:
+            ver = conn.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(ver, INDEX_SCHEMA_VERSION)
+
+        # YAML list item link.
+        yaml_hit = outgoing[0]
+        self.assertEqual(yaml_hit["target"], "kume.md")
+        self.assertIn("Kümeler", yaml_hit["excerpt"])
+        utf16 = yaml_hit["excerpt"].encode("utf-16-le")
+        self.assertEqual(
+            utf16[yaml_hit["highlight_start"] * 2 : yaml_hit["highlight_end"] * 2].decode("utf-16-le"),
+            "Kümeler",
+        )
+
+        # Emoji + multi-link line: UTF-16 offsets point to exact label, second link flattened.
+        first_body = outgoing[1]
+        self.assertIn("😀", first_body["excerpt"])
+        self.assertIn("Diğer", first_body["excerpt"])
+        self.assertNotIn("(diger.md)", first_body["excerpt"])
+        utf16 = first_body["excerpt"].encode("utf-16-le")
+        self.assertEqual(
+            utf16[first_body["highlight_start"] * 2 : first_body["highlight_end"] * 2].decode("utf-16-le"),
+            "Kümeler",
+        )
+
+        # Long line truncation adds ellipsis on both sides while keeping highlight exact.
+        long_hit = outgoing[3]
+        self.assertTrue(long_hit["excerpt"].startswith("…"))
+        self.assertTrue(long_hit["excerpt"].endswith("…"))
+        utf16 = long_hit["excerpt"].encode("utf-16-le")
+        self.assertEqual(
+            utf16[long_hit["highlight_start"] * 2 : long_hit["highlight_end"] * 2].decode("utf-16-le"),
+            "Kümeler",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

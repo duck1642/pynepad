@@ -137,6 +137,9 @@ async function maybeScreenshot(page, filename) {
                 byte_start: 19,
                 byte_end: 38,
                 resolved: true,
+                excerpt: 'See Target for details.',
+                highlight_start: 4,
+                highlight_end: 10,
               }];
             }
             return [];
@@ -474,6 +477,70 @@ async function maybeScreenshot(page, filename) {
     });
     assert.ok(fallbackResult.emptyOutgoingText.includes('Open a Markdown note to see outgoing links.'));
     assert.deepEqual(fallbackResult.calls, [{ source: 'source.md', line: 4, newTab: false }]);
+
+    // 11. Excerpt highlight renders safely in UI font (not monospace) and narrow panel stays clean.
+    const excerptCheck = await page.evaluate(async () => {
+      const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
+      const { default: BacklinksPanel } = await import('/src/BacklinksPanel.svelte');
+      const host = document.createElement('div');
+      host.style.width = '240px';
+      document.body.appendChild(host);
+      const app = mount(BacklinksPanel, {
+        target: host,
+        props: {
+          notePath: 'target.md',
+          status: { state: 'ready', processed: 1, total: 1, error: null },
+          links: [
+            {
+              source: 'source.md',
+              target: 'target.md',
+              fragment: '',
+              destination: 'target.md',
+              line: 3,
+              column: 5,
+              byte_start: 19,
+              byte_end: 38,
+              resolved: true,
+              excerpt: '…kendisini içermeyen tüm kümeler…',
+              highlight_start: 25,
+              highlight_end: 32,
+            },
+            {
+              source: 'fallback.md',
+              target: 'target.md',
+              fragment: '',
+              destination: 'target.md',
+              line: 9,
+              column: 1,
+              byte_start: 50,
+              byte_end: 65,
+              resolved: true,
+            },
+          ],
+          outgoingLinks: [],
+          unresolvedLinks: [],
+          error: '',
+          onOpenBacklink: () => {},
+          onRebuildIndex: () => {},
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const mark = host.querySelector('mark.backlink-highlight');
+      const dest = host.querySelector('.backlink-destination');
+      const destAll = [...host.querySelectorAll('.backlink-destination')].map((el) => el.textContent.trim());
+      const res = {
+        markText: mark?.textContent ?? null,
+        destFont: dest ? getComputedStyle(dest).fontFamily : '',
+        bodyFont: getComputedStyle(document.body).fontFamily,
+        destAll,
+      };
+      unmount(app);
+      host.remove();
+      return res;
+    });
+    assert.equal(excerptCheck.markText, 'kümeler');
+    assert.equal(excerptCheck.destAll[1], 'target.md');
+    assert.equal(excerptCheck.destFont, excerptCheck.bodyFont);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless backlinks checks passed');

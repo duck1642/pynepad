@@ -17,6 +17,7 @@ DEFAULT_BLOCKED_EXTENSIONS = (
 )
 SHORTCUT_ACTION_IDS: tuple[str, ...] = (
     "search",
+    "command_palette",
     "content_search",
     "content_replace",
     "save",

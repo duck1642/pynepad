@@ -1,5 +1,6 @@
 export type ShortcutActionId =
   | 'search'
+  | 'command_palette'
   | 'content_search'
   | 'content_replace'
   | 'save'
@@ -22,6 +23,7 @@ export type ShortcutDefinition = {
 
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'search', label: 'Quick search', description: 'Open top-center search bar', defaultBinding: 'Ctrl+P' },
+  { id: 'command_palette', label: 'Command palette', description: 'Open command palette', defaultBinding: 'Ctrl+Shift+P' },
   { id: 'content_search', label: 'Search in files', description: 'Open workspace content search', defaultBinding: 'Ctrl+Shift+F' },
   { id: 'content_replace', label: 'Find and replace', description: 'Open workspace find and replace', defaultBinding: 'Ctrl+Shift+H' },
   { id: 'save', label: 'Save file', description: 'Save active file or check for external changes', defaultBinding: 'Ctrl+S' },

@@ -39,6 +39,7 @@
 
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './FileTreePanel.svelte'
   import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './shortcuts'
+  import { DEFAULT_PALETTE_PREFIXES, type PaletteCommand } from './paletteModes'
 
   type TreeSnapshot = {
     workspace_id: string; revision: number; directories: DirectorySnapshot[]
@@ -759,6 +760,13 @@
         if (!event.repeat && !modalOpen) {
           event.preventDefault()
           toggleOutlinePanel()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.command_palette)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked) {
+          event.preventDefault()
+          handleOpenCommandPalette()
         }
         return
       }
@@ -2101,6 +2109,165 @@
     closeOpenPopups()
     void commandSearch?.openAndFocus(mode, options)
   }
+  function handleOpenCommandPalette() {
+    if (tabsLocked || moving || modalOpen) return
+    closeOpenPopups()
+    void commandSearch?.openAndFocus('command')
+  }
+  let paletteCommands = $derived<PaletteCommand[]>([
+    {
+      id: 'search-files',
+      label: 'Quick search files',
+      category: 'Search',
+      shortcut: effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : '',
+      disabled: !workspaceId || moving || tabsLocked,
+      opensOverlay: true,
+      run: () => handleOpenSearch('name'),
+    },
+    {
+      id: 'search-content',
+      label: 'Search in files',
+      category: 'Search',
+      shortcut: effectiveShortcuts.content_search ? formatShortcutDisplay(effectiveShortcuts.content_search) : '',
+      disabled: !workspaceId || moving || tabsLocked,
+      opensOverlay: true,
+      run: () => handleOpenSearch('content'),
+    },
+    {
+      id: 'replace-content',
+      label: 'Find and replace',
+      category: 'Search',
+      shortcut: effectiveShortcuts.content_replace ? formatShortcutDisplay(effectiveShortcuts.content_replace) : '',
+      disabled: !workspaceId || moving || tabsLocked,
+      opensOverlay: true,
+      run: () => handleOpenSearch('content', { replace: true }),
+    },
+    {
+      id: 'new-note',
+      label: 'New note',
+      category: 'File',
+      shortcut: effectiveShortcuts.new_note ? formatShortcutDisplay(effectiveShortcuts.new_note) : '',
+      disabled: !workspaceId || moving || creating || tabsLocked,
+      opensOverlay: true,
+      run: () => createEntry('note'),
+    },
+    {
+      id: 'save-file',
+      label: 'Save file',
+      category: 'File',
+      shortcut: effectiveShortcuts.save ? formatShortcutDisplay(effectiveShortcuts.save) : '',
+      disabled: !activeTabKey || tabsLocked,
+      run: () => {
+        const instance = activeTabKey ? editors[activeTabKey] : undefined
+        if (!instance) return
+        if (!instance.closeStatus().dirty) {
+          void instance.checkExternalNow()
+          return
+        }
+        void instance.save()
+      },
+    },
+    {
+      id: 'close-tab',
+      label: 'Close tab',
+      category: 'File',
+      shortcut: effectiveShortcuts.close_tab ? formatShortcutDisplay(effectiveShortcuts.close_tab) : '',
+      disabled: !activeTabKey || tabsLocked || moving,
+      run: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
+    },
+    {
+      id: 'toggle-read-mode',
+      label: 'Toggle Read mode',
+      category: 'Editor',
+      shortcut: effectiveShortcuts.toggle_read_mode ? formatShortcutDisplay(effectiveShortcuts.toggle_read_mode) : '',
+      disabled: activeTab?.kind !== 'markdown' || tabsLocked || moving,
+      run: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
+    },
+    {
+      id: 'toggle-source-live',
+      label: 'Toggle Source / Live',
+      category: 'Editor',
+      shortcut: effectiveShortcuts.toggle_source_live ? formatShortcutDisplay(effectiveShortcuts.toggle_source_live) : '',
+      disabled: activeTab?.kind !== 'markdown' || tabsLocked || moving,
+      run: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
+    },
+    {
+      id: 'toggle-line-numbers',
+      label: 'Toggle line numbers',
+      category: 'View',
+      disabled: !activeViewSettings,
+      run: () => toggleEditorViewSetting('lineNumbers'),
+    },
+    {
+      id: 'toggle-word-wrap',
+      label: 'Toggle word wrap',
+      category: 'View',
+      disabled: !activeViewSettings,
+      run: () => toggleEditorViewSetting('wordWrap'),
+    },
+    {
+      id: 'toggle-files-panel',
+      label: 'Toggle Files panel',
+      category: 'View',
+      shortcut: effectiveShortcuts.toggle_files_panel ? formatShortcutDisplay(effectiveShortcuts.toggle_files_panel) : '',
+      run: () => toggleFilePanel(),
+    },
+    {
+      id: 'toggle-outline-panel',
+      label: 'Toggle Contents panel',
+      category: 'View',
+      shortcut: effectiveShortcuts.toggle_outline_panel ? formatShortcutDisplay(effectiveShortcuts.toggle_outline_panel) : '',
+      run: () => toggleOutlinePanel(),
+    },
+    {
+      id: 'zoom-in',
+      label: 'Zoom in',
+      category: 'View',
+      shortcut: 'Ctrl++',
+      disabled: zoomPercent >= 200,
+      run: () => handleZoomIn(),
+    },
+    {
+      id: 'zoom-out',
+      label: 'Zoom out',
+      category: 'View',
+      shortcut: 'Ctrl+-',
+      disabled: zoomPercent <= 80,
+      run: () => handleZoomOut(),
+    },
+    {
+      id: 'zoom-reset',
+      label: `Reset zoom (${zoomPercent}%)`,
+      category: 'View',
+      shortcut: 'Ctrl+0',
+      disabled: zoomPercent === 100,
+      run: () => handleResetZoom(),
+    },
+    {
+      id: 'navigate-back',
+      label: 'Navigate back',
+      category: 'Navigate',
+      shortcut: effectiveShortcuts.navigate_back ? formatShortcutDisplay(effectiveShortcuts.navigate_back) : '',
+      disabled: !canGoBack || tabsLocked || moving,
+      run: () => navigateBack(),
+    },
+    {
+      id: 'navigate-forward',
+      label: 'Navigate forward',
+      category: 'Navigate',
+      shortcut: effectiveShortcuts.navigate_forward ? formatShortcutDisplay(effectiveShortcuts.navigate_forward) : '',
+      disabled: !canGoForward || tabsLocked || moving,
+      run: () => navigateForward(),
+    },
+    {
+      id: 'open-settings',
+      label: 'Open Settings',
+      category: 'Preferences',
+      shortcut: effectiveShortcuts.open_settings ? formatShortcutDisplay(effectiveShortcuts.open_settings) : '',
+      opensOverlay: true,
+      run: () => openSettingsTab(),
+    },
+  ])
   function isThemeId(value: string): value is ThemeId {
     return value === 'warm-charcoal' || value === 'warm-paper' || value === 'sage-dark' || value === 'sage-light'
   }
@@ -2865,6 +3032,8 @@
         {moving}
         {fileIconFor}
         searchShortcut={effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : ''}
+        commands={paletteCommands}
+        commandPrefix={DEFAULT_PALETTE_PREFIXES.command}
         getDirtySnapshots={collectDirtySnapshots}
         onFilesReplaced={() => void checkRegisteredNotes()}
         onOpen={closeOpenPopups}
@@ -2881,7 +3050,7 @@
       <button class="activity-button" class:active={filePanelOpen} onclick={() => filePanelOpen = true} aria-label="Files" aria-pressed={filePanelOpen} title="Files"><Icon name="folder" /></button>
       <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title={effectiveShortcuts.search ? `Search (${formatShortcutDisplay(effectiveShortcuts.search)})` : 'Search'}><Icon name="search" size={18} /></button>
       <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
-      <button class="activity-button" disabled aria-label="Command palette" title="Command palette is not available yet"><Icon name="terminal" /></button>
+      <button type="button" class="activity-button" onclick={handleOpenCommandPalette} aria-label="Command palette" title={effectiveShortcuts.command_palette ? `Command palette (${formatShortcutDisplay(effectiveShortcuts.command_palette)})` : 'Command palette'}><Icon name="terminal" /></button>
       <div class="activity-spacer"></div>
       <details bind:open={settingsOpen} class="settings-menu">
         <summary class="activity-button" aria-label="Settings" title={effectiveShortcuts.open_settings ? `Settings (${formatShortcutDisplay(effectiveShortcuts.open_settings)})` : 'Settings'}><Icon name="settings" /></summary>

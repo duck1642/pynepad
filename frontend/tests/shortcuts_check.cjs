@@ -203,18 +203,18 @@ const net = require('node:net');
     await editSearchBtn.press('Control+s');
     await settingsModal.locator('.shortcut-feedback[role="alert"]', { hasText: 'Save file' }).waitFor();
 
-    // Rebind Quick search to Ctrl+Shift+P.
-    await editSearchBtn.press('Control+Shift+p');
+    // Rebind Quick search to Ctrl+Shift+L (since Ctrl+Shift+P is Command palette).
+    await editSearchBtn.press('Control+Shift+l');
     await page.waitForFunction(() => window.shortcutSaveCalls.length === 1);
-    assert.deepEqual(await page.evaluate(() => window.shortcutSaveCalls[0]), { search: 'Ctrl+Shift+P' });
+    assert.deepEqual(await page.evaluate(() => window.shortcutSaveCalls[0]), { search: 'Ctrl+Shift+L' });
     await page.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'detached' });
 
-    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+Shift+P');
+    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+Shift+L');
     await page.keyboard.press('Control+p');
     await page.waitForTimeout(100);
     assert.equal(await dropdown.count(), 0);
-    await page.keyboard.press('Control+Shift+p');
+    await page.keyboard.press('Control+Shift+l');
     await dropdown.waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
@@ -229,6 +229,36 @@ const net = require('node:net');
     await page.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'detached' });
     assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+P');
+
+    // 10. Command Palette via Ctrl+Shift+P and '>' prefix.
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    const searchInput = page.locator('.top-bar-center .cmd-search-input');
+    assert.equal(await searchInput.inputValue(), '>');
+    await page.keyboard.type('read');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Toggle Read mode' }).waitFor();
+    await page.keyboard.press('Enter');
+    await dropdown.waitFor({ state: 'detached' });
+    await alphaPanel.getByRole('button', { name: 'Read', exact: true, pressed: true }).waitFor();
+
+    // Open via Ctrl+P and switch to commands by typing '>'.
+    await page.keyboard.press('Control+p');
+    await dropdown.waitFor();
+    await searchInput.fill('>files panel');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Toggle Files panel' }).waitFor();
+    await page.keyboard.press('Enter');
+    await dropdown.waitFor({ state: 'detached' });
+    await page.locator('.workspace-layout.files-hidden').waitFor();
+
+    // Restore file panel and test overlay command (Open Settings).
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    await page.keyboard.type('open settings');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Open Settings' }).waitFor();
+    await page.keyboard.press('Enter');
+    await settingsModal.waitFor();
+    await page.keyboard.press('Escape');
+    await settingsModal.waitFor({ state: 'detached' });
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless keyboard shortcut checks passed');

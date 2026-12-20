@@ -15,6 +15,7 @@
     ReplaceTarget,
     SearchSnapshot,
   } from './sharedTypes'
+  import { DEFAULT_PALETTE_PREFIXES, type PaletteCommand } from './paletteModes'
 
   let {
     workspaceId,
@@ -23,6 +24,8 @@
     moving = false,
     fileIconFor,
     searchShortcut = 'Ctrl+P',
+    commands = [],
+    commandPrefix = DEFAULT_PALETTE_PREFIXES.command,
     getDirtySnapshots,
     onFilesReplaced,
     onOpenFile,
@@ -37,6 +40,8 @@
     moving?: boolean
     fileIconFor: (name: string) => FileIconId
     searchShortcut?: string
+    commands?: PaletteCommand[]
+    commandPrefix?: string
     getDirtySnapshots?: () => SearchSnapshot[]
     onFilesReplaced?: (paths: string[]) => void
     onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
@@ -115,8 +120,49 @@
         : 'Search files...',
   )
 
-  export async function openAndFocus(initialMode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) {
-    if (!workspaceId || moving) return
+  let activeCommandIndex = $state(0)
+  let previousFocus: HTMLElement | null = null
+  let isCommandMode = $derived(
+    !workspaceId || (searchMode === 'name' && commandPrefix.length > 0 && treeQuery.startsWith(commandPrefix)),
+  )
+  let commandQueryText = $derived.by(() => {
+    if (commandPrefix && treeQuery.startsWith(commandPrefix)) {
+      return treeQuery.slice(commandPrefix.length).trim().toLowerCase()
+    }
+    return treeQuery.trim().toLowerCase()
+  })
+  let filteredCommands = $derived.by(() => {
+    if (!isCommandMode) return []
+    const q = commandQueryText
+    if (!q) return commands
+    return commands.filter((cmd) => {
+      const hay = `${cmd.category ?? ''} ${cmd.label}`.toLowerCase()
+      return hay.includes(q)
+    })
+  })
+  $effect(() => {
+    const len = filteredCommands.length
+    if (activeCommandIndex >= len) activeCommandIndex = 0
+  })
+
+  export async function openAndFocus(initialMode?: 'name' | 'content' | 'metadata' | 'command', options?: { replace?: boolean }) {
+    if (moving) return
+    if (document.activeElement instanceof HTMLElement && !rootEl?.contains(document.activeElement)) {
+      previousFocus = document.activeElement
+    }
+    if (initialMode === 'command' || !workspaceId) {
+      searchMode = 'name'
+      treeQuery = commandPrefix
+      activeCommandIndex = 0
+      openDropdown()
+      await tick()
+      if (searchInput) {
+        searchInput.focus()
+        const end = searchInput.value.length
+        searchInput.setSelectionRange(end, end)
+      }
+      return
+    }
     if (initialMode && searchMode !== initialMode) {
       setSearchMode(initialMode)
     }
@@ -134,11 +180,14 @@
   }
 
   function openDropdown() {
-    if (!workspaceId || moving) return
+    if (moving) return
+    if (document.activeElement instanceof HTMLElement && !rootEl?.contains(document.activeElement)) {
+      previousFocus = document.activeElement
+    }
     const wasOpen = dropdownOpen
     dropdownOpen = true
     if (!wasOpen) onOpen?.()
-    if (searchMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
+    if (workspaceId && searchMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
       const query = treeQuery.trim()
       if (query === '' ? (!metadataLoaded || metadataStale) : (!metadataQueryLoaded || metadataStale)) {
         runMetadataSearch(true)
@@ -732,11 +781,47 @@
     return false
   }
 
+  async function runCommand(cmd: PaletteCommand) {
+    if (cmd.disabled) return
+    dropdownOpen = false
+    const restoreEl = cmd.opensOverlay ? null : previousFocus
+    previousFocus = null
+    await cmd.run()
+    if (!cmd.opensOverlay && restoreEl?.isConnected) {
+      await tick()
+      restoreEl.focus()
+    }
+  }
+
   function handleRootKeydown(event: KeyboardEvent) {
+    if (isCommandMode && dropdownOpen) {
+      if (event.key === 'ArrowDown' && filteredCommands.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        activeCommandIndex = (activeCommandIndex + 1) % filteredCommands.length
+        return
+      }
+      if (event.key === 'ArrowUp' && filteredCommands.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        activeCommandIndex = (activeCommandIndex - 1 + filteredCommands.length) % filteredCommands.length
+        return
+      }
+      if (event.key === 'Enter' && filteredCommands.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        const target = filteredCommands[activeCommandIndex] ?? filteredCommands[0]
+        if (target && !target.disabled) void runCommand(target)
+        return
+      }
+    }
     if (event.key === 'Escape' && dropdownOpen) {
       event.preventDefault()
       event.stopPropagation()
+      const restoreEl = previousFocus
+      previousFocus = null
       closeDropdown(true)
+      if (restoreEl?.isConnected) restoreEl.focus()
     }
   }
 
@@ -750,7 +835,7 @@
   }
 
   function handleTriggerClick(event: MouseEvent) {
-    if (!workspaceId || moving) return
+    if (moving) return
     openDropdown()
     if (event.target !== searchInput) {
       searchInput?.focus()
@@ -764,7 +849,7 @@
   <div
     class="cmd-search-trigger"
     class:open={dropdownOpen}
-    class:disabled={!workspaceId || moving}
+    class:disabled={moving}
     onclick={handleTriggerClick}
   >
     <Icon name="search" size={14} class="cmd-search-icon" />
@@ -772,21 +857,22 @@
       class="cmd-search-input"
       type="search"
       bind:this={searchInput}
-      disabled={!workspaceId || moving}
+      disabled={moving}
       aria-label={inputAriaLabel}
       placeholder={inputPlaceholder}
       bind:value={treeQuery}
       onfocus={openDropdown}
       oninput={() => {
         if (!dropdownOpen) openDropdown()
+        activeCommandIndex = 0
         clearReplacePreview()
-        searchFiles()
+        if (!isCommandMode) searchFiles()
       }}
     />
     {#if searchShortcut}<kbd class="cmd-search-kbd" aria-hidden="true">{searchShortcut}</kbd>{/if}
   </div>
 
-  {#if dropdownOpen && workspaceId && !moving}
+  {#if dropdownOpen && !moving}
     <div class="cmd-search-dropdown" role="region" aria-label="Search results and filters">
       <div class="cmd-search-header" role="group" aria-label="Search options">
         <div class="search-mode-group" role="group" aria-label="Search scope">
@@ -896,7 +982,32 @@
       {/if}
 
       <div class="cmd-search-body search-results">
-        {#if searchMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
+        {#if isCommandMode}
+          {#if filteredCommands.length === 0}
+            <p class="cmd-search-status" role="status">No matching commands.</p>
+          {:else}
+            <div class="cmd-palette-list" role="listbox" aria-label="Commands">
+              {#each filteredCommands as cmd, idx (cmd.id)}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeCommandIndex}
+                  class="cmd-palette-item"
+                  class:active={idx === activeCommandIndex}
+                  disabled={cmd.disabled}
+                  onpointerenter={() => { activeCommandIndex = idx }}
+                  onclick={() => void runCommand(cmd)}
+                >
+                  <span class="cmd-palette-text">
+                    {#if cmd.category}<span class="cmd-palette-cat">{cmd.category}:</span>{/if}
+                    <span class="cmd-palette-label">{cmd.label}</span>
+                  </span>
+                  {#if cmd.shortcut}<kbd class="cmd-palette-shortcut">{cmd.shortcut}</kbd>{/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {:else if searchMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
           <div class="cmd-replace-panel">
             {#if replaceStatus}
               <p class={replaceError ? 'cmd-search-alert' : 'cmd-search-status'} role={replaceError ? 'alert' : 'status'}>{replaceStatus}</p>

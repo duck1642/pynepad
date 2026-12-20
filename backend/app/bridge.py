@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from backend.app import recovery
 from backend.app.settings import (
+    DEFAULT_PALETTE_PREFIXES,
     SETTINGS_PATH,
     SHORTCUT_ACTION_IDS,
     ZOOM_DEFAULT,
@@ -22,6 +23,7 @@ from backend.app.settings import (
     ZOOM_STEP,
     load_settings,
     save_settings,
+    validate_palette_prefixes,
 )
 from backend.app.workspace import (
     load_workspace_settings,
@@ -438,6 +440,22 @@ class Bridge:
             settings["shortcuts"] = cleaned
             save_settings(SETTINGS_PATH, settings)
             return cleaned
+
+    def set_palette_prefixes(self, prefixes: dict[str, str]) -> dict[str, str]:
+        """Save command palette prefix overrides atomically."""
+        if not isinstance(prefixes, dict):
+            raise TypeError("palette_prefixes must be a dictionary of mode ids to symbols")
+        validate_palette_prefixes(prefixes)
+        overrides = {
+            mode: char
+            for mode, char in prefixes.items()
+            if char != DEFAULT_PALETTE_PREFIXES[mode]
+        }
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["palette_prefixes"] = overrides
+            save_settings(SETTINGS_PATH, settings)
+            return overrides
 
     def set_editor_preference(self, name: str, value: bool) -> None:
         """Update one editor preference without replacing workspace choices."""

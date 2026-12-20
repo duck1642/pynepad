@@ -9,6 +9,16 @@
     shortcutFromEvent,
     type ShortcutActionId,
   } from './shortcuts'
+  import {
+    DEFAULT_PALETTE_PREFIXES,
+    PALETTE_MODE_DEFINITIONS,
+    PALETTE_PREFIX_MODES,
+    buildPalettePrefixOverrides,
+    isValidPalettePrefixChar,
+    resolvePalettePrefixes,
+    validatePalettePrefixDraft,
+    type PalettePrefixMode,
+  } from './paletteModes'
   import type {
     AppearanceFonts,
     AppearanceFontSizes,
@@ -45,6 +55,9 @@
     shortcutOverrides = {},
     shortcutsSaving = false,
     shortcutsMessage = '',
+    palettePrefixOverrides = {},
+    palettePrefixesSaving = false,
+    palettePrefixesMessage = '',
     editorPreferenceSaving,
     settingsMessage,
     creationFolderInput = $bindable(),
@@ -76,6 +89,7 @@
     onPing,
     onSetDebug,
     onSetShortcuts,
+    onSetPalettePrefixes,
   }: {
     active: boolean
     workspaceId: string | null
@@ -93,6 +107,9 @@
     shortcutOverrides?: Record<string, string>
     shortcutsSaving?: boolean
     shortcutsMessage?: string
+    palettePrefixOverrides?: Record<string, string>
+    palettePrefixesSaving?: boolean
+    palettePrefixesMessage?: string
     editorPreferenceSaving: Partial<Record<keyof EditorPreferences, boolean>>
     settingsMessage: string
     creationFolderInput: string
@@ -124,6 +141,7 @@
     onPing: () => void | Promise<void>
     onSetDebug: (input: HTMLInputElement) => void | Promise<void>
     onSetShortcuts?: (shortcuts: Record<string, string>) => void | Promise<void>
+    onSetPalettePrefixes?: (prefixes: Record<string, string>) => void | Promise<void>
   } = $props()
 
   const themeOptions: { value: ThemeId; label: string }[] = [
@@ -496,6 +514,55 @@
     void onSetShortcuts?.({})
   }
 
+  let effectivePalettePrefixes = $derived(resolvePalettePrefixes(palettePrefixOverrides))
+  let prefixDraft = $state<Record<PalettePrefixMode, string>>({ ...DEFAULT_PALETTE_PREFIXES })
+  $effect(() => {
+    prefixDraft = resolvePalettePrefixes(palettePrefixOverrides)
+  })
+  let prefixValidationError = $derived(validatePalettePrefixDraft(prefixDraft))
+  let hasPrefixDraftChanges = $derived(
+    PALETTE_PREFIX_MODES.some((mode) => (prefixDraft[mode] ?? '') !== effectivePalettePrefixes[mode]),
+  )
+  let hasSavedPrefixOverrides = $derived(Object.keys(palettePrefixOverrides).length > 0)
+  let visiblePrefixModes = $derived.by(() => {
+    const q = normalizedQuery
+    if (!q) return PALETTE_MODE_DEFINITIONS
+    return PALETTE_MODE_DEFINITIONS.filter((def) => [
+      def.label,
+      def.description,
+      def.defaultPrefix,
+      prefixDraft[def.id] ?? '',
+      effectivePalettePrefixes[def.id],
+      'search',
+      'prefix',
+      'prefixes',
+      'command palette',
+    ].some((term) => term.toLowerCase().includes(q)))
+  })
+  let showSearchPrefixesGroup = $derived((searching || scope === 'application') && visiblePrefixModes.length > 0)
+
+  function updatePrefixDraft(mode: PalettePrefixMode, value: string) {
+    const chars = Array.from(value)
+    const next = chars.length > 0 ? chars[chars.length - 1] : ''
+    prefixDraft = { ...prefixDraft, [mode]: next }
+  }
+
+  function resetPrefixDraftRow(mode: PalettePrefixMode) {
+    const def = PALETTE_MODE_DEFINITIONS.find((item) => item.id === mode)
+    if (!def) return
+    prefixDraft = { ...prefixDraft, [mode]: def.defaultPrefix }
+  }
+
+  function savePrefixDraft() {
+    if (palettePrefixesSaving || prefixValidationError || !hasPrefixDraftChanges) return
+    void onSetPalettePrefixes?.(buildPalettePrefixOverrides(prefixDraft))
+  }
+
+  function resetAllPrefixes() {
+    if (palettePrefixesSaving || (!hasSavedPrefixOverrides && !hasPrefixDraftChanges)) return
+    void onSetPalettePrefixes?.({})
+  }
+
   let showBlocked = $derived(matches('blocked extensions', 'file access', 'extensions', 'exe', 'bat'))
   let showFileAccessGroup = $derived((searching || scope === 'application') && showBlocked)
 
@@ -504,7 +571,7 @@
   let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder'))
 
   let hasAnyMatch = $derived(
-    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
+    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
 
   type TocEntry = { id: string; label: string; scope: Scope; count: number; visible: boolean; level: 0 | 1 }
@@ -519,6 +586,7 @@
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
+      { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },
       { id: 'file-access', label: 'File access', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
       { id: 'connection', label: 'Connection', scope: 'application', count: showConnection ? 2 : 0, visible: showConnectionGroup, level: 0 },
     ]
@@ -1477,6 +1545,80 @@
                 disabled={Object.keys(shortcutOverrides).length === 0 || shortcutsSaving}
                 onclick={resetAllShortcuts}
               >Reset all shortcuts</button>
+            </div>
+          </div>
+        </section>
+      {/if}
+
+      {#if showSearchPrefixesGroup}
+        <section class="settings-group" data-settings-group="search-prefixes">
+          <div class="settings-group-header">
+            <h2>Search prefixes</h2>
+            {#if searching}<span class="settings-group-scope">Application</span>{/if}
+          </div>
+          <div class="settings-group-items">
+            {#if prefixValidationError}
+              <p class="setting-feedback setting-feedback-error shortcut-feedback" role="alert">{prefixValidationError}</p>
+            {:else if palettePrefixesMessage}
+              <p class="setting-feedback shortcut-feedback" role="status">{palettePrefixesMessage}</p>
+            {/if}
+            {#each visiblePrefixModes as def (def.id)}
+              {@const draftChar = prefixDraft[def.id] ?? ''}
+              {@const modified = effectivePalettePrefixes[def.id] !== def.defaultPrefix || draftChar !== def.defaultPrefix}
+              {@const rowInvalid = !isValidPalettePrefixChar(draftChar)}
+              {@const exampleText = `${draftChar || def.defaultPrefix}${def.example.slice(1)}`}
+              <div class="setting-row" class:is-modified={modified}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Search prefixes:</span><span class="setting-label">{def.label}</span></div>
+                  <span class="setting-desc">{def.description}. Example: <code class="prefix-example-code">{exampleText}</code></span>
+                </div>
+                <div class="setting-control">
+                  <input
+                    id={`settings-prefix-${def.id}`}
+                    type="text"
+                    class="setting-input prefix-char-input"
+                    class:is-invalid={rowInvalid}
+                    maxlength="1"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label={`${def.label} prefix`}
+                    aria-invalid={rowInvalid ? 'true' : undefined}
+                    disabled={palettePrefixesSaving}
+                    value={draftChar}
+                    oninput={(event) => updatePrefixDraft(def.id, event.currentTarget.value)}
+                    onkeydown={(event) => {
+                      if (event.key === 'Enter' && !prefixValidationError && hasPrefixDraftChanges) {
+                        event.preventDefault()
+                        savePrefixDraft()
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="text-button text-button-compact"
+                    aria-label={`Reset ${def.label} prefix`}
+                    disabled={draftChar === def.defaultPrefix || palettePrefixesSaving}
+                    onclick={() => resetPrefixDraftRow(def.id)}
+                  >Reset</button>
+                </div>
+              </div>
+            {/each}
+            <div class="setting-row theme-actions-row">
+              <span class="setting-desc">File search has no prefix. Use a single symbol or punctuation character (not <code>\</code>). Edit multiple rows to swap prefixes, then save together.</span>
+              <div class="theme-actions-group">
+                <button
+                  type="button"
+                  class="text-button"
+                  disabled={!hasPrefixDraftChanges || Boolean(prefixValidationError) || palettePrefixesSaving}
+                  onclick={savePrefixDraft}
+                >Save prefixes</button>
+                <button
+                  type="button"
+                  class="text-button"
+                  disabled={(!hasSavedPrefixOverrides && !hasPrefixDraftChanges) || palettePrefixesSaving}
+                  onclick={resetAllPrefixes}
+                >Reset all prefixes</button>
+              </div>
             </div>
           </div>
         </section>

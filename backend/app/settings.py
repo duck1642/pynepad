@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import unicodedata
 from pathlib import Path
 
 SETTINGS_PATH: Path = Path.home() / "acornwiki" / "settings.json"
@@ -31,6 +32,40 @@ SHORTCUT_ACTION_IDS: tuple[str, ...] = (
     "navigate_back",
     "navigate_forward",
 )
+PALETTE_PREFIX_MODES: tuple[str, ...] = (
+    "command",
+    "content",
+    "metadata",
+    "heading",
+    "line",
+)
+DEFAULT_PALETTE_PREFIXES: dict[str, str] = {
+    "command": ">",
+    "content": "?",
+    "metadata": "@",
+    "heading": "#",
+    "line": ":",
+}
+
+
+def validate_palette_prefixes(prefixes: object) -> None:
+    """Validate command palette prefix overrides."""
+    if not isinstance(prefixes, dict):
+        raise ValueError("palette_prefixes must be an object mapping mode ids to single symbols")
+    effective = dict(DEFAULT_PALETTE_PREFIXES)
+    for mode, value in prefixes.items():
+        if not isinstance(mode, str) or mode not in PALETTE_PREFIX_MODES:
+            raise ValueError(f"Unknown palette prefix mode: {mode}")
+        if not isinstance(value, str) or len(value) != 1:
+            raise ValueError(f"Prefix for {mode} must be a single punctuation or symbol character")
+        if value == "\\" or value.isspace() or value.isalnum() or unicodedata.category(value)[0] not in ("P", "S"):
+            raise ValueError(f"Prefix for {mode} must be a visible punctuation or symbol character (not '\\')")
+        effective[mode] = value
+    seen: dict[str, str] = {}
+    for mode, char in effective.items():
+        if char in seen:
+            raise ValueError(f"Prefix '{char}' cannot be assigned to both {seen[char]} and {mode}")
+        seen[char] = mode
 
 
 def default_settings() -> dict[str, object]:
@@ -42,6 +77,7 @@ def default_settings() -> dict[str, object]:
         "debug": False,
         "blocked_extensions": list(DEFAULT_BLOCKED_EXTENSIONS),
         "shortcuts": {},
+        "palette_prefixes": {},
         "zoom": ZOOM_DEFAULT,
     }
 
@@ -97,6 +133,8 @@ def validate_settings(settings: dict[str, object]) -> None:
             or any(char in binding for char in ("\n", "\r", "\x00"))
         ):
             raise ValueError(f"Invalid shortcut binding for {action_id}")
+
+    validate_palette_prefixes(settings["palette_prefixes"])
 
     zoom = settings["zoom"]
     if type(zoom) is not int or not ZOOM_MIN <= zoom <= ZOOM_MAX:
@@ -156,6 +194,8 @@ def load_settings(path: Path) -> dict[str, object]:
         data["debug"] = False
     if "shortcuts" not in data:
         data["shortcuts"] = {}
+    if "palette_prefixes" not in data:
+        data["palette_prefixes"] = {}
     if "zoom" not in data:
         data["zoom"] = ZOOM_DEFAULT
     validate_settings(data)

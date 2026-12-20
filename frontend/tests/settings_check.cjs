@@ -98,6 +98,10 @@ const net = require('node:net');
       window.blockedSaveCalls = [];
       window.linkUpdateCalls = [];
       window.linkUpdateScopeCalls = [];
+      window.palettePrefixSaveCalls = [];
+      let savedPalettePrefixes = {};
+      let failNextPrefixSave = false;
+      window.failNextPrefixSave = () => { failNextPrefixSave = true; };
       let defaultNoteMode = 'live';
       let automaticLinkUpdate = true;
       let linkUpdateScope = 'skip_hidden';
@@ -129,6 +133,7 @@ const net = require('node:net');
             return {
               workspaces: ['test'],
               blocked_extensions: ['.exe', '.bat'],
+              palette_prefixes: { ...savedPalettePrefixes },
               editor: { autosave: false, auto_reload: true, reload_notice: true },
             };
           },
@@ -143,6 +148,15 @@ const net = require('node:net');
               failNextBlocked = false;
               throw Error('invalid extension');
             }
+          },
+          set_palette_prefixes: async (prefixes) => {
+            window.palettePrefixSaveCalls.push({ ...prefixes });
+            if (failNextPrefixSave) {
+              failNextPrefixSave = false;
+              throw Error('Backend prefix save failed');
+            }
+            savedPalettePrefixes = { ...prefixes };
+            return { ...savedPalettePrefixes };
           },
           get_workspace_settings: async () => ({
             automatic_link_update: automaticLinkUpdate,
@@ -522,6 +536,87 @@ const net = require('node:net');
     await page.waitForFunction(() => window.linkUpdateCalls.length === 2);
     assert.deepEqual(await page.evaluate(() => window.linkUpdateCalls), [false, true]);
     assert.equal(await scopePicker.getAttribute('aria-disabled'), 'false');
+
+    // Search prefixes: Application Settings UI, validation, atomic swap, shortcut integration, reset.
+    await page.locator('.settings-scope-tab', { hasText: 'Application' }).click();
+    const prefixGroup = page.locator('[data-settings-group="search-prefixes"]');
+    await prefixGroup.waitFor();
+    const commandPrefixInput = prefixGroup.getByRole('textbox', { name: 'Commands prefix' });
+    const contentPrefixInput = prefixGroup.getByRole('textbox', { name: 'Content prefix' });
+    const savePrefixesBtn = prefixGroup.getByRole('button', { name: 'Save prefixes', exact: true });
+    const resetAllPrefixesBtn = prefixGroup.getByRole('button', { name: 'Reset all prefixes', exact: true });
+    assert.equal(await commandPrefixInput.inputValue(), '>');
+    assert.equal(await contentPrefixInput.inputValue(), '?');
+    assert.equal(await savePrefixesBtn.isDisabled(), true);
+
+    // Reject alphanumeric, space, backslash, and duplicate characters.
+    for (const badChar of ['a', ' ', '\\', '>']) {
+      await contentPrefixInput.fill(badChar);
+      await prefixGroup.locator('[role="alert"]').waitFor();
+      assert.equal(await savePrefixesBtn.isDisabled(), true);
+    }
+
+    // Valid override: change Content prefix to '!' and save.
+    await contentPrefixInput.fill('!');
+    assert.equal(await savePrefixesBtn.isDisabled(), false);
+    await savePrefixesBtn.click();
+    await page.waitForFunction(() => window.palettePrefixSaveCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.palettePrefixSaveCalls[0]), { content: '!' });
+    await prefixGroup.getByText('Search prefixes saved.').waitFor();
+
+    await closeSettingsByEscape();
+
+    // Ctrl+Shift+F and Ctrl+Shift+H should open with '!', '?' should fall back to file mode.
+    await page.keyboard.press('Control+Shift+f');
+    const cmdInput = page.locator('.cmd-search-input');
+    await cmdInput.waitFor();
+    assert.equal(await cmdInput.inputValue(), '!');
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+Shift+h');
+    await cmdInput.waitFor();
+    assert.equal(await cmdInput.inputValue(), '!');
+    await page.getByRole('textbox', { name: 'Replace with' }).waitFor();
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+p');
+    await cmdInput.fill('?note');
+    assert.equal(await page.locator('.cmd-mode-label').textContent(), 'Files');
+    await cmdInput.fill('\\!note');
+    assert.equal(await page.locator('.cmd-mode-label').textContent(), 'Files (literal)');
+    await page.keyboard.press('Escape');
+
+    // Failed save keeps last working prefix.
+    await openSettings();
+    await page.locator('.settings-scope-tab', { hasText: 'Application' }).click();
+    await page.evaluate(() => window.failNextPrefixSave());
+    await contentPrefixInput.fill('~');
+    await savePrefixesBtn.click();
+    await page.waitForFunction(() => window.palettePrefixSaveCalls.length === 2);
+    await prefixGroup.getByText('Backend prefix save failed').waitFor();
+    await closeSettingsByEscape();
+    await page.keyboard.press('Control+Shift+f');
+    assert.equal(await cmdInput.inputValue(), '!');
+    await page.keyboard.press('Escape');
+
+    // Atomic swap: Command '?' and Content '>' in one save.
+    await openSettings();
+    await page.locator('.settings-scope-tab', { hasText: 'Application' }).click();
+    await commandPrefixInput.fill('?');
+    await contentPrefixInput.fill('>');
+    assert.equal(await savePrefixesBtn.isDisabled(), false);
+    await savePrefixesBtn.click();
+    await page.waitForFunction(() => window.palettePrefixSaveCalls.length === 3);
+    assert.deepEqual(await page.evaluate(() => window.palettePrefixSaveCalls[2]), { command: '?', content: '>' });
+
+    // Single-row reset puts draft back to default, Reset all prefixes saves {}.
+    await prefixGroup.getByRole('button', { name: 'Reset Commands prefix', exact: true }).click();
+    assert.equal(await commandPrefixInput.inputValue(), '>');
+    await resetAllPrefixesBtn.click();
+    await page.waitForFunction(() => window.palettePrefixSaveCalls.length === 4);
+    assert.deepEqual(await page.evaluate(() => window.palettePrefixSaveCalls[3]), {});
+    assert.equal(await commandPrefixInput.inputValue(), '>');
+    assert.equal(await contentPrefixInput.inputValue(), '?');
 
     await closeSettingsByEscape();
 

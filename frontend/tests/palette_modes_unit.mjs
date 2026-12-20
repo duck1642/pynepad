@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {
   DEFAULT_PALETTE_PREFIXES,
+  buildPalettePrefixOverrides,
+  isValidPalettePrefixChar,
   parsePaletteInput,
   resolvePalettePrefixes,
+  validatePalettePrefixDraft,
 } from '../src/paletteModes.ts'
 
 // Default file mode
@@ -35,5 +38,31 @@ assert.equal(custom.command, ';')
 assert.equal(custom.metadata, DEFAULT_PALETTE_PREFIXES.metadata)
 assert.deepEqual(parsePaletteInput('!needle', custom), { mode: 'content', prefix: '!', query: 'needle', rawQuery: 'needle', escaped: false })
 assert.deepEqual(parsePaletteInput('?needle', custom), { mode: 'file', prefix: '', query: '?needle', rawQuery: '?needle', escaped: false })
+
+// Prefix validation and override builder
+assert.equal(isValidPalettePrefixChar('!'), true)
+assert.equal(isValidPalettePrefixChar('>'), true)
+assert.equal(isValidPalettePrefixChar('~'), true)
+assert.equal(isValidPalettePrefixChar('$'), true)
+assert.equal(isValidPalettePrefixChar(''), false)
+assert.equal(isValidPalettePrefixChar('!!'), false)
+assert.equal(isValidPalettePrefixChar('a'), false)
+assert.equal(isValidPalettePrefixChar('1'), false)
+assert.equal(isValidPalettePrefixChar(' '), false)
+assert.equal(isValidPalettePrefixChar('\\'), false)
+assert.equal(isValidPalettePrefixChar('\n'), false)
+
+assert.equal(validatePalettePrefixDraft({ ...DEFAULT_PALETTE_PREFIXES }), null)
+assert.equal(validatePalettePrefixDraft({ ...DEFAULT_PALETTE_PREFIXES, command: '?', content: '>' }), null)
+assert.match(validatePalettePrefixDraft({ ...DEFAULT_PALETTE_PREFIXES, content: '>' }) ?? '', /both Commands and Content/)
+assert.match(validatePalettePrefixDraft({ ...DEFAULT_PALETTE_PREFIXES, content: 'a' }) ?? '', /Content prefix must be/)
+assert.match(validatePalettePrefixDraft({ ...DEFAULT_PALETTE_PREFIXES, content: '\\' }) ?? '', /Content prefix must be/)
+
+assert.deepEqual(buildPalettePrefixOverrides({ ...DEFAULT_PALETTE_PREFIXES }), {})
+assert.deepEqual(buildPalettePrefixOverrides({ ...DEFAULT_PALETTE_PREFIXES, content: '!' }), { content: '!' })
+assert.deepEqual(
+  buildPalettePrefixOverrides({ ...DEFAULT_PALETTE_PREFIXES, command: '?', content: '>' }),
+  { command: '?', content: '>' },
+)
 
 console.log('palette modes unit checks passed')

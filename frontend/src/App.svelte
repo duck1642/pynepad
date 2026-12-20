@@ -39,7 +39,7 @@
 
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './FileTreePanel.svelte'
   import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './shortcuts'
-  import { DEFAULT_PALETTE_PREFIXES, type PaletteCommand } from './paletteModes'
+  import { resolvePalettePrefixes, type PaletteCommand } from './paletteModes'
 
   type TreeSnapshot = {
     workspace_id: string; revision: number; directories: DirectorySnapshot[]
@@ -83,9 +83,10 @@
   }
   type TreeApi = {
     ping: () => Promise<string>
-    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; shortcuts?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
+    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; shortcuts?: Record<string, string>; palette_prefixes?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
     set_debug: (enabled: boolean) => Promise<void>
     set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
+    set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
     get_zoom?: () => Promise<number>
     set_zoom?: (percent: number) => Promise<number>
     zoom_in?: () => Promise<number>
@@ -309,6 +310,10 @@
   let shortcutsSaving = $state(false)
   let shortcutsMessage = $state('')
   let effectiveShortcuts = $derived(resolveShortcuts(shortcutOverrides))
+  let palettePrefixOverrides = $state<Record<string, string>>({})
+  let palettePrefixesSaving = $state(false)
+  let palettePrefixesMessage = $state('')
+  let effectivePalettePrefixes = $derived(resolvePalettePrefixes(palettePrefixOverrides))
   let zoomPercent = $state(100)
   let editorPreferenceSaving = $state<Partial<Record<keyof EditorPreferences, boolean>>>({})
   let settingsMessage = $state('')
@@ -851,6 +856,7 @@
       editorPreferences = settings.editor ?? defaultEditorPreferences
       debugEnabled = settings.debug ?? false
       shortcutOverrides = settings.shortcuts ?? {}
+      palettePrefixOverrides = settings.palette_prefixes ?? {}
       zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
       editorPreferencesLoaded = true
       workspacesLoaded = true
@@ -899,6 +905,23 @@
       console.error(error)
     } finally {
       shortcutsSaving = false
+    }
+  }
+
+  async function updatePalettePrefixes(nextOverrides: Record<string, string>) {
+    const api = window.pywebview?.api
+    if (!api?.set_palette_prefixes || palettePrefixesSaving) return
+    palettePrefixesSaving = true
+    palettePrefixesMessage = ''
+    try {
+      const saved = await api.set_palette_prefixes(nextOverrides)
+      palettePrefixOverrides = saved ?? nextOverrides
+      palettePrefixesMessage = 'Search prefixes saved.'
+    } catch (error) {
+      palettePrefixesMessage = error instanceof Error && error.message ? error.message : 'Could not save search prefixes.'
+      console.error(error)
+    } finally {
+      palettePrefixesSaving = false
     }
   }
 
@@ -3050,7 +3073,7 @@
         {fileIconFor}
         searchShortcut={effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : ''}
         commands={paletteCommands}
-        prefixes={DEFAULT_PALETTE_PREFIXES}
+        prefixes={effectivePalettePrefixes}
         activeHeadings={activeOutline ?? []}
         {activeDocumentKind}
         activeDocumentLines={activeDocumentInfo?.lines ?? null}
@@ -3448,6 +3471,9 @@
           {shortcutOverrides}
           {shortcutsSaving}
           {shortcutsMessage}
+          {palettePrefixOverrides}
+          {palettePrefixesSaving}
+          {palettePrefixesMessage}
           {editorPreferenceSaving}
           {settingsMessage}
           bind:creationFolderInput
@@ -3479,6 +3505,7 @@
           onPing={ping}
           onSetDebug={setDebug}
           onSetShortcuts={updateShortcuts}
+          onSetPalettePrefixes={updatePalettePrefixes}
         />
       </div>
     </div>

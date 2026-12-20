@@ -51,6 +51,37 @@ export type PaletteCommand = {
   run: () => void | Promise<void>
 }
 
+export function isValidPalettePrefixChar(value: string): boolean {
+  return value.length === 1 && value !== '\\' && /^[\p{P}\p{S}]$/u.test(value)
+}
+
+export function validatePalettePrefixDraft(draft: Record<PalettePrefixMode, string>): string | null {
+  const seen = new Map<string, string>()
+  for (const def of PALETTE_MODE_DEFINITIONS) {
+    const value = draft[def.id] ?? ''
+    if (!isValidPalettePrefixChar(value)) {
+      return `${def.label} prefix must be a single punctuation or symbol character (not '\\').`
+    }
+    const existing = seen.get(value)
+    if (existing) {
+      return `Prefix '${value}' cannot be assigned to both ${existing} and ${def.label}.`
+    }
+    seen.set(value, def.label)
+  }
+  return null
+}
+
+export function buildPalettePrefixOverrides(draft: Record<PalettePrefixMode, string>): Record<string, string> {
+  const overrides: Record<string, string> = {}
+  for (const mode of PALETTE_PREFIX_MODES) {
+    const value = draft[mode]
+    if (value !== DEFAULT_PALETTE_PREFIXES[mode]) {
+      overrides[mode] = value
+    }
+  }
+  return overrides
+}
+
 export function resolvePalettePrefixes(overrides?: Record<string, string>): Record<PalettePrefixMode, string> {
   const resolved = { ...DEFAULT_PALETTE_PREFIXES }
   if (!overrides) return resolved

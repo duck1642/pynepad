@@ -603,6 +603,24 @@
 .shortcut-feedback {
   margin: 0 18px 8px;
 }
+.prefix-char-input {
+  width: 44px;
+  height: 28px;
+  padding: 0 6px;
+  text-align: center;
+  font-weight: 600;
+}
+.prefix-char-input.is-invalid {
+  border-color: var(--error);
+}
+.prefix-example-code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.7857rem;
+}
 
 @media (max-width: 700px) {
   .settings-modal-backdrop { padding: 12px; }

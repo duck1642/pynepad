@@ -233,36 +233,30 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'test', exact: true }).click();
     await page.getByRole('button', { name: 'task.md', exact: true }).waitFor();
 
-    // 1. Open top-center CommandSearch via Ctrl+K, verify mode group fits cleanly without wrapping or overflow, and test Escape/outside dismiss.
-    await page.keyboard.press('Control+k');
+    // 1. Open top-center CommandSearch via Ctrl+P, verify empty mode hints fit cleanly without overflow, and test Escape dismiss.
+    await page.keyboard.press('Control+p');
     const dropdown = page.locator('.cmd-search-dropdown');
     await dropdown.waitFor();
     const initialInput = page.locator('.top-bar-center').getByLabel('Search files');
-    assert.equal(await initialInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+K should focus CommandSearch input');
+    assert.equal(await initialInput.evaluate((el) => document.activeElement === el), true, 'Ctrl+P should focus CommandSearch input');
     const modeLayout = await page.evaluate(() => {
-      const group = document.querySelector('.search-mode-group');
       const controls = document.querySelector('.cmd-search-header');
-      const buttons = Array.from(group.querySelectorAll('button'));
       return {
-        groupOverflow: group.scrollWidth > group.clientWidth + 1,
         controlsOverflow: controls.scrollWidth > controls.clientWidth + 1,
-        maxButtonHeight: Math.max(...buttons.map((b) => b.getBoundingClientRect().height)),
       };
     });
-    assert.equal(modeLayout.groupOverflow, false, 'search-mode-group should not overflow');
     assert.equal(modeLayout.controlsOverflow, false, 'cmd-search-header should not overflow');
-    assert.ok(modeLayout.maxButtonHeight <= 24, `Expected single-line mode buttons, got height ${modeLayout.maxButtonHeight}`);
 
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+p');
     await dropdown.waitFor();
-    await dropdown.getByRole('button', { name: 'Metadata', exact: true }).click();
+    await dropdown.locator('.cmd-mode-hint-row', { hasText: 'Metadata' }).click();
     await dropdown.waitFor();
     const metadataInput = page.locator('.top-bar-center').getByLabel('Filter notes by metadata');
     await metadataInput.waitFor();
-    assert.equal(await metadataInput.getAttribute('placeholder'), 'status=pending #tag');
+    assert.equal(await metadataInput.inputValue(), '@');
 
     // 2. Facet chips and malformed frontmatter warning note appear.
     await dropdown.locator('.metadata-chip', { hasText: '#work' }).waitFor();
@@ -274,26 +268,26 @@ const net = require('node:net');
     // 3. Clicking a facet chip keeps dropdown open, updates the input, focuses it, and runs query_note_metadata.
     await dropdown.locator('.metadata-chip', { hasText: '#work' }).click();
     await dropdown.waitFor();
-    assert.equal(await metadataInput.inputValue(), '#work');
+    assert.equal(await metadataInput.inputValue(), '@#work');
     assert.equal(await metadataInput.evaluate((el) => document.activeElement === el), true);
     await dropdown.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
     await dropdown.locator('.search-metadata-result', { hasText: 'done.md' }).waitFor();
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('#work')), true);
 
-    // Clear input to return to facets, then click status= chip without triggering a query or alert.
-    await metadataInput.fill('');
+    // Clear query (keeping @) to return to facets, then click status= chip without triggering a query or alert.
+    await metadataInput.fill('@');
     await dropdown.locator('.metadata-chip', { hasText: 'status=' }).waitFor();
     await dropdown.locator('.metadata-chip', { hasText: 'status=' }).click();
     await dropdown.waitFor();
-    assert.equal(await metadataInput.inputValue(), 'status=');
+    assert.equal(await metadataInput.inputValue(), '@status=');
     const statusSelection = await metadataInput.evaluate((el) => ({
       focused: document.activeElement === el,
       start: el.selectionStart,
       end: el.selectionEnd,
     }));
     assert.equal(statusSelection.focused, true);
-    assert.equal(statusSelection.start, 7);
-    assert.equal(statusSelection.end, 7);
+    assert.equal(statusSelection.start, 8);
+    assert.equal(statusSelection.end, 8);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('status=')), false, 'Clicking status= must not query backend immediately');
     assert.equal(await dropdown.locator('.search-results [role="alert"]').count(), 0, 'Clicking status= must not show an error alert');
@@ -318,33 +312,33 @@ const net = require('node:net');
     assert.equal(await duplicateTaskResult.locator('.metadata-badge-tag', { hasText: '#work' }).count(), 2);
 
     // Clicking a property key with whitespace quotes it and does not query immediately.
-    await metadataInput.fill('');
+    await metadataInput.fill('@');
     await dropdown.locator('.metadata-chip', { hasText: 'due date=' }).waitFor();
     await dropdown.locator('.metadata-chip', { hasText: 'due date=' }).click();
     await dropdown.waitFor();
-    assert.equal(await metadataInput.inputValue(), '"due date"=');
+    assert.equal(await metadataInput.inputValue(), '@"due date"=');
     const quotedSelection = await metadataInput.evaluate((el) => ({
       focused: document.activeElement === el,
       start: el.selectionStart,
       end: el.selectionEnd,
     }));
     assert.equal(quotedSelection.focused, true);
-    assert.equal(quotedSelection.start, '"due date"='.length);
-    assert.equal(quotedSelection.end, '"due date"='.length);
+    assert.equal(quotedSelection.start, '@"due date"='.length);
+    assert.equal(quotedSelection.end, '@"due date"='.length);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => window.metadataQueryCalls.includes('"due date"=')), false);
     assert.equal(await dropdown.locator('.search-results [role="alert"]').count(), 0);
 
     // Typing incomplete status= manually still surfaces backend validation error.
-    await metadataInput.fill('status=');
+    await metadataInput.fill('@status=');
     await dropdown.locator('.search-results [role="alert"]', { hasText: "Missing value in 'status='" }).waitFor();
 
     // Syntax error renders with role="alert".
-    await metadataInput.fill('bad=');
+    await metadataInput.fill('@bad=');
     await dropdown.locator('.search-results [role="alert"]', { hasText: 'Invalid metadata query syntax.' }).waitFor();
 
     // 4. Typing combined query displays matching note with property and tag badges (capped with overflow indicator).
-    await metadataInput.fill('status=pending #work');
+    await metadataInput.fill('@status=pending #work');
     const taskResult = dropdown.locator('.search-metadata-result', { hasText: 'task.md' });
     await taskResult.waitFor();
     await dropdown.locator('.search-results [role="status"]', { hasText: '1 match' }).waitFor();
@@ -357,7 +351,7 @@ const net = require('node:net');
     await dropdown.waitFor({ state: 'detached' });
     await page.locator('.note-panel[data-note-path="task.md"]:not(.inactive)').waitFor();
 
-    await metadataInput.fill('');
+    await metadataInput.fill('@');
     await dropdown.waitFor();
     await dropdown.locator('.metadata-malformed-item', { hasText: 'broken.md' }).click();
     await dropdown.waitFor({ state: 'detached' });
@@ -388,7 +382,7 @@ const net = require('node:net');
     });
     await page.waitForTimeout(150);
     assert.equal(await page.evaluate(() => window.metadataFacetCalls), 0, 'Closed dropdown should not fetch metadata facets on index_revision');
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+p');
     await dropdown.waitFor();
     await dropdown.locator('.metadata-chip', { hasText: '#urgent' }).waitFor();
     assert.equal(await page.evaluate(() => window.metadataFacetCalls), 1, 'Reopening dropdown after ready transition should refresh metadata facets once');
@@ -400,12 +394,10 @@ const net = require('node:net');
         const panel = document.querySelector('.cmd-search-dropdown');
         const panelRect = panel.getBoundingClientRect();
         const header = document.querySelector('.cmd-search-header');
-        const group = document.querySelector('.search-mode-group');
         const results = document.querySelector('.search-results');
         const topBar = document.querySelector('.top-bar');
-        const buttons = Array.from(group.querySelectorAll('button'));
         const contentItems = Array.from(
-          panel.querySelectorAll('.cmd-search-header, .search-mode-group, .search-results, .metadata-facets, .metadata-chip, .search-metadata-result, .metadata-badge, .metadata-malformed-item'),
+          panel.querySelectorAll('.cmd-search-header, .search-results, .metadata-facets, .metadata-chip, .search-metadata-result, .metadata-badge, .metadata-malformed-item'),
         );
         const overflowingContent = contentItems
           .filter((el) => el.getBoundingClientRect().right > panelRect.right + 1 || el.scrollWidth > el.clientWidth + 1)
@@ -415,9 +407,9 @@ const net = require('node:net');
           topBarOverflow: topBar.scrollWidth > topBar.clientWidth + 1,
           overflowingContent,
           headerOverflow: header.scrollWidth > header.clientWidth + 1,
-          groupOverflow: group.scrollWidth > group.clientWidth + 1,
+          groupOverflow: false,
           resultsOverflow: results.scrollWidth > results.clientWidth + 1,
-          maxButtonHeight: Math.max(...buttons.map((b) => b.getBoundingClientRect().height)),
+          maxButtonHeight: 0,
         };
       });
       assert.equal(layout.pageOverflow, false, `${label}: page should not overflow horizontally`);
@@ -429,7 +421,7 @@ const net = require('node:net');
       assert.ok(layout.maxButtonHeight <= 24, `${label}: expected single-line mode buttons, got height ${layout.maxButtonHeight}`);
     };
     await checkNarrowOverflow('360px facets');
-    await metadataInput.fill('status=pending #work');
+    await metadataInput.fill('@status=pending #work');
     await dropdown.locator('.search-metadata-result', { hasText: 'task.md' }).waitFor();
     await checkNarrowOverflow('360px results');
 

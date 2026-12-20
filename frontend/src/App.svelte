@@ -806,14 +806,31 @@
       event.preventDefault()
       event.returnValue = ''
     }
+    function onCaptureKeydown(event: KeyboardEvent) {
+      if (event.target instanceof Element && event.target.closest('[data-shortcut-recorder]')) return
+      if (modalOpen || moving || tabsLocked) return
+      if (matchesShortcut(event, effectiveShortcuts.content_search)) {
+        event.preventDefault()
+        event.stopPropagation()
+        handleOpenSearch('content')
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.content_replace)) {
+        event.preventDefault()
+        event.stopPropagation()
+        handleOpenSearch('content', { replace: true })
+      }
+    }
     window.addEventListener('pywebviewready', updateBridgeStatus)
     window.addEventListener('focus', onFocus)
+    window.addEventListener('keydown', onCaptureKeydown, true)
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('beforeunload', beforeUnload)
     updateBridgeStatus()
     return () => {
       window.removeEventListener('pywebviewready', updateBridgeStatus)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('keydown', onCaptureKeydown, true)
       window.removeEventListener('keydown', onKeydown)
       window.removeEventListener('beforeunload', beforeUnload)
       subscribedState?.removeEventListener('change', handleStateChange)
@@ -3033,7 +3050,16 @@
         {fileIconFor}
         searchShortcut={effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : ''}
         commands={paletteCommands}
-        commandPrefix={DEFAULT_PALETTE_PREFIXES.command}
+        prefixes={DEFAULT_PALETTE_PREFIXES}
+        activeHeadings={activeOutline ?? []}
+        {activeDocumentKind}
+        activeDocumentLines={activeDocumentInfo?.lines ?? null}
+        modeShortcuts={{
+          command: effectiveShortcuts.command_palette ? formatShortcutDisplay(effectiveShortcuts.command_palette) : '',
+          content: effectiveShortcuts.content_search ? formatShortcutDisplay(effectiveShortcuts.content_search) : '',
+        }}
+        onJumpHeading={jumpToHeading}
+        onGoToLine={(line) => { if (activeTabKey) void editors[activeTabKey]?.navigateToLocation?.(line, 1) }}
         getDirtySnapshots={collectDirtySnapshots}
         onFilesReplaced={() => void checkRegisteredNotes()}
         onOpen={closeOpenPopups}

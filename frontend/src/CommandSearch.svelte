@@ -7,7 +7,9 @@
   import type {
     ContentSearchCaseMode,
     ContentSearchHit,
+    DocumentKind,
     EditorLocation,
+    FlatOutlineHeading,
     MetadataFacetsResult,
     MetadataMalformedNote,
     MetadataNoteMatch,
@@ -15,7 +17,14 @@
     ReplaceTarget,
     SearchSnapshot,
   } from './sharedTypes'
-  import { DEFAULT_PALETTE_PREFIXES, type PaletteCommand } from './paletteModes'
+  import {
+    DEFAULT_PALETTE_PREFIXES,
+    PALETTE_MODE_DEFINITIONS,
+    parsePaletteInput,
+    type PaletteCommand,
+    type PaletteMode,
+    type PalettePrefixMode,
+  } from './paletteModes'
 
   let {
     workspaceId,
@@ -25,9 +34,15 @@
     fileIconFor,
     searchShortcut = 'Ctrl+P',
     commands = [],
-    commandPrefix = DEFAULT_PALETTE_PREFIXES.command,
+    prefixes = DEFAULT_PALETTE_PREFIXES,
+    activeHeadings = [],
+    activeDocumentKind = null,
+    activeDocumentLines = null,
+    modeShortcuts = {},
     getDirtySnapshots,
     onFilesReplaced,
+    onJumpHeading,
+    onGoToLine,
     onOpenFile,
     onRevealFolder,
     onDeleteEntry,
@@ -41,9 +56,15 @@
     fileIconFor: (name: string) => FileIconId
     searchShortcut?: string
     commands?: PaletteCommand[]
-    commandPrefix?: string
+    prefixes?: Record<PalettePrefixMode, string>
+    activeHeadings?: FlatOutlineHeading[]
+    activeDocumentKind?: DocumentKind | null
+    activeDocumentLines?: number | null
+    modeShortcuts?: Partial<Record<PaletteMode, string>>
     getDirtySnapshots?: () => SearchSnapshot[]
     onFilesReplaced?: (paths: string[]) => void
+    onJumpHeading?: (id: string) => void
+    onGoToLine?: (line: number) => void
     onOpenFile: (path: string, newTab: boolean, location?: EditorLocation) => void | Promise<void>
     onRevealFolder: (path: string) => Promise<boolean>
     onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
@@ -57,7 +78,6 @@
   let searchInput: HTMLInputElement | undefined = $state()
   let dropdownOpen = $state(false)
   let treeQuery = $state('')
-  let searchMode = $state<'name' | 'content' | 'metadata'>('name')
   let caseMode = $state<ContentSearchCaseMode>('ignore_case')
   let regexMode = $state(false)
   let pathFilter = $state('')
@@ -105,74 +125,133 @@
   let metadataToken = 0
   let metadataTimer: ReturnType<typeof setTimeout> | undefined
 
-  let inputAriaLabel = $derived(
-    searchMode === 'content'
-      ? 'Search file content'
-      : searchMode === 'metadata'
-        ? 'Filter notes by metadata'
-        : 'Search files',
-  )
-  let inputPlaceholder = $derived(
-    searchMode === 'content'
-      ? 'Search in files...'
-      : searchMode === 'metadata'
-        ? 'status=pending #tag'
-        : 'Search files...',
-  )
-
-  let activeCommandIndex = $state(0)
+  let activeItemIndex = $state(0)
   let previousFocus: HTMLElement | null = null
-  let isCommandMode = $derived(
-    !workspaceId || (searchMode === 'name' && commandPrefix.length > 0 && treeQuery.startsWith(commandPrefix)),
-  )
-  let commandQueryText = $derived.by(() => {
-    if (commandPrefix && treeQuery.startsWith(commandPrefix)) {
-      return treeQuery.slice(commandPrefix.length).trim().toLowerCase()
-    }
-    return treeQuery.trim().toLowerCase()
-  })
+
+  let parsed = $derived(parsePaletteInput(treeQuery, prefixes))
+  let activeMode = $derived<PaletteMode>(!workspaceId ? 'command' : parsed.mode)
+
   let filteredCommands = $derived.by(() => {
-    if (!isCommandMode) return []
-    const q = commandQueryText
+    if (activeMode !== 'command') return []
+    const q = parsed.query.toLowerCase()
     if (!q) return commands
-    return commands.filter((cmd) => {
-      const hay = `${cmd.category ?? ''} ${cmd.label}`.toLowerCase()
-      return hay.includes(q)
-    })
-  })
-  $effect(() => {
-    const len = filteredCommands.length
-    if (activeCommandIndex >= len) activeCommandIndex = 0
+    return commands.filter((cmd) => `${cmd.category ?? ''} ${cmd.label}`.toLowerCase().includes(q))
   })
 
-  export async function openAndFocus(initialMode?: 'name' | 'content' | 'metadata' | 'command', options?: { replace?: boolean }) {
+  let filteredHeadings = $derived.by(() => {
+    if (activeMode !== 'heading' || activeDocumentKind !== 'markdown') return []
+    const q = parsed.query.toLowerCase()
+    if (!q) return activeHeadings
+    return activeHeadings.filter((h) => h.label.toLowerCase().includes(q))
+  })
+
+  let parsedLineNumber = $derived.by<number | null>(() => {
+    if (activeMode !== 'line') return null
+    const trimmed = parsed.query
+    if (!/^\d+$/.test(trimmed)) return null
+    const num = Number(trimmed)
+    if (!Number.isSafeInteger(num) || num < 1) return null
+    if (activeDocumentLines !== null && num > activeDocumentLines) return null
+    return num
+  })
+
+  let modeLabel = $derived.by(() => {
+    if (parsed.escaped) return 'Files (literal)'
+    switch (activeMode) {
+      case 'command': return 'Commands'
+      case 'content': return 'Content'
+      case 'metadata': return 'Metadata'
+      case 'heading': return 'Headings'
+      case 'line': return 'Go to line'
+      default: return 'Files'
+    }
+  })
+
+  let inputAriaLabel = $derived(
+    activeMode === 'content'
+      ? 'Search file content'
+      : activeMode === 'metadata'
+        ? 'Filter notes by metadata'
+        : activeMode === 'command'
+          ? 'Run command'
+          : activeMode === 'heading'
+            ? 'Jump to heading'
+            : activeMode === 'line'
+              ? 'Go to line number'
+              : 'Search files',
+  )
+
+  let inputPlaceholder = $derived(
+    !workspaceId
+      ? `${prefixes.command} Type a command...`
+      : `Search files, or type ${prefixes.command} command, ${prefixes.content} content, ${prefixes.metadata} metadata, ${prefixes.heading} heading, ${prefixes.line} line`,
+  )
+
+  $effect(() => {
+    const count = activeMode === 'command'
+      ? filteredCommands.length
+      : activeMode === 'heading'
+        ? filteredHeadings.length
+        : 0
+    if (activeItemIndex >= count) activeItemIndex = 0
+  })
+
+  export async function openAndFocus(
+    initialMode?: 'name' | 'file' | 'content' | 'metadata' | 'command' | 'heading' | 'line',
+    options?: { replace?: boolean },
+  ) {
     if (moving) return
     if (document.activeElement instanceof HTMLElement && !rootEl?.contains(document.activeElement)) {
       previousFocus = document.activeElement
     }
-    if (initialMode === 'command' || !workspaceId) {
-      searchMode = 'name'
-      treeQuery = commandPrefix
-      activeCommandIndex = 0
+    if (!workspaceId || initialMode === 'command') {
+      treeQuery = prefixes.command
+      activeItemIndex = 0
+      replaceOpen = false
       openDropdown()
       await tick()
-      if (searchInput) {
-        searchInput.focus()
-        const end = searchInput.value.length
-        searchInput.setSelectionRange(end, end)
-      }
+      focusInputAtEnd()
       return
     }
-    if (initialMode && searchMode !== initialMode) {
-      setSearchMode(initialMode)
+    if (initialMode === 'content') {
+      if (parsed.mode !== 'content') {
+        treeQuery = prefixes.content
+      }
+      if (options?.replace !== undefined) {
+        replaceOpen = Boolean(options.replace)
+      }
+      openDropdown()
+      await tick()
+      focusInputAtEnd()
+      return
     }
-    if (initialMode === 'content' && options?.replace !== undefined) {
-      replaceOpen = Boolean(options.replace)
+    if (initialMode === 'metadata' || initialMode === 'heading' || initialMode === 'line') {
+      if (parsed.mode !== initialMode) {
+        treeQuery = prefixes[initialMode]
+      }
+      replaceOpen = false
+      openDropdown()
+      await tick()
+      focusInputAtEnd()
+      return
+    }
+    if (initialMode === 'name' || initialMode === 'file') {
+      if (parsed.mode !== 'file') {
+        treeQuery = ''
+      }
+      replaceOpen = false
     }
     openDropdown()
     await tick()
     searchInput?.focus()
     searchInput?.select()
+  }
+
+  function focusInputAtEnd() {
+    if (!searchInput) return
+    searchInput.focus()
+    const end = searchInput.value.length
+    searchInput.setSelectionRange(end, end)
   }
 
   export function close(blurInside = false) {
@@ -187,8 +266,8 @@
     const wasOpen = dropdownOpen
     dropdownOpen = true
     if (!wasOpen) onOpen?.()
-    if (workspaceId && searchMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
-      const query = treeQuery.trim()
+    if (workspaceId && activeMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
+      const query = parsed.query
       if (query === '' ? (!metadataLoaded || metadataStale) : (!metadataQueryLoaded || metadataStale)) {
         runMetadataSearch(true)
       }
@@ -200,6 +279,14 @@
     if (blurInside && rootEl && document.activeElement instanceof HTMLElement && rootEl.contains(document.activeElement)) {
       document.activeElement.blur()
     }
+  }
+
+  function selectModeHint(mode: PalettePrefixMode) {
+    treeQuery = prefixes[mode]
+    activeItemIndex = 0
+    if (mode !== 'content') replaceOpen = false
+    dropdownOpen = true
+    void tick().then(() => focusInputAtEnd())
   }
 
   onDestroy(() => {
@@ -257,6 +344,39 @@
     })
   })
 
+  // Invalidate in-flight results whenever the parsed palette mode changes.
+  let lastActiveMode = untrack(() => activeMode)
+  $effect(() => {
+    const nextMode = activeMode
+    if (nextMode === lastActiveMode) return
+    const prevMode = lastActiveMode
+    lastActiveMode = nextMode
+    untrack(() => {
+      activeItemIndex = 0
+      clearTimeout(searchTimer)
+      searchToken += 1
+      searchResults = []
+      contentResults = []
+      searchStatus = ''
+      searchError = false
+      if (prevMode === 'content' && nextMode !== 'content') {
+        clearReplacePreview()
+        if (workspaceId) {
+          void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
+        }
+      }
+      if (prevMode === 'metadata' && nextMode !== 'metadata') {
+        resetMetadataState()
+      }
+      if (nextMode === 'metadata' && dropdownOpen && workspaceId) {
+        resetMetadataState()
+        runMetadataSearch(parsed.query === '')
+      } else if ((nextMode === 'content' || nextMode === 'file') && dropdownOpen && workspaceId) {
+        searchFiles()
+      }
+    })
+  })
+
   // Refresh metadata only when the index is ready so scanning progress ticks do not churn backend calls.
   let lastIndexWorkspaceId = untrack(() => workspaceId)
   let lastIndexRevision = untrack(() => indexRevision)
@@ -274,7 +394,7 @@
     lastIndexState = nextState
     if (!sameWorkspace || !canRefresh || (!revisionChanged && !becameReady)) return
     untrack(() => {
-      if (searchMode !== 'metadata' || !currentWorkspaceId) return
+      if (activeMode !== 'metadata' || !currentWorkspaceId) return
       if (!dropdownOpen) {
         metadataStale = true
         return
@@ -317,8 +437,8 @@
     metadataTimer = undefined
     const token = ++metadataToken
     const id = workspaceId
-    if (!id || searchMode !== 'metadata') return
-    const query = treeQuery.trim()
+    if (!id || activeMode !== 'metadata') return
+    const query = parsed.query
     metadataError = null
     metadataAwaitingValue = false
     metadataStale = false
@@ -339,14 +459,14 @@
       void (async () => {
         try {
           const result = await facetsApi(id)
-          if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== '') return
+          if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== '') return
           metadataFacets = result
           metadataReady = result.ready
           metadataMalformed = result.malformed_notes ?? []
           metadataError = null
           metadataLoaded = true
         } catch (error) {
-          if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== '') return
+          if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== '') return
           metadataReady = true
           metadataLoaded = true
           metadataError = 'Could not load metadata facets.'
@@ -373,7 +493,7 @@
     const execute = async () => {
       try {
         const result = await queryApi(id, query)
-        if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== query) return
+        if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== query) return
         metadataReady = result.ready
         metadataResults = result.results ?? []
         metadataTotal = result.total ?? metadataResults.length
@@ -382,7 +502,7 @@
         metadataMalformed = result.malformed_notes ?? []
         metadataQueryLoaded = true
       } catch (error) {
-        if (token !== metadataToken || id !== workspaceId || searchMode !== 'metadata' || treeQuery.trim() !== query) return
+        if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== query) return
         metadataReady = true
         metadataQueryLoaded = true
         metadataResults = []
@@ -423,32 +543,24 @@
     metadataError = null
     metadataAwaitingValue = true
     const token = `${formatMetadataPropertyKey(key)}=`
-    const trimmed = treeQuery.trim()
-    treeQuery = trimmed ? `${trimmed} ${token}` : token
+    const trimmed = parsed.query
+    treeQuery = `${prefixes.metadata}${trimmed ? `${trimmed} ${token}` : token}`
     dropdownOpen = true
     await tick()
-    if (searchInput) {
-      searchInput.focus()
-      const end = searchInput.value.length
-      searchInput.setSelectionRange(end, end)
-    }
+    focusInputAtEnd()
   }
 
   async function applyMetadataTagFacet(tag: string) {
     const token = `#${tag}`
-    const trimmed = treeQuery.trim()
+    const trimmed = parsed.query
     if (metadataAwaitingValue && trimmed) {
-      treeQuery = `${token} ${trimmed}`
+      treeQuery = `${prefixes.metadata}${token} ${trimmed}`
       dropdownOpen = true
       await tick()
-      if (searchInput) {
-        searchInput.focus()
-        const end = searchInput.value.length
-        searchInput.setSelectionRange(end, end)
-      }
+      focusInputAtEnd()
       return
     }
-    treeQuery = trimmed ? `${trimmed} ${token}` : token
+    treeQuery = `${prefixes.metadata}${trimmed ? `${trimmed} ${token}` : token}`
     dropdownOpen = true
     runMetadataSearch(true)
     await tick()
@@ -456,11 +568,11 @@
   }
 
   function parseExtensionFilter(): string[] | null {
-    const parsed = extensionFilter
+    const parsedList = extensionFilter
       .split(/[\s,]+/)
       .map((part) => part.trim())
       .filter(Boolean)
-    return parsed.length > 0 ? parsed : null
+    return parsedList.length > 0 ? parsedList : null
   }
 
   function resetReplaceState() {
@@ -494,8 +606,8 @@
 
   async function runReplacePreview() {
     const id = workspaceId
-    const query = treeQuery
-    if (!id || searchMode !== 'content' || !query || replaceApplying) return
+    const query = parsed.rawQuery
+    if (!id || activeMode !== 'content' || !query || replaceApplying) return
     const previewApi = window.pywebview?.api?.preview_workspace_replace
     if (!previewApi) {
       replaceError = true
@@ -524,7 +636,7 @@
         activeRegexMode,
         dirtyPaths,
       )
-      if (token !== replaceToken || id !== workspaceId || searchMode !== 'content') return
+      if (token !== replaceToken || id !== workspaceId || activeMode !== 'content') return
       replacePreview = result
       if (result.error) {
         replaceError = true
@@ -552,7 +664,7 @@
 
   async function applyReplacePreview() {
     const id = workspaceId
-    const query = treeQuery
+    const query = parsed.rawQuery
     const targets = selectedReplaceTargets
     if (!id || !replacePreview || targets.length === 0 || replaceApplying) return
     const applyApi = window.pywebview?.api?.apply_workspace_replace
@@ -581,7 +693,7 @@
         replaceError = false
         replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
       }
-      if (searchMode === 'content' && treeQuery.length > 0) {
+      if (activeMode === 'content' && parsed.rawQuery.length > 0) {
         searchFiles()
       }
     } catch (error) {
@@ -596,19 +708,28 @@
   }
 
   function searchFiles() {
-    if (searchMode === 'metadata') {
+    if (activeMode === 'metadata') {
       runMetadataSearch(false)
+      return
+    }
+    if (activeMode !== 'file' && activeMode !== 'content') {
+      clearTimeout(searchTimer)
+      searchToken += 1
+      searchResults = []
+      contentResults = []
+      searchStatus = ''
+      searchError = false
       return
     }
     clearTimeout(searchTimer)
     const token = ++searchToken
     const id = workspaceId
-    const mode = searchMode
+    const mode = activeMode
     const activeCaseMode = caseMode
     const activeRegexMode = regexMode
     const activePathFilter = pathFilter.trim() || null
     const activeExtensions = parseExtensionFilter()
-    const query = mode === 'content' ? treeQuery : treeQuery.trim()
+    const query = mode === 'content' ? parsed.rawQuery : parsed.query
     searchResults = []
     contentResults = []
     searchError = false
@@ -619,9 +740,9 @@
     if (!id || !query) return
     searchTimer = setTimeout(async () => {
       try {
-        if (mode === 'name') {
+        if (mode === 'file') {
           const result = await window.pywebview?.api?.search_workspace(id, query)
-          if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'name') return
+          if (!result || token !== searchToken || id !== workspaceId || activeMode !== 'file') return
           searchResults = result.items
           searchStatus = result.error
             ? 'Some folders could not be searched.'
@@ -640,7 +761,7 @@
         }
         const snapshots = getDirtySnapshots?.() ?? []
         const result = await searchContentApi(id, query, activeCaseMode, activePathFilter, activeExtensions, 500, snapshots, activeRegexMode)
-        if (!result || token !== searchToken || id !== workspaceId || searchMode !== 'content' || result.cancelled) return
+        if (!result || token !== searchToken || id !== workspaceId || activeMode !== 'content' || result.cancelled) return
         contentResults = result.results
         if (result.error) {
           searchError = true
@@ -660,37 +781,11 @@
     }, 250)
   }
 
-  function setSearchMode(nextMode: 'name' | 'content' | 'metadata') {
-    if (searchMode === nextMode) return
-    const previousMode = searchMode
-    searchMode = nextMode
-    dropdownOpen = true
-    clearReplacePreview()
-    if (previousMode === 'metadata') {
-      resetMetadataState()
-    }
-    if (nextMode === 'metadata') {
-      clearTimeout(searchTimer)
-      searchToken += 1
-      searchResults = []
-      contentResults = []
-      searchStatus = ''
-      searchError = false
-      if (workspaceId) {
-        void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
-      }
-      resetMetadataState()
-      runMetadataSearch(treeQuery.trim() === '')
-      return
-    }
-    searchFiles()
-  }
-
   function toggleCaseMode() {
     caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
     dropdownOpen = true
     clearReplacePreview()
-    if (searchMode === 'content' && treeQuery.length > 0) {
+    if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
   }
@@ -699,7 +794,7 @@
     regexMode = !regexMode
     dropdownOpen = true
     clearReplacePreview()
-    if (searchMode === 'content' && treeQuery.length > 0) {
+    if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
   }
@@ -712,7 +807,7 @@
   function handleContentFilterInput() {
     dropdownOpen = true
     clearReplacePreview()
-    if (searchMode === 'content' && treeQuery.length > 0) {
+    if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
   }
@@ -793,25 +888,66 @@
     }
   }
 
+  function jumpToHeadingItem(id: string) {
+    closeDropdown(false)
+    previousFocus = null
+    onJumpHeading?.(id)
+  }
+
+  function jumpToLineItem(line: number) {
+    closeDropdown(false)
+    previousFocus = null
+    onGoToLine?.(line)
+  }
+
   function handleRootKeydown(event: KeyboardEvent) {
-    if (isCommandMode && dropdownOpen) {
-      if (event.key === 'ArrowDown' && filteredCommands.length > 0) {
-        event.preventDefault()
-        event.stopPropagation()
-        activeCommandIndex = (activeCommandIndex + 1) % filteredCommands.length
-        return
+    if (dropdownOpen) {
+      if (activeMode === 'command' && filteredCommands.length > 0) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          event.stopPropagation()
+          activeItemIndex = (activeItemIndex + 1) % filteredCommands.length
+          return
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          event.stopPropagation()
+          activeItemIndex = (activeItemIndex - 1 + filteredCommands.length) % filteredCommands.length
+          return
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          event.stopPropagation()
+          const target = filteredCommands[activeItemIndex] ?? filteredCommands[0]
+          if (target && !target.disabled) void runCommand(target)
+          return
+        }
       }
-      if (event.key === 'ArrowUp' && filteredCommands.length > 0) {
-        event.preventDefault()
-        event.stopPropagation()
-        activeCommandIndex = (activeCommandIndex - 1 + filteredCommands.length) % filteredCommands.length
-        return
+      if (activeMode === 'heading' && filteredHeadings.length > 0) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          event.stopPropagation()
+          activeItemIndex = (activeItemIndex + 1) % filteredHeadings.length
+          return
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          event.stopPropagation()
+          activeItemIndex = (activeItemIndex - 1 + filteredHeadings.length) % filteredHeadings.length
+          return
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          event.stopPropagation()
+          const target = filteredHeadings[activeItemIndex] ?? filteredHeadings[0]
+          if (target) jumpToHeadingItem(target.id)
+          return
+        }
       }
-      if (event.key === 'Enter' && filteredCommands.length > 0) {
+      if (activeMode === 'line' && parsedLineNumber !== null && activeDocumentKind && event.key === 'Enter') {
         event.preventDefault()
         event.stopPropagation()
-        const target = filteredCommands[activeCommandIndex] ?? filteredCommands[0]
-        if (target && !target.disabled) void runCommand(target)
+        jumpToLineItem(parsedLineNumber)
         return
       }
     }
@@ -864,9 +1000,9 @@
       onfocus={openDropdown}
       oninput={() => {
         if (!dropdownOpen) openDropdown()
-        activeCommandIndex = 0
+        activeItemIndex = 0
         clearReplacePreview()
-        if (!isCommandMode) searchFiles()
+        if (activeMode === lastActiveMode) searchFiles()
       }}
     />
     {#if searchShortcut}<kbd class="cmd-search-kbd" aria-hidden="true">{searchShortcut}</kbd>{/if}
@@ -875,28 +1011,16 @@
   {#if dropdownOpen && !moving}
     <div class="cmd-search-dropdown" role="region" aria-label="Search results and filters">
       <div class="cmd-search-header" role="group" aria-label="Search options">
-        <div class="search-mode-group" role="group" aria-label="Search scope">
-          <button
-            type="button"
-            class="search-mode-button"
-            aria-pressed={searchMode === 'name'}
-            onclick={() => setSearchMode('name')}
-          >Name</button>
-          <button
-            type="button"
-            class="search-mode-button"
-            aria-pressed={searchMode === 'content'}
-            onclick={() => setSearchMode('content')}
-          >Content</button>
-          <button
-            type="button"
-            class="search-mode-button"
-            aria-pressed={searchMode === 'metadata'}
-            onclick={() => setSearchMode('metadata')}
-          >Metadata</button>
+        <div class="cmd-mode-indicator" aria-live="polite">
+          {#if parsed.prefix}
+            <kbd class="cmd-mode-prefix-badge">{parsed.prefix}</kbd>
+          {:else if parsed.escaped}
+            <kbd class="cmd-mode-prefix-badge">\</kbd>
+          {/if}
+          <span class="cmd-mode-label">{modeLabel}</span>
         </div>
         <div class="cmd-search-header-actions">
-          {#if searchMode === 'content'}
+          {#if activeMode === 'content'}
             <button
               type="button"
               class="search-case-button"
@@ -935,7 +1059,7 @@
         </div>
       </div>
 
-      {#if searchMode === 'content' && replaceOpen}
+      {#if activeMode === 'content' && replaceOpen}
         <div class="cmd-search-replace-bar" role="group" aria-label="Workspace replace">
           <input
             type="text"
@@ -945,7 +1069,7 @@
             bind:value={replaceQuery}
             oninput={clearReplacePreview}
             onkeydown={(event) => {
-              if (event.key === 'Enter' && treeQuery && !replaceLoading && !replaceApplying) {
+              if (event.key === 'Enter' && parsed.rawQuery && !replaceLoading && !replaceApplying) {
                 event.preventDefault()
                 void runReplacePreview()
               }
@@ -954,13 +1078,13 @@
           <button
             type="button"
             class="cmd-replace-btn"
-            disabled={!treeQuery || replaceLoading || replaceApplying}
+            disabled={!parsed.rawQuery || replaceLoading || replaceApplying}
             onclick={() => void runReplacePreview()}
           >{replaceLoading ? 'Previewing...' : 'Preview'}</button>
         </div>
       {/if}
 
-      {#if searchMode === 'content' && (filtersOpen || hasActiveContentFilters)}
+      {#if activeMode === 'content' && (filtersOpen || hasActiveContentFilters)}
         <div class="cmd-search-filters" role="group" aria-label="Content search filters">
           <input
             type="text"
@@ -982,7 +1106,7 @@
       {/if}
 
       <div class="cmd-search-body search-results">
-        {#if isCommandMode}
+        {#if activeMode === 'command'}
           {#if filteredCommands.length === 0}
             <p class="cmd-search-status" role="status">No matching commands.</p>
           {:else}
@@ -991,11 +1115,11 @@
                 <button
                   type="button"
                   role="option"
-                  aria-selected={idx === activeCommandIndex}
+                  aria-selected={idx === activeItemIndex}
                   class="cmd-palette-item"
-                  class:active={idx === activeCommandIndex}
+                  class:active={idx === activeItemIndex}
                   disabled={cmd.disabled}
-                  onpointerenter={() => { activeCommandIndex = idx }}
+                  onpointerenter={() => { activeItemIndex = idx }}
                   onclick={() => void runCommand(cmd)}
                 >
                   <span class="cmd-palette-text">
@@ -1007,7 +1131,55 @@
               {/each}
             </div>
           {/if}
-        {:else if searchMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
+        {:else if activeMode === 'heading'}
+          {#if activeDocumentKind !== 'markdown'}
+            <p class="cmd-search-status" role="status">Heading search is only available for Markdown notes.</p>
+          {:else if filteredHeadings.length === 0}
+            <p class="cmd-search-status" role="status">No matching headings.</p>
+          {:else}
+            <div class="cmd-palette-list" role="listbox" aria-label="Headings">
+              {#each filteredHeadings as heading, idx (heading.id)}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeItemIndex}
+                  class="cmd-palette-item"
+                  class:active={idx === activeItemIndex}
+                  onpointerenter={() => { activeItemIndex = idx }}
+                  onclick={() => jumpToHeadingItem(heading.id)}
+                >
+                  <span class="cmd-palette-text">
+                    <span class="cmd-palette-label">{heading.label}</span>
+                  </span>
+                  <kbd class="cmd-palette-shortcut">H{heading.level}</kbd>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {:else if activeMode === 'line'}
+          {#if !activeDocumentKind}
+            <p class="cmd-search-status" role="status">Open a file to jump to a line.</p>
+          {:else if parsed.query === ''}
+            <p class="cmd-search-status" role="status">
+              {activeDocumentLines !== null ? `Enter a line number (1–${activeDocumentLines}).` : 'Enter a line number.'}
+            </p>
+          {:else if parsedLineNumber === null}
+            <p class="cmd-search-status" role="status">
+              {activeDocumentLines !== null ? `Enter a valid line between 1 and ${activeDocumentLines}.` : 'Enter a valid positive line number.'}
+            </p>
+          {:else}
+            <button
+              type="button"
+              class="cmd-palette-item active"
+              onclick={() => jumpToLineItem(parsedLineNumber)}
+            >
+              <span class="cmd-palette-text">
+                <span class="cmd-palette-label">Go to line {parsedLineNumber}</span>
+              </span>
+              <kbd class="cmd-palette-shortcut">Enter</kbd>
+            </button>
+          {/if}
+        {:else if activeMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
           <div class="cmd-replace-panel">
             {#if replaceStatus}
               <p class={replaceError ? 'cmd-search-alert' : 'cmd-search-status'} role={replaceError ? 'alert' : 'status'}>{replaceStatus}</p>
@@ -1064,8 +1236,8 @@
               {/if}
             {/if}
           </div>
-        {:else if searchMode === 'metadata'}
-          {#if treeQuery.trim() === ''}
+        {:else if activeMode === 'metadata'}
+          {#if parsed.query === ''}
             {#if metadataError}
               <p class="cmd-search-alert" role="alert">{metadataError}</p>
             {:else if !metadataReady || (metadataLoading && !metadataLoaded && indexState === 'scanning')}
@@ -1206,11 +1378,11 @@
               </section>
             {/if}
           {/if}
-        {:else if searchMode === 'content' ? treeQuery.length > 0 : treeQuery.trim()}
+        {:else if activeMode === 'content' ? parsed.rawQuery.length > 0 : parsed.query.length > 0}
           {#if searchStatus}
             <p class={searchError ? 'cmd-search-alert' : 'cmd-search-status'} role={searchError ? 'alert' : 'status'}>{searchStatus}</p>
           {/if}
-          {#if searchMode === 'name'}
+          {#if activeMode === 'file'}
             {#each searchResults as result (result.path)}
               <button
                 type="button"
@@ -1244,9 +1416,29 @@
               </button>
             {/each}
           {/if}
+        {:else if activeMode === 'file' && treeQuery === ''}
+          <div class="cmd-mode-hints" aria-label="Search modes">
+            {#each PALETTE_MODE_DEFINITIONS as def (def.id)}
+              <button
+                type="button"
+                class="cmd-mode-hint-row"
+                onclick={() => selectModeHint(def.id)}
+              >
+                <span class="cmd-mode-hint-left">
+                  <kbd class="cmd-mode-prefix-badge">{prefixes[def.id]}</kbd>
+                  <span class="cmd-mode-hint-label">{def.label}</span>
+                  <span class="cmd-mode-hint-desc">{def.description}</span>
+                </span>
+                {#if modeShortcuts[def.id]}
+                  <kbd class="cmd-palette-shortcut">{modeShortcuts[def.id]}</kbd>
+                {/if}
+              </button>
+            {/each}
+            <p class="cmd-search-status">Start with <code>\</code> to search filenames beginning with a prefix character.</p>
+          </div>
         {:else}
           <p class="cmd-search-status" role="status">
-            {searchMode === 'content' ? 'Type to search text across files.' : 'Type to search file and folder names.'}
+            {activeMode === 'content' ? 'Type to search text across files.' : 'Type to search file and folder names.'}
           </p>
         {/if}
       </div>

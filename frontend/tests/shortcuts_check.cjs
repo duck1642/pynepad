@@ -145,16 +145,16 @@ const net = require('node:net');
     for (let i = 0; i < 6; i++) await page.keyboard.press('Control+z');
     await page.keyboard.press('Escape');
 
-    // 4. Ctrl+Shift+F opens Content search; Ctrl+Shift+H opens Content search with Replace bar.
+    // 4. Ctrl+Shift+F opens Content search ('?'); Ctrl+Shift+H opens Content search with Replace bar.
     await page.keyboard.press('Control+Shift+f');
     await dropdown.waitFor();
-    await dropdown.getByRole('button', { name: 'Content', exact: true, pressed: true }).waitFor();
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
     await page.keyboard.press('Control+Shift+h');
     await dropdown.waitFor();
-    await dropdown.getByRole('button', { name: 'Content', exact: true, pressed: true }).waitFor();
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
     await dropdown.getByLabel('Replace with', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
@@ -259,6 +259,24 @@ const net = require('node:net');
     await settingsModal.waitFor();
     await page.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'detached' });
+
+    // 11. Heading (#), Line (:), Backslash escape (\), and Backspace back to Files mode.
+    await page.keyboard.press('Control+p');
+    await dropdown.waitFor();
+    await searchInput.fill('#');
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Headings' }).waitFor();
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Alpha' }).waitFor();
+    await searchInput.fill(':1');
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Go to line' }).waitFor();
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Go to line 1' }).waitFor();
+    await searchInput.fill('\\?foo');
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Files (literal)' }).waitFor();
+    await searchInput.fill('?');
+    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
+    await page.keyboard.press('Backspace');
+    await dropdown.locator('.cmd-mode-hints').waitFor();
+    await page.keyboard.press('Escape');
+    await dropdown.waitFor({ state: 'detached' });
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless keyboard shortcut checks passed');

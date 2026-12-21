@@ -6,6 +6,7 @@ import {
   foldKeymap,
   HighlightStyle,
   indentOnInput,
+  indentUnit,
   LanguageDescription,
   syntaxHighlighting,
 } from '@codemirror/language'
@@ -430,6 +431,11 @@ function typographySyncExtension(): Extension {
     }
   })
   return [compartment.of(typographyRefreshThemes[0]), plugin]
+}
+
+export function tabSizeExtension(size: number): Extension {
+  const safeSize = Math.max(2, Math.min(8, Math.round(size)))
+  return [EditorState.tabSize.of(safeSize), indentUnit.of(' '.repeat(safeSize))]
 }
 
 export function createBaseEditorExtensions(

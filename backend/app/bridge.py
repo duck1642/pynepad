@@ -17,6 +17,8 @@ from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
     SETTINGS_PATH,
     SHORTCUT_ACTION_IDS,
+    TAB_SIZE_MAX,
+    TAB_SIZE_MIN,
     ZOOM_DEFAULT,
     ZOOM_MAX,
     ZOOM_MIN,
@@ -130,8 +132,11 @@ class Bridge:
         self._tree_pending = False
         self._note_pending = False
         self._index_pending = False
+        self._zoom_lock = threading.Lock()
+        self._zoom_save_timer: threading.Timer | None = None
         self._zoom_pending = False
         self._zoom_applying = False
+        self._zoom_generation = 0
         self._zoom_handler: object | None = None
         self._zoom_percent = ZOOM_DEFAULT
         try:
@@ -162,6 +167,8 @@ class Bridge:
         wv = getattr(form, "webview", None)
         if form is None or wv is None:
             return False
+        if getattr(form, "IsDisposed", False) or not getattr(form, "IsHandleCreated", True):
+            return False
         from System import Action
 
         if getattr(form, "InvokeRequired", False):
@@ -169,6 +176,26 @@ class Bridge:
         else:
             fn(wv)
         return True
+
+    def _schedule_zoom_save(self, percent: int) -> None:
+        with self._zoom_lock:
+            old_timer = self._zoom_save_timer
+            if old_timer is not None:
+                old_timer.cancel()
+
+            def persist() -> None:
+                try:
+                    with self._lock:
+                        settings = load_settings(SETTINGS_PATH)
+                        settings["zoom"] = percent
+                        save_settings(SETTINGS_PATH, settings)
+                except Exception:
+                    pass
+
+            timer = threading.Timer(0.25, persist)
+            timer.daemon = True
+            self._zoom_save_timer = timer
+            timer.start()
 
     def _on_window_loaded(self) -> None:
         """Apply persisted WebView2 zoom and subscribe to native zoom changes."""
@@ -179,17 +206,19 @@ class Bridge:
                 raw = getattr(wv, "ZoomFactor", None)
                 if raw is None:
                     return
-                actual = max(ZOOM_MIN, min(ZOOM_MAX, round(float(raw) * 100)))
-                if actual == self._zoom_percent:
-                    return
-                self._zoom_percent = actual
-                try:
-                    with self._lock:
-                        settings = load_settings(SETTINGS_PATH)
-                        settings["zoom"] = actual
-                        save_settings(SETTINGS_PATH, settings)
-                except Exception:
-                    pass
+                rounded = round(float(raw) * 100)
+                actual = max(ZOOM_MIN, min(ZOOM_MAX, rounded))
+                if rounded != actual:
+                    self._zoom_applying = True
+                    try:
+                        wv.ZoomFactor = actual / 100.0  # type: ignore[attr-defined]
+                    finally:
+                        self._zoom_applying = False
+                with self._zoom_lock:
+                    if actual == self._zoom_percent:
+                        return
+                    self._zoom_percent = actual
+                self._schedule_zoom_save(actual)
                 with self._signal_lock:
                     self._zoom_pending = True
                     self._signal_event.set()
@@ -197,9 +226,11 @@ class Bridge:
             if self._zoom_handler is None:
                 self._zoom_handler = on_zoom_changed
                 wv.ZoomFactorChanged += on_zoom_changed  # type: ignore[attr-defined]
+            with self._zoom_lock:
+                initial = self._zoom_percent
             self._zoom_applying = True
             try:
-                wv.ZoomFactor = self._zoom_percent / 100.0  # type: ignore[attr-defined]
+                wv.ZoomFactor = initial / 100.0  # type: ignore[attr-defined]
             finally:
                 self._zoom_applying = False
 
@@ -208,8 +239,11 @@ class Bridge:
         except Exception:
             pass
 
-    def _apply_zoom_to_webview(self, percent: int) -> None:
+    def _apply_zoom_to_webview(self, percent: int, generation: int) -> None:
         def apply(wv: object) -> None:
+            with self._zoom_lock:
+                if generation != self._zoom_generation:
+                    return
             self._zoom_applying = True
             try:
                 wv.ZoomFactor = percent / 100.0  # type: ignore[attr-defined]
@@ -223,32 +257,56 @@ class Bridge:
 
     def get_zoom(self) -> int:
         """Return the current application zoom percentage."""
-        return self._zoom_percent
+        with self._zoom_lock:
+            return self._zoom_percent
 
     def set_zoom(self, percent: int) -> int:
         """Clamp, persist, and apply application zoom percentage."""
         if type(percent) is not int:
             raise TypeError("zoom must be an integer percentage")
         clamped = max(ZOOM_MIN, min(ZOOM_MAX, percent))
+        with self._zoom_lock:
+            self._zoom_percent = clamped
+            self._zoom_generation += 1
+            generation = self._zoom_generation
+            old_timer = self._zoom_save_timer
+            self._zoom_save_timer = None
+        if old_timer is not None:
+            old_timer.cancel()
         with self._lock:
             settings = load_settings(SETTINGS_PATH)
             settings["zoom"] = clamped
             save_settings(SETTINGS_PATH, settings)
-            self._zoom_percent = clamped
-        self._apply_zoom_to_webview(clamped)
+        self._apply_zoom_to_webview(clamped, generation)
         return clamped
 
     def zoom_in(self) -> int:
         """Increase zoom to the next step."""
-        return self.set_zoom(min(ZOOM_MAX, ((self._zoom_percent // ZOOM_STEP) + 1) * ZOOM_STEP))
+        with self._zoom_lock:
+            target = min(ZOOM_MAX, ((self._zoom_percent // ZOOM_STEP) + 1) * ZOOM_STEP)
+        return self.set_zoom(target)
 
     def zoom_out(self) -> int:
         """Decrease zoom to the previous step."""
-        return self.set_zoom(max(ZOOM_MIN, ((self._zoom_percent - 1) // ZOOM_STEP) * ZOOM_STEP))
+        with self._zoom_lock:
+            target = max(ZOOM_MIN, ((self._zoom_percent - 1) // ZOOM_STEP) * ZOOM_STEP)
+        return self.set_zoom(target)
 
     def reset_zoom(self) -> int:
         """Reset application zoom to 100%."""
         return self.set_zoom(ZOOM_DEFAULT)
+
+    def set_tab_size(self, tab_size: int) -> int:
+        """Validate and persist editor tab indentation width in spaces."""
+        if type(tab_size) is not int:
+            raise TypeError("tab_size must be an integer")
+        if not TAB_SIZE_MIN <= tab_size <= TAB_SIZE_MAX:
+            raise ValueError(f"tab_size must be between {TAB_SIZE_MIN} and {TAB_SIZE_MAX}")
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["tab_size"] = tab_size
+            save_settings(SETTINGS_PATH, settings)
+            return tab_size
 
     def _attach_window(self, window: Window) -> None:
         self._window = window

@@ -109,7 +109,7 @@
           <span class="backlink-line">:{link.line}</span>
         </span>
       </span>
-      <span class="backlink-destination" title={parts ? link.excerpt : destinationTitle}>
+      <span class="backlink-destination" title={parts ? (destinationTitle ? `${link.excerpt} → ${destinationTitle}` : link.excerpt) : destinationTitle}>
         {#if parts}
           {parts.before}{#if parts.match}<mark class="backlink-highlight">{parts.match}</mark>{/if}{parts.after}
         {:else}
@@ -277,9 +277,9 @@
                     {@const targetPath = withFragment(link.target, link.fragment)}
                     {@render linkRow(
                       link,
-                      `${link.source}:${link.line}:${link.column}`,
-                      fileNameOf(link.source),
-                      link.source,
+                      `${link.source}:${link.line}:${link.column} -> ${targetPath}`,
+                      `${fileNameOf(link.source)} → ${targetPath}`,
+                      `${link.source} → ${targetPath}`,
                       `-> ${targetPath}`,
                       targetPath,
                       false,

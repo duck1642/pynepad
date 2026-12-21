@@ -99,6 +99,8 @@ const net = require('node:net');
       window.linkUpdateCalls = [];
       window.linkUpdateScopeCalls = [];
       window.palettePrefixSaveCalls = [];
+      window.tabSizeSaveCalls = [];
+      let savedTabSize = 4;
       let savedPalettePrefixes = {};
       let failNextPrefixSave = false;
       window.failNextPrefixSave = () => { failNextPrefixSave = true; };
@@ -134,6 +136,7 @@ const net = require('node:net');
               workspaces: ['test'],
               blocked_extensions: ['.exe', '.bat'],
               palette_prefixes: { ...savedPalettePrefixes },
+              tab_size: savedTabSize,
               editor: { autosave: false, auto_reload: true, reload_notice: true },
             };
           },
@@ -157,6 +160,11 @@ const net = require('node:net');
             }
             savedPalettePrefixes = { ...prefixes };
             return { ...savedPalettePrefixes };
+          },
+          set_tab_size: async (size) => {
+            window.tabSizeSaveCalls.push(size);
+            savedTabSize = size;
+            return savedTabSize;
           },
           get_workspace_settings: async () => ({
             automatic_link_update: automaticLinkUpdate,
@@ -618,7 +626,90 @@ const net = require('node:net');
     assert.equal(await commandPrefixInput.inputValue(), '>');
     assert.equal(await contentPrefixInput.inputValue(), '?');
 
+    // Tab size setting (default 4, change to 2) + nested list indent guide check
+    const tabSizeGroup = page.getByRole('group', { name: 'Tab size' });
+    await tabSizeGroup.waitFor();
+    assert.equal((await tabSizeGroup.locator('span').innerText()).trim(), '4');
     await closeSettingsByEscape();
+
+    // Default Tab inserts 4 spaces in editor
+    const editorPanel = page.locator('.note-panel[data-note-path="styled.md"]');
+    await editorPanel.locator('.cm-line', { hasText: 'Tail line' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('four');
+    await page.waitForTimeout(80);
+    assert.ok((await editorPanel.locator('.cm-line', { hasText: 'four' }).textContent()).startsWith('    four'));
+
+    await page.keyboard.insertText('\n\n- parent\n\t- [ ] child\n\t\t- [x] done\n- sibling\n\n1. parent\n    1. inner\n        1. nested\n\nAfter lists');
+    const checkGuides = async (size) => {
+      const rows = editorPanel.locator('.cm-list-guide');
+      await rows.first().waitFor();
+      const data = await rows.evaluateAll(lines => lines.map(line => {
+        const guide = getComputedStyle(line, '::before');
+        return {
+          width: line.querySelector('.cm-list-indent').getBoundingClientRect().width,
+          offsets: guide.backgroundPositionX.split(',').map(parseFloat).sort((a, b) => a - b),
+          height: parseFloat(guide.height),
+          rowHeight: line.getBoundingClientRect().height,
+        };
+      }));
+      assert.equal(data.length, 4);
+      const column = data[2].width / 4;
+      for (const [i, row] of data.entries()) {
+        const step = i < 2 ? size : 4;
+        assert.ok(Math.abs(row.width - (1 + i % 2) * step * column) < 1);
+        assert.equal(row.offsets.length, 1 + i % 2);
+        if (i % 2) assert.ok(Math.abs(row.offsets[1] - row.offsets[0] - step * column) < 1);
+        assert.ok(Math.abs(row.height - row.rowHeight) < 1);
+      }
+      return data.map(row => row.width);
+    };
+    const liveWidths = await checkGuides(4);
+    // The visible stroke must stay body-sized across tabs, task markers and text.
+    await editorPanel.locator('.cm-line', { hasText: 'child' }).click();
+    const caretHeights = [];
+    for (const key of ['Home', 'Home', 'ArrowRight', 'End']) {
+      await page.keyboard.press(key);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      caretHeights.push(await editorPanel.locator('.cm-cursor-primary').evaluate(cursor =>
+        parseFloat(getComputedStyle(cursor, '::after').height)));
+    }
+    assert.ok(caretHeights.every(height => height > 0 && height === caretHeights[0]));
+    await editorPanel.locator('.cm-line', { hasText: 'After lists' }).click();
+    await editorPanel.locator('.cm-lp-checkbox').first().click();
+    assert.deepEqual(await checkGuides(4), liveWidths);
+    const completed = editorPanel.locator('.cm-line', { hasText: 'child' });
+    await completed.click();
+    await page.keyboard.press('End');
+    assert.equal(await completed.locator('.cm-lp-task-done').textContent(), 'child');
+    assert.equal(await completed.evaluate(line => getComputedStyle(line).textDecorationLine), 'none');
+    assert.equal(await completed.locator('.cm-lp-checkbox').count(), 1);
+    await editorPanel.locator('.cm-line', { hasText: 'After lists' }).click();
+    await editorPanel.getByRole('button', { name: 'Source', exact: true }).click();
+    assert.deepEqual(await checkGuides(4), liveWidths);
+    await editorPanel.getByRole('button', { name: 'Live', exact: true }).click();
+
+    // Change Tab size to 2 via stepper and verify Tab inserts 2 spaces
+    await openSettings();
+    await page.locator('.settings-scope-tab', { hasText: 'Application' }).click();
+    await tabSizeGroup.getByRole('button', { name: 'Decrease tab size', exact: true }).click();
+    await tabSizeGroup.getByRole('button', { name: 'Decrease tab size', exact: true }).click();
+    await page.waitForFunction(() => window.tabSizeSaveCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.tabSizeSaveCalls), [3, 2]);
+    assert.equal((await tabSizeGroup.locator('span').innerText()).trim(), '2');
+    await closeSettingsByEscape();
+    await checkGuides(2);
+
+    await editorPanel.locator('.cm-line', { hasText: 'Tail line' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('two');
+    await page.waitForTimeout(80);
+    const twoLine = await editorPanel.locator('.cm-line', { hasText: 'two' }).textContent();
+    assert.equal(twoLine, '  two', `Expected 2-space indent, got ${JSON.stringify(twoLine)}`);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
 

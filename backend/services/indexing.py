@@ -1373,20 +1373,63 @@ class WorkspaceIndex:
         after_raw = content_bytes[safe_end:line_end].decode("utf-8", errors="replace")
 
         def flatten_links(text: str) -> str:
-            text = _INLINE_MD_LINK_RE.sub(lambda m: m.group(1), text)
-            text = _REF_MD_LINK_RE.sub(lambda m: m.group(1), text)
-            return text
+            """Flatten inline Markdown links while respecting balanced parens, escapes, images, and YAML brackets."""
+            out: list[str] = []
+            i = 0
+            n = len(text)
+            while i < n:
+                ch = text[i]
+                if ch == "[" and (i == 0 or text[i - 1] != "!") and (i == 0 or text[i - 1] != "\\"):
+                    j = i + 1
+                    depth = 1
+                    while j < n and depth > 0:
+                        if text[j] == "\\" and j + 1 < n:
+                            j += 2
+                            continue
+                        if text[j] == "[":
+                            depth += 1
+                        elif text[j] == "]":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if j < n and text[j] == "]" and j + 1 < n and text[j + 1] == "(":
+                        label_candidate = text[i + 1 : j]
+                        k = j + 2
+                        pdepth = 1
+                        while k < n and pdepth > 0:
+                            if text[k] == "\\" and k + 1 < n:
+                                k += 2
+                                continue
+                            if text[k] == "(":
+                                pdepth += 1
+                            elif text[k] == ")":
+                                pdepth -= 1
+                                if pdepth == 0:
+                                    break
+                            k += 1
+                        if k < n and text[k] == ")" and not label_candidate.startswith('"') and not label_candidate.startswith("'"):
+                            out.append(label_candidate)
+                            i = k + 1
+                            continue
+                out.append(ch)
+                i += 1
+            return _REF_MD_LINK_RE.sub(lambda m: m.group(1), "".join(out))
 
-        inline_match = _INLINE_MD_LINK_RE.fullmatch(link_raw)
+        flattened_link_raw = flatten_links(link_raw)
         ref_match = _REF_MD_LINK_RE.fullmatch(link_raw)
-        if inline_match is not None:
-            label = inline_match.group(1).strip() or destination
+        if flattened_link_raw != link_raw and ref_match is None:
+            label = flattened_link_raw.strip() or destination
         elif ref_match is not None:
             label = ref_match.group(1).strip() or destination
         else:
+            lead_ws = link_raw[: len(link_raw) - len(link_raw.lstrip())]
+            trail_ws = link_raw[len(link_raw.rstrip()) :]
             stripped = link_raw.strip()
             if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ('"', "'"):
                 stripped = stripped[1:-1]
+            before_raw = before_raw + lead_ws
+            after_raw = trail_ws + after_raw
             label = stripped or destination
 
         before = _WS_RUN_RE.sub(" ", flatten_links(before_raw))

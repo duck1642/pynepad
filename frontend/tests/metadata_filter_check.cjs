@@ -242,7 +242,7 @@ const net = require('node:net');
     const modeLayout = await page.evaluate(() => {
       const controls = document.querySelector('.cmd-search-header');
       return {
-        controlsOverflow: controls.scrollWidth > controls.clientWidth + 1,
+        controlsOverflow: controls ? controls.scrollWidth > controls.clientWidth + 1 : false,
       };
     });
     assert.equal(modeLayout.controlsOverflow, false, 'cmd-search-header should not overflow');
@@ -406,19 +406,15 @@ const net = require('node:net');
           pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
           topBarOverflow: topBar.scrollWidth > topBar.clientWidth + 1,
           overflowingContent,
-          headerOverflow: header.scrollWidth > header.clientWidth + 1,
-          groupOverflow: false,
+          headerOverflow: header ? header.scrollWidth > header.clientWidth + 1 : false,
           resultsOverflow: results.scrollWidth > results.clientWidth + 1,
-          maxButtonHeight: 0,
         };
       });
       assert.equal(layout.pageOverflow, false, `${label}: page should not overflow horizontally`);
       assert.equal(layout.topBarOverflow, false, `${label}: .top-bar should not overflow horizontally`);
       assert.equal(layout.headerOverflow, false, `${label}: .cmd-search-header should not overflow horizontally`);
-      assert.equal(layout.groupOverflow, false, `${label}: .search-mode-group should not overflow horizontally`);
       assert.equal(layout.resultsOverflow, false, `${label}: .search-results should not overflow horizontally`);
       assert.deepEqual(layout.overflowingContent, [], `${label}: dropdown content overflowed`);
-      assert.ok(layout.maxButtonHeight <= 24, `${label}: expected single-line mode buttons, got height ${layout.maxButtonHeight}`);
     };
     await checkNarrowOverflow('360px facets');
     await metadataInput.fill('@status=pending #work');

@@ -17,6 +17,7 @@
     createMarkdownEditorExtensions,
     highlightCodeElement,
     lineNumbersExtension,
+    tabSizeExtension,
     wordWrapExtension,
   } from './markdownEditor'
   import { noteLineEndings, noteText } from './noteLineEndings'
@@ -54,6 +55,7 @@
     editorPreferences,
     showLineNumbers = false,
     wordWrap = true,
+    tabSize = 4,
     readSurface = 'seamless',
     defaultMode = 'live',
     onSetReadSurface,
@@ -82,6 +84,7 @@
     editorPreferences: EditorPreferences
     showLineNumbers?: boolean
     wordWrap?: boolean
+    tabSize?: number
     readSurface?: SurfaceMode
     defaultMode?: NoteMode
     onSetReadSurface?: (surface: SurfaceMode) => void | Promise<void>
@@ -107,6 +110,7 @@
   const readOnlyCompartment = new Compartment()
   const lineNumbersCompartment = new Compartment()
   const wordWrapCompartment = new Compartment()
+  const tabSizeCompartment = new Compartment()
   const livePreviewCompartment = new Compartment()
 
   let mode = $state<NoteMode>(untrack(() => defaultMode))
@@ -234,21 +238,18 @@
   })
 
   $effect(() => {
+    const size = tabSize
+    const currentView = view
+    if (!currentView) return
+    currentView.dispatch({ effects: tabSizeCompartment.reconfigure(tabSizeExtension(size)) })
+  })
+
+  $effect(() => {
     const currentMode = mode
     const currentView = view
     if (!currentView || prevMode === undefined || prevMode === currentMode) return
     prevMode = currentMode
-    const prefix = currentMode === 'live' ? extractFrontmatterPrefix(currentView.state.doc) : null
-    const fm = prefix ? parseFrontmatter(prefix) : null
-    const moveBelowFrontmatter =
-      fm &&
-      fm.kind === 'valid' &&
-      fm.bodyStart > fm.blockTo &&
-      fm.bodyStart <= currentView.state.doc.length &&
-      currentView.state.selection.main.empty &&
-      currentView.state.selection.main.head <= fm.blockTo
     currentView.dispatch({
-      ...(moveBelowFrontmatter ? { selection: { anchor: fm.bodyStart } } : {}),
       effects: livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []),
     })
   })
@@ -634,6 +635,7 @@
       noteLineEndings(content),
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
+      tabSizeCompartment.of(tabSizeExtension(tabSize)),
       livePreviewCompartment.of(mode === 'live' ? livePreviewExtensions() : []),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),

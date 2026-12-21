@@ -93,6 +93,7 @@
   let replaceStatus = $state('')
   let replaceError = $state(false)
   let replaceToken = 0
+  let replaceApplyToken = 0
   let selectedReplaceTargets = $derived<ReplaceTarget[]>(
     (replacePreview?.files ?? [])
       .filter((file) => replaceSelected[file.path])
@@ -130,10 +131,16 @@
 
   let parsed = $derived(parsePaletteInput(treeQuery, prefixes))
   let activeMode = $derived<PaletteMode>(!workspaceId ? 'command' : parsed.mode)
+  let commandFilterText = $derived.by(() => {
+    if (!workspaceId) {
+      return treeQuery.startsWith(prefixes.command) ? treeQuery.slice(prefixes.command.length).trim() : treeQuery.trim()
+    }
+    return parsed.query
+  })
 
   let filteredCommands = $derived.by(() => {
     if (activeMode !== 'command') return []
-    const q = parsed.query.toLowerCase()
+    const q = commandFilterText.toLowerCase()
     if (!q) return commands
     return commands.filter((cmd) => `${cmd.category ?? ''} ${cmd.label}`.toLowerCase().includes(q))
   })
@@ -183,8 +190,8 @@
 
   let inputPlaceholder = $derived(
     !workspaceId
-      ? `${prefixes.command} Type a command...`
-      : `Search files, or type ${prefixes.command} command, ${prefixes.content} content, ${prefixes.metadata} metadata, ${prefixes.heading} heading, ${prefixes.line} line`,
+      ? `Type ${prefixes.command} for commands`
+      : `Search files or type ${prefixes.command} for commands`,
   )
 
   $effect(() => {
@@ -577,6 +584,8 @@
 
   function resetReplaceState() {
     replaceToken += 1
+    replaceToken += 1
+    replaceApplyToken += 1
     replaceLoading = false
     replaceApplying = false
     replacePreview = null
@@ -591,8 +600,10 @@
       replaceLoading = false
       replacePreview = null
       replaceSelected = {}
-      replaceStatus = ''
-      replaceError = false
+      if (!replaceApplying) {
+        replaceStatus = ''
+        replaceError = false
+      }
     }
   }
 
@@ -673,37 +684,41 @@
       replaceStatus = 'Workspace replace is unavailable.'
       return
     }
-    const token = ++replaceToken
+    const token = ++replaceApplyToken
     replaceApplying = true
     replaceError = false
     replaceStatus = 'Applying replacements...'
     try {
       const result = await applyApi(id, query, replaceQuery, targets, caseMode, regexMode)
-      if (token !== replaceToken || id !== workspaceId) return
-      replacePreview = null
-      replaceSelected = {}
-      if (result.updated.length > 0) {
+      if (id !== workspaceId) return
+      if (token === replaceApplyToken) {
+        replacePreview = null
+        replaceSelected = {}
+        if (result.updated.length > 0) {
+          onFilesReplaced?.(result.updated)
+        }
+        if (result.failures.length > 0) {
+          replaceError = true
+          const firstError = result.failures[0]
+          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} failed (${firstError.path}: ${firstError.error}).`
+        } else {
+          replaceError = false
+          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
+        }
+        if (activeMode === 'content' && parsed.rawQuery.length > 0) {
+          searchFiles()
+        }
+      } else if (result.updated.length > 0) {
         onFilesReplaced?.(result.updated)
       }
-      if (result.failures.length > 0) {
-        replaceError = true
-        const firstError = result.failures[0]
-        replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} failed (${firstError.path}: ${firstError.error}).`
-      } else {
-        replaceError = false
-        replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
-      }
-      if (activeMode === 'content' && parsed.rawQuery.length > 0) {
-        searchFiles()
-      }
     } catch (error) {
-      if (token === replaceToken && id === workspaceId) {
+      if (token === replaceApplyToken && id === workspaceId) {
         replaceError = true
         replaceStatus = 'Replace failed.'
       }
       console.error(error)
     } finally {
-      if (token === replaceToken) replaceApplying = false
+      if (token === replaceApplyToken) replaceApplying = false
     }
   }
 
@@ -879,13 +894,19 @@
   async function runCommand(cmd: PaletteCommand) {
     if (cmd.disabled) return
     dropdownOpen = false
-    const restoreEl = cmd.opensOverlay ? null : previousFocus
-    previousFocus = null
+    const restoreEl = cmd.opensOverlay || cmd.keepsPaletteOpen ? null : previousFocus
+    if (!cmd.keepsPaletteOpen) previousFocus = null
     await cmd.run()
-    if (!cmd.opensOverlay && restoreEl?.isConnected) {
+    if (!cmd.opensOverlay && !cmd.keepsPaletteOpen && restoreEl?.isConnected) {
       await tick()
       restoreEl.focus()
     }
+  }
+
+  function scrollActiveOptionIntoView() {
+    void tick().then(() => {
+      rootEl?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    })
   }
 
   function jumpToHeadingItem(id: string) {
@@ -907,12 +928,14 @@
           event.preventDefault()
           event.stopPropagation()
           activeItemIndex = (activeItemIndex + 1) % filteredCommands.length
+          scrollActiveOptionIntoView()
           return
         }
         if (event.key === 'ArrowUp') {
           event.preventDefault()
           event.stopPropagation()
           activeItemIndex = (activeItemIndex - 1 + filteredCommands.length) % filteredCommands.length
+          scrollActiveOptionIntoView()
           return
         }
         if (event.key === 'Enter') {
@@ -928,12 +951,14 @@
           event.preventDefault()
           event.stopPropagation()
           activeItemIndex = (activeItemIndex + 1) % filteredHeadings.length
+          scrollActiveOptionIntoView()
           return
         }
         if (event.key === 'ArrowUp') {
           event.preventDefault()
           event.stopPropagation()
           activeItemIndex = (activeItemIndex - 1 + filteredHeadings.length) % filteredHeadings.length
+          scrollActiveOptionIntoView()
           return
         }
         if (event.key === 'Enter') {
@@ -1005,22 +1030,16 @@
         if (activeMode === lastActiveMode) searchFiles()
       }}
     />
-    {#if searchShortcut}<kbd class="cmd-search-kbd" aria-hidden="true">{searchShortcut}</kbd>{/if}
+    {#if dropdownOpen && !moving}
+      <span class="cmd-mode-label" aria-live="polite">{modeLabel}</span>
+    {/if}
   </div>
 
   {#if dropdownOpen && !moving}
     <div class="cmd-search-dropdown" role="region" aria-label="Search results and filters">
-      <div class="cmd-search-header" role="group" aria-label="Search options">
-        <div class="cmd-mode-indicator" aria-live="polite">
-          {#if parsed.prefix}
-            <kbd class="cmd-mode-prefix-badge">{parsed.prefix}</kbd>
-          {:else if parsed.escaped}
-            <kbd class="cmd-mode-prefix-badge">\</kbd>
-          {/if}
-          <span class="cmd-mode-label">{modeLabel}</span>
-        </div>
-        <div class="cmd-search-header-actions">
-          {#if activeMode === 'content'}
+      {#if activeMode === 'content'}
+        <div class="cmd-search-header" role="group" aria-label="Search options">
+          <div class="cmd-search-header-actions">
             <button
               type="button"
               class="search-case-button"
@@ -1054,10 +1073,9 @@
               aria-pressed={replaceOpen}
               onclick={toggleReplace}
             ><Icon name="pencil" size={12} /></button>
-          {/if}
-          <kbd class="cmd-search-esc" aria-hidden="true">ESC</kbd>
+          </div>
         </div>
-      </div>
+      {/if}
 
       {#if activeMode === 'content' && replaceOpen}
         <div class="cmd-search-replace-bar" role="group" aria-label="Workspace replace">
@@ -1120,6 +1138,7 @@
                   class:active={idx === activeItemIndex}
                   disabled={cmd.disabled}
                   onpointerenter={() => { activeItemIndex = idx }}
+                  onfocus={() => { activeItemIndex = idx }}
                   onclick={() => void runCommand(cmd)}
                 >
                   <span class="cmd-palette-text">
@@ -1146,6 +1165,7 @@
                   class="cmd-palette-item"
                   class:active={idx === activeItemIndex}
                   onpointerenter={() => { activeItemIndex = idx }}
+                  onfocus={() => { activeItemIndex = idx }}
                   onclick={() => jumpToHeadingItem(heading.id)}
                 >
                   <span class="cmd-palette-text">

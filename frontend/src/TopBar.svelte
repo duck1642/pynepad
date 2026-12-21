@@ -68,17 +68,17 @@
           class="popup-menu-item"
           disabled={zoomPercent >= 200}
           onclick={() => onZoomIn?.()}
-        ><span>Zoom in</span><span class="popup-menu-mark">Ctrl++</span></button>
+        ><span>Zoom in</span><span class="popup-menu-shortcut">Ctrl++</span></button>
         <button
           class="popup-menu-item"
           disabled={zoomPercent <= 80}
           onclick={() => onZoomOut?.()}
-        ><span>Zoom out</span><span class="popup-menu-mark">Ctrl+-</span></button>
+        ><span>Zoom out</span><span class="popup-menu-shortcut">Ctrl+-</span></button>
         <button
           class="popup-menu-item"
           disabled={zoomPercent === 100}
           onclick={() => onResetZoom?.()}
-        ><span>Reset zoom ({zoomPercent}%)</span><span class="popup-menu-mark">Ctrl+0</span></button>
+        ><span>Reset zoom ({zoomPercent}%)</span><span class="popup-menu-shortcut">Ctrl+0</span></button>
       </PopupMenu>
     </details>
     <button class="menu-item" disabled title="This menu is not available yet">Navigate</button>

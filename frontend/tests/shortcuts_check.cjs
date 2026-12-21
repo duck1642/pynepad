@@ -107,7 +107,7 @@ const net = require('node:net');
     await page.keyboard.press('Control+p');
     const dropdown = page.locator('.cmd-search-dropdown');
     await dropdown.waitFor();
-    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+P');
+    assert.equal(await page.locator('.cmd-mode-label').innerText(), 'Files');
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
@@ -148,13 +148,13 @@ const net = require('node:net');
     // 4. Ctrl+Shift+F opens Content search ('?'); Ctrl+Shift+H opens Content search with Replace bar.
     await page.keyboard.press('Control+Shift+f');
     await dropdown.waitFor();
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
     await page.keyboard.press('Control+Shift+h');
     await dropdown.waitFor();
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
     await dropdown.getByLabel('Replace with', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
@@ -210,7 +210,6 @@ const net = require('node:net');
     await page.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'detached' });
 
-    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+Shift+L');
     await page.keyboard.press('Control+p');
     await page.waitForTimeout(100);
     assert.equal(await dropdown.count(), 0);
@@ -228,7 +227,6 @@ const net = require('node:net');
     assert.deepEqual(await page.evaluate(() => window.shortcutSaveCalls[1]), {});
     await page.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.cmd-search-kbd').innerText(), 'Ctrl+P');
 
     // 10. Command Palette via Ctrl+Shift+P and '>' prefix.
     await page.keyboard.press('Control+Shift+p');
@@ -264,15 +262,15 @@ const net = require('node:net');
     await page.keyboard.press('Control+p');
     await dropdown.waitFor();
     await searchInput.fill('#');
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Headings' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Headings' }).waitFor();
     await dropdown.locator('.cmd-palette-item', { hasText: 'Alpha' }).waitFor();
     await searchInput.fill(':1');
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Go to line' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Go to line' }).waitFor();
     await dropdown.locator('.cmd-palette-item', { hasText: 'Go to line 1' }).waitFor();
     await searchInput.fill('\\?foo');
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Files (literal)' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Files (literal)' }).waitFor();
     await searchInput.fill('?');
-    await dropdown.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
+    await page.locator('.cmd-mode-label', { hasText: 'Content' }).waitFor();
     await page.keyboard.press('Backspace');
     await dropdown.locator('.cmd-mode-hints').waitFor();
     await page.keyboard.press('Escape');

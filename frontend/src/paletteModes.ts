@@ -48,11 +48,12 @@ export type PaletteCommand = {
   shortcut?: string
   disabled?: boolean
   opensOverlay?: boolean
+  keepsPaletteOpen?: boolean
   run: () => void | Promise<void>
 }
 
 export function isValidPalettePrefixChar(value: string): boolean {
-  return value.length === 1 && value !== '\\' && /^[\p{P}\p{S}]$/u.test(value)
+  return value.length === 1 && value !== '\\' && value !== '\u2800' && /^[\p{P}\p{S}]$/u.test(value)
 }
 
 export function validatePalettePrefixDraft(draft: Record<PalettePrefixMode, string>): string | null {

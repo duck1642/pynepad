@@ -83,10 +83,11 @@
   }
   type TreeApi = {
     ping: () => Promise<string>
-    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; shortcuts?: Record<string, string>; palette_prefixes?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
+    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; tab_size?: number; shortcuts?: Record<string, string>; palette_prefixes?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
     set_debug: (enabled: boolean) => Promise<void>
     set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
     set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
+    set_tab_size?: (size: number) => Promise<number>
     get_zoom?: () => Promise<number>
     set_zoom?: (percent: number) => Promise<number>
     zoom_in?: () => Promise<number>
@@ -313,8 +314,12 @@
   let palettePrefixOverrides = $state<Record<string, string>>({})
   let palettePrefixesSaving = $state(false)
   let palettePrefixesMessage = $state('')
+  let palettePrefixesError = $state(false)
   let effectivePalettePrefixes = $derived(resolvePalettePrefixes(palettePrefixOverrides))
   let zoomPercent = $state(100)
+  let tabSize = $state(4)
+  let tabSizeSaving = $state(false)
+  let tabSizeMessage = $state('')
   let editorPreferenceSaving = $state<Partial<Record<keyof EditorPreferences, boolean>>>({})
   let settingsMessage = $state('')
   let loadingWorkspace = $state(false)
@@ -740,20 +745,6 @@
         }
         return
       }
-      if (matchesShortcut(event, effectiveShortcuts.content_search)) {
-        if (!modalOpen && !moving && !tabsLocked) {
-          event.preventDefault()
-          handleOpenSearch('content')
-        }
-        return
-      }
-      if (matchesShortcut(event, effectiveShortcuts.content_replace)) {
-        if (!modalOpen && !moving && !tabsLocked) {
-          event.preventDefault()
-          handleOpenSearch('content', { replace: true })
-        }
-        return
-      }
       if (matchesShortcut(event, effectiveShortcuts.toggle_files_panel)) {
         if (!event.repeat && !modalOpen) {
           event.preventDefault()
@@ -858,6 +849,7 @@
       shortcutOverrides = settings.shortcuts ?? {}
       palettePrefixOverrides = settings.palette_prefixes ?? {}
       zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
+      tabSize = typeof settings.tab_size === 'number' ? settings.tab_size : 4
       editorPreferencesLoaded = true
       workspacesLoaded = true
     }
@@ -891,6 +883,27 @@
     } catch (error) { console.error(error) }
   }
 
+  async function updateTabSize(nextSize: number) {
+    const clamped = Math.max(2, Math.min(8, Math.round(nextSize)))
+    const api = window.pywebview?.api
+    if (!api?.set_tab_size) {
+      tabSize = clamped
+      return
+    }
+    if (tabSizeSaving) return
+    tabSizeSaving = true
+    tabSizeMessage = ''
+    try {
+      const saved = await api.set_tab_size(clamped)
+      tabSize = typeof saved === 'number' ? saved : clamped
+    } catch (error) {
+      tabSizeMessage = 'Could not save tab size.'
+      console.error(error)
+    } finally {
+      tabSizeSaving = false
+    }
+  }
+
   async function updateShortcuts(nextOverrides: Record<string, string>) {
     const api = window.pywebview?.api
     if (!api?.set_shortcuts || shortcutsSaving) return
@@ -913,11 +926,14 @@
     if (!api?.set_palette_prefixes || palettePrefixesSaving) return
     palettePrefixesSaving = true
     palettePrefixesMessage = ''
+    palettePrefixesError = false
     try {
       const saved = await api.set_palette_prefixes(nextOverrides)
       palettePrefixOverrides = saved ?? nextOverrides
       palettePrefixesMessage = 'Search prefixes saved.'
+      palettePrefixesError = false
     } catch (error) {
+      palettePrefixesError = true
       palettePrefixesMessage = error instanceof Error && error.message ? error.message : 'Could not save search prefixes.'
       console.error(error)
     } finally {
@@ -2161,7 +2177,7 @@
       category: 'Search',
       shortcut: effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : '',
       disabled: !workspaceId || moving || tabsLocked,
-      opensOverlay: true,
+      keepsPaletteOpen: true,
       run: () => handleOpenSearch('name'),
     },
     {
@@ -2170,7 +2186,7 @@
       category: 'Search',
       shortcut: effectiveShortcuts.content_search ? formatShortcutDisplay(effectiveShortcuts.content_search) : '',
       disabled: !workspaceId || moving || tabsLocked,
-      opensOverlay: true,
+      keepsPaletteOpen: true,
       run: () => handleOpenSearch('content'),
     },
     {
@@ -2179,7 +2195,7 @@
       category: 'Search',
       shortcut: effectiveShortcuts.content_replace ? formatShortcutDisplay(effectiveShortcuts.content_replace) : '',
       disabled: !workspaceId || moving || tabsLocked,
-      opensOverlay: true,
+      keepsPaletteOpen: true,
       run: () => handleOpenSearch('content', { replace: true }),
     },
     {
@@ -3099,7 +3115,6 @@
       <button class="activity-button" class:active={filePanelOpen} onclick={() => filePanelOpen = true} aria-label="Files" aria-pressed={filePanelOpen} title="Files"><Icon name="folder" /></button>
       <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title={effectiveShortcuts.search ? `Search (${formatShortcutDisplay(effectiveShortcuts.search)})` : 'Search'}><Icon name="search" size={18} /></button>
       <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
-      <button type="button" class="activity-button" onclick={handleOpenCommandPalette} aria-label="Command palette" title={effectiveShortcuts.command_palette ? `Command palette (${formatShortcutDisplay(effectiveShortcuts.command_palette)})` : 'Command palette'}><Icon name="terminal" /></button>
       <div class="activity-spacer"></div>
       <details bind:open={settingsOpen} class="settings-menu">
         <summary class="activity-button" aria-label="Settings" title={effectiveShortcuts.open_settings ? `Settings (${formatShortcutDisplay(effectiveShortcuts.open_settings)})` : 'Settings'}><Icon name="settings" /></summary>
@@ -3250,6 +3265,7 @@
                   {editorPreferences}
                   showLineNumbers={editorViewSettings.markdown.lineNumbers}
                   wordWrap={editorViewSettings.markdown.wordWrap}
+                  {tabSize}
                   readSurface={appearance.surface_mode}
                   onSetReadSurface={(surface) => setAppearance({ surface_mode: surface })}
                   pageWidth={appearance.page_width}
@@ -3280,6 +3296,7 @@
                   {editorPreferences}
                   showLineNumbers={editorViewSettings.text.lineNumbers}
                   wordWrap={editorViewSettings.text.wordWrap}
+                  {tabSize}
                   {canGoBack}
                   {canGoForward}
                   onNavigateBack={navigateBack}
@@ -3465,6 +3482,9 @@
           {appearanceSaving}
           {editorPreferences}
           {editorPreferencesLoaded}
+          {tabSize}
+          {tabSizeSaving}
+          {tabSizeMessage}
           {debugEnabled}
           {debugSaving}
           {debugMessage}
@@ -3474,6 +3494,7 @@
           {palettePrefixOverrides}
           {palettePrefixesSaving}
           {palettePrefixesMessage}
+          {palettePrefixesError}
           {editorPreferenceSaving}
           {settingsMessage}
           bind:creationFolderInput
@@ -3496,6 +3517,7 @@
           connectionMessage={message}
           onSetAppearance={setAppearance}
           onSetEditorPreference={setEditorPreference}
+          onSetTabSize={updateTabSize}
           onSaveCreationFolder={saveCreationFolder}
           onSetDefaultNoteMode={setDefaultNoteMode}
           onSetDeletionMode={setDeletionMode}

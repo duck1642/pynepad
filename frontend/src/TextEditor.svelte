@@ -12,6 +12,7 @@
     lineNumbersExtension,
     replaceEditorDocument,
     resolveLanguageByFilename,
+    tabSizeExtension,
     wordWrapExtension,
     type DocumentLoadReason,
   } from './editorCore'
@@ -39,6 +40,7 @@
     editorPreferences,
     showLineNumbers = true,
     wordWrap = false,
+    tabSize = 4,
     canGoBack = false,
     canGoForward = false,
     onNavigateBack,
@@ -58,6 +60,7 @@
     editorPreferences: EditorPreferences
     showLineNumbers?: boolean
     wordWrap?: boolean
+    tabSize?: number
     canGoBack?: boolean
     canGoForward?: boolean
     onNavigateBack?: () => void
@@ -75,6 +78,7 @@
   const readOnlyCompartment = new Compartment()
   const lineNumbersCompartment = new Compartment()
   const wordWrapCompartment = new Compartment()
+  const tabSizeCompartment = new Compartment()
   const languageCompartment = new Compartment()
   const foldGutterCompartment = new Compartment()
 
@@ -158,6 +162,13 @@
     currentView.dispatch({ effects: wordWrapCompartment.reconfigure(wordWrapExtension(enabled)) })
   })
 
+  $effect(() => {
+    const size = tabSize
+    const currentView = view
+    if (!currentView) return
+    currentView.dispatch({ effects: tabSizeCompartment.reconfigure(tabSizeExtension(size)) })
+  })
+
   function syncLanguage(desc: ReturnType<typeof resolveLanguageByFilename>, initialMount = false) {
     const currentView = view
     if (!currentView) return
@@ -198,6 +209,7 @@
       foldGutterCompartment.of(foldGutterExtension(languageDesc !== null)),
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
+      tabSizeCompartment.of(tabSizeExtension(tabSize)),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
       EditorView.updateListener.of((update) => {

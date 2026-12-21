@@ -1,17 +1,18 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, foldNodeProp, syntaxTree } from '@codemirror/language'
-import { EditorSelection, EditorState, RangeSetBuilder, StateField, type Extension, type RangeSet } from '@codemirror/state'
-import { EditorView, gutterLineClass, GutterMarker } from '@codemirror/view'
+import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateField, type Extension } from '@codemirror/state'
+import { Decoration, EditorView, gutterLineClass, GutterMarker } from '@codemirror/view'
 import { classHighlighter, highlightTree } from '@lezer/highlight'
 import {
   createBaseEditorExtensions,
   lineNumbersExtension,
   resolveCodeLanguage,
+  tabSizeExtension,
   wordWrapExtension,
 } from './editorCore'
-import { parseFrontmatter } from './frontmatter'
+import { findFrontmatterBounds } from './frontmatter'
 
-export { lineNumbersExtension, wordWrapExtension }
+export { lineNumbersExtension, tabSizeExtension, wordWrapExtension }
 
 type MarkerPositions = { opening: number; closing: number }
 
@@ -145,14 +146,57 @@ const HEADING_NODE_LEVELS: Record<string, 1 | 2 | 3> = {
   ATXHeading3: 3,
 }
 
-function buildHeadingGutterClasses(state: EditorState): RangeSet<GutterMarker> {
+const yamlLine = Decoration.line({ class: 'cm-yaml-line' })
+const listLine = Decoration.line({ class: 'cm-list-item' })
+const listIndent = Decoration.mark({ class: 'cm-list-indent' })
+
+function buildMarkdownLineStyles(state: EditorState) {
   const builder = new RangeSetBuilder<GutterMarker>()
   const tree = syntaxTree(state)
-  const fm = parseFrontmatter(state.doc.toString())
+  // A closing YAML fence can make the Markdown highlighter style the entire
+  // mapping as a Setext heading. Scope the typography reset to bounded YAML.
+  const fm = findFrontmatterBounds(state.doc.toString())
+  const styles = new RangeSetBuilder<Decoration>()
+  if (fm) {
+    const last = state.doc.lineAt(fm.closeFrom).number
+    for (let n = 1; n <= last; n++) {
+      const { from } = state.doc.line(n)
+      styles.add(from, from, yamlLine)
+    }
+  }
   let lastLineFrom = -1
   tree.iterate({
     enter(node) {
-      if (fm.kind !== 'none' && node.to <= fm.blockTo) return false
+      if (fm && node.to <= fm.blockTo) return false
+      if (node.name === 'ListMark') {
+        const line = state.doc.lineAt(node.from)
+        const prefix = line.text.slice(0, node.from - line.from)
+        if (!/^[ \t]*$/.test(prefix)) return
+        styles.add(line.from, line.from, listLine)
+        if (!prefix) return
+        const indent = countColumn(prefix, state.tabSize)
+        const columns = new Set<number>()
+        // Only draw actual ancestor list levels, including ordered and task items.
+        for (let parent = node.node.parent?.parent; parent; parent = parent.parent) {
+          if (parent.name !== 'ListItem') continue
+          const marker = parent.getChild('ListMark')
+          if (!marker) continue
+          const start = state.doc.lineAt(marker.from)
+          const column = countColumn(start.text, state.tabSize, marker.from - start.from)
+          if (column < indent) columns.add(column)
+        }
+        if (columns.size) {
+          const guides = [...columns].map(column =>
+            `linear-gradient(var(--guide), var(--guide)) ${column + 0.5}ch 0 / 1px 100% no-repeat`,
+          )
+          styles.add(line.from, line.from, Decoration.line({
+            class: 'cm-list-guide',
+            attributes: { style: `--list-guides: ${guides.join(',')}` },
+          }))
+        }
+        styles.add(line.from, node.from, listIndent)
+        return
+      }
       const level = HEADING_NODE_LEVELS[node.name]
       if (!level) return
       const firstLine = state.doc.lineAt(node.from).number
@@ -166,16 +210,19 @@ function buildHeadingGutterClasses(state: EditorState): RangeSet<GutterMarker> {
       return false
     },
   })
-  return builder.finish()
+  return { gutter: builder.finish(), styles: styles.finish() }
 }
 
-const markdownHeadingGutterClass = StateField.define<RangeSet<GutterMarker>>({
-  create: (state) => buildHeadingGutterClasses(state),
+const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({
+  create: buildMarkdownLineStyles,
   update(value, tr) {
-    if (!tr.docChanged && syntaxTree(tr.startState) === syntaxTree(tr.state)) return value
-    return buildHeadingGutterClasses(tr.state)
+    if (!tr.docChanged && tr.startState.tabSize === tr.state.tabSize && syntaxTree(tr.startState) === syntaxTree(tr.state)) return value
+    return buildMarkdownLineStyles(tr.state)
   },
-  provide: (field) => gutterLineClass.from(field),
+  provide: (field) => [
+    gutterLineClass.from(field, value => value.gutter),
+    EditorView.decorations.from(field, value => value.styles),
+  ],
 })
 
 export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] {
@@ -183,7 +230,7 @@ export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] 
     [
       // Keep structural folding while treating ordinary multiline paragraphs as text.
       markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: { props: [foldNodeProp.add({ Paragraph: () => null })] } }),
-      markdownHeadingGutterClass,
+      markdownLineStyles,
       ...extra,
     ],
     markdownShortcuts,

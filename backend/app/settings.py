@@ -11,6 +11,9 @@ ZOOM_MIN = 80
 ZOOM_MAX = 200
 ZOOM_STEP = 10
 ZOOM_DEFAULT = 100
+TAB_SIZE_MIN = 2
+TAB_SIZE_MAX = 8
+TAB_SIZE_DEFAULT = 4
 DEFAULT_BLOCKED_EXTENSIONS = (
     ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".msc", ".msi", ".msp", ".scr", ".hta", ".cpl",
@@ -58,8 +61,15 @@ def validate_palette_prefixes(prefixes: object) -> None:
             raise ValueError(f"Unknown palette prefix mode: {mode}")
         if not isinstance(value, str) or len(value) != 1:
             raise ValueError(f"Prefix for {mode} must be a single punctuation or symbol character")
-        if value == "\\" or value.isspace() or value.isalnum() or unicodedata.category(value)[0] not in ("P", "S"):
-            raise ValueError(f"Prefix for {mode} must be a visible punctuation or symbol character (not '\\')")
+        if (
+            value == "\\"
+            or value == "\u2800"
+            or ord(value) > 0xFFFF
+            or value.isspace()
+            or value.isalnum()
+            or unicodedata.category(value)[0] not in ("P", "S")
+        ):
+            raise ValueError(f"Prefix for {mode} must be a visible BMP punctuation or symbol character (not '\\')")
         effective[mode] = value
     seen: dict[str, str] = {}
     for mode, char in effective.items():
@@ -79,6 +89,7 @@ def default_settings() -> dict[str, object]:
         "shortcuts": {},
         "palette_prefixes": {},
         "zoom": ZOOM_DEFAULT,
+        "tab_size": TAB_SIZE_DEFAULT,
     }
 
 
@@ -140,6 +151,10 @@ def validate_settings(settings: dict[str, object]) -> None:
     if type(zoom) is not int or not ZOOM_MIN <= zoom <= ZOOM_MAX:
         raise ValueError(f"zoom must be an integer between {ZOOM_MIN} and {ZOOM_MAX}")
 
+    tab_size = settings["tab_size"]
+    if type(tab_size) is not int or not TAB_SIZE_MIN <= tab_size <= TAB_SIZE_MAX:
+        raise ValueError(f"tab_size must be an integer between {TAB_SIZE_MIN} and {TAB_SIZE_MAX}")
+
 
 def create_settings(path: Path) -> None:
     """Create default settings if the file does not already exist."""
@@ -198,5 +213,7 @@ def load_settings(path: Path) -> dict[str, object]:
         data["palette_prefixes"] = {}
     if "zoom" not in data:
         data["zoom"] = ZOOM_DEFAULT
+    if "tab_size" not in data:
+        data["tab_size"] = TAB_SIZE_DEFAULT
     validate_settings(data)
     return data

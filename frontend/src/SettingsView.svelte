@@ -49,6 +49,9 @@
     appearanceSaving,
     editorPreferences,
     editorPreferencesLoaded,
+    tabSize = 4,
+    tabSizeSaving = false,
+    tabSizeMessage = '',
     debugEnabled,
     debugSaving,
     debugMessage,
@@ -58,6 +61,7 @@
     palettePrefixOverrides = {},
     palettePrefixesSaving = false,
     palettePrefixesMessage = '',
+    palettePrefixesError = false,
     editorPreferenceSaving,
     settingsMessage,
     creationFolderInput = $bindable(),
@@ -80,6 +84,7 @@
     connectionMessage,
     onSetAppearance,
     onSetEditorPreference,
+    onSetTabSize,
     onSaveCreationFolder,
     onSetDefaultNoteMode,
     onSetDeletionMode,
@@ -101,6 +106,9 @@
     appearanceSaving: boolean
     editorPreferences: EditorPreferences
     editorPreferencesLoaded: boolean
+    tabSize?: number
+    tabSizeSaving?: boolean
+    tabSizeMessage?: string
     debugEnabled: boolean
     debugSaving: boolean
     debugMessage: string
@@ -110,6 +118,7 @@
     palettePrefixOverrides?: Record<string, string>
     palettePrefixesSaving?: boolean
     palettePrefixesMessage?: string
+    palettePrefixesError?: boolean
     editorPreferenceSaving: Partial<Record<keyof EditorPreferences, boolean>>
     settingsMessage: string
     creationFolderInput: string
@@ -132,6 +141,7 @@
     connectionMessage: string
     onSetAppearance: (patch: AppearancePatch) => void | Promise<void>
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
+    onSetTabSize?: (size: number) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSetDeletionMode?: (mode: SupportedDeletionMode) => void | Promise<void>
@@ -432,7 +442,8 @@
   let showAutosave = $derived(matches('autosave', 'save changes automatically', 'editor'))
   let showAutoReload = $derived(matches('auto-reload', 'reload notes', 'disk version', 'editor'))
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
-  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice))
+  let showTabSize = $derived(matches('tab size', 'indent', 'spaces', 'tab', 'editor'))
+  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showTabSize))
 
   let recordingShortcutId = $state<ShortcutActionId | null>(null)
   let shortcutConflict = $state('')
@@ -541,9 +552,23 @@
   })
   let showSearchPrefixesGroup = $derived((searching || scope === 'application') && visiblePrefixModes.length > 0)
 
-  function updatePrefixDraft(mode: PalettePrefixMode, value: string) {
-    const chars = Array.from(value)
+  let duplicatePrefixChars = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const mode of PALETTE_PREFIX_MODES) {
+      const value = prefixDraft[mode] ?? ''
+      if (value) counts.set(value, (counts.get(value) ?? 0) + 1)
+    }
+    const dups = new Set<string>()
+    for (const [ch, count] of counts) {
+      if (count > 1) dups.add(ch)
+    }
+    return dups
+  })
+
+  function updatePrefixDraft(mode: PalettePrefixMode, input: HTMLInputElement) {
+    const chars = Array.from(input.value)
     const next = chars.length > 0 ? chars[chars.length - 1] : ''
+    if (input.value !== next) input.value = next
     prefixDraft = { ...prefixDraft, [mode]: next }
   }
 
@@ -560,6 +585,10 @@
 
   function resetAllPrefixes() {
     if (palettePrefixesSaving || (!hasSavedPrefixOverrides && !hasPrefixDraftChanges)) return
+    if (!hasSavedPrefixOverrides) {
+      prefixDraft = { ...DEFAULT_PALETTE_PREFIXES }
+      return
+    }
     void onSetPalettePrefixes?.({})
   }
 
@@ -584,7 +613,7 @@
       { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
-      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },
       { id: 'file-access', label: 'File access', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
@@ -1490,6 +1519,34 @@
                 </div>
               </label>
             {/if}
+            {#if showTabSize}
+              <div class="setting-row" class:is-modified={tabSize !== 4}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Tab size</span></div>
+                  <span class="setting-desc">Number of spaces inserted when pressing Tab.</span>
+                  {#if tabSizeMessage}
+                    <span class="setting-feedback setting-feedback-error" role="alert">{tabSizeMessage}</span>
+                  {/if}
+                </div>
+                <div class="setting-control">
+                  <div class="font-size-stepper" role="group" aria-label="Tab size">
+                    <button
+                      type="button"
+                      aria-label="Decrease tab size"
+                      disabled={!editorPreferencesLoaded || tabSizeSaving || tabSize <= 2}
+                      onclick={() => onSetTabSize?.(tabSize - 1)}
+                    >-</button>
+                    <span>{tabSize}</span>
+                    <button
+                      type="button"
+                      aria-label="Increase tab size"
+                      disabled={!editorPreferencesLoaded || tabSizeSaving || tabSize >= 8}
+                      onclick={() => onSetTabSize?.(tabSize + 1)}
+                    >+</button>
+                  </div>
+                </div>
+              </div>
+            {/if}
           </div>
         </section>
       {/if}
@@ -1560,12 +1617,12 @@
             {#if prefixValidationError}
               <p class="setting-feedback setting-feedback-error shortcut-feedback" role="alert">{prefixValidationError}</p>
             {:else if palettePrefixesMessage}
-              <p class="setting-feedback shortcut-feedback" role="status">{palettePrefixesMessage}</p>
+              <p class="setting-feedback shortcut-feedback" class:setting-feedback-error={palettePrefixesError} role={palettePrefixesError ? 'alert' : 'status'}>{palettePrefixesMessage}</p>
             {/if}
             {#each visiblePrefixModes as def (def.id)}
               {@const draftChar = prefixDraft[def.id] ?? ''}
               {@const modified = effectivePalettePrefixes[def.id] !== def.defaultPrefix || draftChar !== def.defaultPrefix}
-              {@const rowInvalid = !isValidPalettePrefixChar(draftChar)}
+              {@const rowInvalid = !isValidPalettePrefixChar(draftChar) || duplicatePrefixChars.has(draftChar)}
               {@const exampleText = `${draftChar || def.defaultPrefix}${def.example.slice(1)}`}
               <div class="setting-row" class:is-modified={modified}>
                 <div class="setting-info">
@@ -1578,14 +1635,13 @@
                     type="text"
                     class="setting-input prefix-char-input"
                     class:is-invalid={rowInvalid}
-                    maxlength="1"
                     autocomplete="off"
                     spellcheck="false"
                     aria-label={`${def.label} prefix`}
                     aria-invalid={rowInvalid ? 'true' : undefined}
                     disabled={palettePrefixesSaving}
                     value={draftChar}
-                    oninput={(event) => updatePrefixDraft(def.id, event.currentTarget.value)}
+                    oninput={(event) => updatePrefixDraft(def.id, event.currentTarget)}
                     onkeydown={(event) => {
                       if (event.key === 'Enter' && !prefixValidationError && hasPrefixDraftChanges) {
                         event.preventDefault()

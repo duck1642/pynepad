@@ -241,6 +241,83 @@ const net = require('node:net');
     await page.keyboard.press('Control+z');
     assert.ok(!(await betaEditor.innerText()).includes('DRAFT '), 'Expected Ctrl+Z to undo edits after pane transfer');
 
+    // 6b. Forward selection in Live mode survives Left -> Right transfer without autosaving.
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowRight'); // after '#'
+    await page.keyboard.press('ArrowRight'); // after ' '
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight'); // select "Beta"
+    await page.locator('.document-tabs[data-pane="left"] .document-tab-select', { hasText: 'beta.md' }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Move to right pane', exact: true }).click();
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'beta.md' }).waitFor();
+    await page.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="beta.md"] .cm-content');
+      if (content instanceof HTMLElement) content.focus();
+    });
+    await page.keyboard.type('FWD');
+    assert.ok((await betaEditor.innerText()).includes('# FWD Heading'), 'Expected forward selection replaced cleanly after transfer');
+    await page.keyboard.press('Control+z');
+    assert.ok((await betaEditor.innerText()).includes('# Beta Heading'), 'Expected undo after forward selection replace');
+
+    // 6c. Backward selection in Source mode survives Right -> Left transfer.
+    await page.locator('.note-panel[data-note-path="beta.md"]').getByRole('button', { name: 'Source', exact: true }).click();
+    await page.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="beta.md"] .cm-content');
+      if (content instanceof HTMLElement) content.focus();
+    });
+    await page.keyboard.press('Control+Home');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight'); // after "# Beta"
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft'); // backward select "Beta"
+    const betaRightTab = page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'beta.md' });
+    await betaRightTab.focus();
+    await betaRightTab.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Move to left pane', exact: true }).click();
+    await page.locator('.document-tabs[data-pane="left"] .document-tab-select', { hasText: 'beta.md' }).waitFor();
+    await page.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="beta.md"] .cm-content');
+      if (content instanceof HTMLElement) content.focus();
+    });
+    await page.keyboard.type('BWD');
+    assert.ok((await betaEditor.innerText()).includes('# BWD Heading'), 'Expected backward selection replaced cleanly in Source mode after transfer');
+    await page.keyboard.press('Control+z');
+    assert.ok((await betaEditor.innerText()).includes('# Beta Heading'), 'Expected undo after backward selection replace');
+    await page.locator('.note-panel[data-note-path="beta.md"]').getByRole('button', { name: 'Live', exact: true }).click();
+
+    // 6d. Conscious mouse click after pane transfer places caret at clicked position (does not snap back).
+    await page.locator('.document-tabs[data-pane="left"] .document-tab-select', { hasText: 'beta.md' }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Move to right pane', exact: true }).click();
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'beta.md' }).waitFor();
+    const headingLine = page.locator('.note-panel[data-note-path="beta.md"] .cm-line').first();
+    const headingBox = await headingLine.boundingBox();
+    assert.ok(headingBox, 'Expected heading line visible');
+    await page.mouse.click(headingBox.x + headingBox.width - 10, headingBox.y + headingBox.height / 2);
+    await page.keyboard.type('Z');
+    assert.ok((await betaEditor.innerText()).includes('# Beta HeadingZ'), 'Expected conscious mouse click to move caret to end of line');
+    await page.keyboard.press('Control+z');
+    assert.equal((await page.evaluate(() => window.saveCalls)).length, 0);
+
+    // 6e. TextEditor (helper.py) dirty edit & caret survive Right -> Left transfer without saving.
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'helper.py' }).click();
+    const helperEditor = page.locator('.text-editor-panel[data-note-path="helper.py"] .cm-content');
+    await helperEditor.click();
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.type('# ');
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'helper.py' }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Move to left pane', exact: true }).click();
+    await page.locator('.document-tabs[data-pane="left"] .document-tab-select', { hasText: 'helper.py' }).waitFor();
+    await page.evaluate(() => {
+      const content = document.querySelector('.text-editor-panel[data-note-path="helper.py"] .cm-content');
+      if (content instanceof HTMLElement) content.focus();
+    });
+    await page.keyboard.type('ok');
+    assert.ok((await helperEditor.innerText()).includes('# okdef greet'), 'Expected TextEditor cursor preserved across pane transfer');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    assert.equal((await page.evaluate(() => window.saveCalls)).length, 0);
+    // Move helper.py back to right pane so step 7 finds it there.
+    await page.locator('.document-tabs[data-pane="left"] .document-tab-select', { hasText: 'helper.py' }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Move to right pane', exact: true }).click();
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'helper.py' }).waitFor();
+
     // 7. Close split view merges tabs into single pane.
     await page.locator('.document-tabs[data-pane="right"] .document-tab-select', { hasText: 'helper.py' }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Close split view', exact: true }).click();

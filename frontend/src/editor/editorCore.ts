@@ -12,7 +12,7 @@ import {
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import {
   drawSelection,
   dropCursor,
@@ -438,6 +438,51 @@ export function tabSizeExtension(size: number): Extension {
   return [EditorState.tabSize.of(safeSize), indentUnit.of(' '.repeat(safeSize))]
 }
 
+function preserveSelectionOnFocus(): Extension {
+  return ViewPlugin.fromClass(class {
+    private pointerDownInContent = false
+
+    private readonly onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && this.view.contentDOM.contains(event.target)) {
+        this.pointerDownInContent = true
+      }
+    }
+
+    private readonly onPointerEnd = () => {
+      queueMicrotask(() => {
+        this.pointerDownInContent = false
+      })
+    }
+
+    private readonly onFocus = () => {
+      if (this.pointerDownInContent) return
+      // Non-pointer focus (e.g. programmatic content.focus() or keyboard focus after
+      // a blurred Live Preview decoration rebuild) can find a stale browser DOMSelection
+      // reset to offset 0. Re-assert CodeMirror's authoritative selection synchronously
+      // without touching scrollTop or recording history.
+      this.view.dispatch({
+        selection: this.view.state.selection,
+        scrollIntoView: false,
+        annotations: Transaction.addToHistory.of(false),
+      })
+    }
+
+    constructor(readonly view: EditorView) {
+      view.contentDOM.addEventListener('pointerdown', this.onPointerDown, { capture: true })
+      view.contentDOM.addEventListener('focus', this.onFocus, { capture: true })
+      window.addEventListener('pointerup', this.onPointerEnd, { capture: true })
+      window.addEventListener('pointercancel', this.onPointerEnd, { capture: true })
+    }
+
+    destroy() {
+      this.view.contentDOM.removeEventListener('pointerdown', this.onPointerDown, { capture: true })
+      this.view.contentDOM.removeEventListener('focus', this.onFocus, { capture: true })
+      window.removeEventListener('pointerup', this.onPointerEnd, { capture: true })
+      window.removeEventListener('pointercancel', this.onPointerEnd, { capture: true })
+    }
+  })
+}
+
 export function createBaseEditorExtensions(
   extra: Extension[],
   extraKeymap: readonly KeyBinding[] = [],
@@ -459,6 +504,7 @@ export function createBaseEditorExtensions(
     syntaxHighlighting(acornHighlightStyle),
     acornEditorTheme,
     typographySyncExtension(),
+    preserveSelectionOnFocus(),
     keymap.of([
       indentWithTab,
       ...extraKeymap,

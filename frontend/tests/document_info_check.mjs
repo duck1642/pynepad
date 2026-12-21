@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
-import { documentCounts, editorCursor } from '../src/documentInfo.ts'
+import { documentCounts, editorCursor } from '../src/editor/documentInfo.ts'
 
 assert.deepEqual(documentCounts(''), { characters: 0, lines: 1, lineEnding: null })
 assert.deepEqual(documentCounts('😀a\r\nb\n'), { characters: 6, lines: 3, lineEnding: 'Mixed' })

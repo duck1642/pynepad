@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { markdownLinkRanges } from '../src/markdownLinkRanges.ts'
+import { markdownLinkRanges } from '../src/editor/markdownLinkRanges.ts'
 
 const source = `😀 [link](a(b).md "Title") ![alt](<image file.png>)
 [![nested](pic.png)](target.md#section)

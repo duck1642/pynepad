@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte'
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
-  import type { DocumentKind, EditorViewSettings } from './sharedTypes'
+  import type { DocumentKind, EditorViewSettings } from '../sharedTypes'
 
   let {
     filePanelOpen,

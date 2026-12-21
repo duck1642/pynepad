@@ -20,7 +20,7 @@
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import PanelResizeHandle from './PanelResizeHandle.svelte'
-  import { isKnownExternalFile, isMarkdownPath } from './fileActions'
+  import { isKnownExternalFile, isMarkdownPath } from '../app/fileActions'
   import type { FileIconId } from './fileIcons'
 
   type TreeRow =

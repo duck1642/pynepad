@@ -1,5 +1,5 @@
 import type { EditorState } from '@codemirror/state'
-import type { DocumentInfo } from './sharedTypes'
+import type { DocumentInfo } from '../sharedTypes'
 
 // Count Unicode code points, including the actual line-ending characters on disk.
 export function documentCounts(text: string): Pick<DocumentInfo, 'characters' | 'lines' | 'lineEnding'> {

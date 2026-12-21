@@ -165,7 +165,7 @@ const net = require('node:net');
     assert.ok(Math.abs(arrow.x - fileIcon.x) < 1, 'Folder arrow and file icon should align');
     assert.ok(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--file-icon-pdf').trim()));
     const colors = await page.evaluate(async () => {
-      const { setFileIconColors } = await import('/src/fileIconColors.ts');
+      const { setFileIconColors } = await import('/src/components/fileIconColors.ts');
       const root = document.documentElement;
       root.style.setProperty('--bg-panel', '#211f1b'); setFileIconColors(root);
       const dark = root.style.getPropertyValue('--file-icon-pdf');

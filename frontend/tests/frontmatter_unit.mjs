@@ -3,7 +3,7 @@ import {
   parseFrontmatter,
   parseFrontmatterInlineSegments,
   parseFrontmatterLink,
-} from '../src/frontmatter.ts'
+} from '../src/editor/frontmatter.ts'
 
 // 1. Valid YAML frontmatter with scalars, flow list, block list, links, and dates
 {

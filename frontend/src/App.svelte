@@ -1,206 +1,48 @@
 <script module lang="ts">
   import type {
-    AppearanceFonts,
-    AppearanceFontSizes,
-    AppearanceFontWeights,
-    AppearancePatch,
-    AppearanceView,
-    ContentSearchCaseMode,
-    ContentSearchResponse,
-    DeletionMode,
-    DocumentKind,
-    DocumentInfo,
-    EditorLocation,
-    EditorPreferences,
-    EditorStatus,
-    EditorViewSettings,
-    FlatOutlineHeading,
-    IndexStatus,
-    LinkResult,
-    LinkUpdateScope,
-    LoadedFileSnapshot,
-    MarkdownAppearance,
-    MetadataFacetsResult,
-    MetadataQueryResult,
-    NoteMode,
-    PageWidthPreset,
-    RecoveryDraft,
-    ReplaceApplyResponse,
-    ReplacePreviewResponse,
-    ReplaceTarget,
-    SearchSnapshot,
-    SupportedDeletionMode,
-    SurfaceMode,
-    TextFileReadResult,
-    ThemeId,
-    ThemeOverrides,
-  } from './sharedTypes'
-  import type { WorkspaceSession } from './sessionLayout'
-
-  import type { DirectorySnapshot, SortMode, TreeContextTarget } from './FileTreePanel.svelte'
-  import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './shortcuts'
-  import { resolvePalettePrefixes, type PaletteCommand } from './paletteModes'
-
-  type TreeSnapshot = {
-    workspace_id: string; revision: number; directories: DirectorySnapshot[]
-    watcher_error: string | null
-  }
-  type NoteSnapshot = LoadedFileSnapshot
-  type DocumentTab = { key: string; path: string; kind: DocumentKind }
-  type DocumentEditorHandle = {
-    save: (expected?: string) => Promise<boolean>
-    prepareClose: () => Promise<boolean>
-    waitForLoad: () => Promise<void>
-    waitForSave: () => Promise<boolean>
-    resumeAfterFailedClose: () => void
-    scheduleExternalCheck: () => void
-    checkExternalNow: () => Promise<void>
-    hasUnsavedWork: () => boolean
-    getDirtySnapshot?: () => SearchSnapshot | null
-    closeStatus: () => EditorStatus
-    discardForClose: () => Promise<boolean>
-    relocatePath: (newPath: string) => void
-    reloadAfterMove: (expectedContent?: string) => Promise<void>
-    jumpToHeading?: (id: string) => void
-    navigateToFragment?: (fragment: string) => Promise<void>
-    navigateToLocation?: (line: number, column: number) => Promise<void>
-    toggleReadMode?: () => void
-    toggleSourceLiveMode?: () => void
-  }
-  type WorkspaceAppearance = {
-    theme: string
-    surface_mode: string
-    page_width?: string
-    fonts?: Partial<AppearanceFonts>
-    font_sizes?: Partial<AppearanceFontSizes>
-    font_weights?: Partial<AppearanceFontWeights>
-    theme_overrides?: ThemeOverrides
-    markdown?: Partial<MarkdownAppearance>
-    file_icons: { set: string; extensions: Record<string, string> }
-  }
-  type AppearanceState = AppearanceView & {
-    file_icons: WorkspaceAppearance['file_icons']
-  }
-  type TreeApi = {
-    ping: () => Promise<string>
-    get_settings: () => Promise<{ workspaces: string[]; blocked_extensions: string[]; debug?: boolean; zoom?: number; tab_size?: number; shortcuts?: Record<string, string>; palette_prefixes?: Record<string, string>; editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean } }>
-    set_debug: (enabled: boolean) => Promise<void>
-    set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
-    set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
-    set_tab_size?: (size: number) => Promise<number>
-    get_zoom?: () => Promise<number>
-    set_zoom?: (percent: number) => Promise<number>
-    zoom_in?: () => Promise<number>
-    zoom_out?: () => Promise<number>
-    reset_zoom?: () => Promise<number>
-    choose_workspace_directory: () => Promise<string | null>
-    add_workspace: (path: string) => Promise<string[]>
-    remove_workspace: (path: string) => Promise<string[]>
-    relocate_workspace: (oldPath: string, newPath: string) => Promise<string[]>
-    set_editor_preference: (name: string, value: boolean) => Promise<void>
-    get_workspace_settings: (path: string) => Promise<{ automatic_link_update: boolean; link_update_scope?: LinkUpdateScope; appearance: WorkspaceAppearance; new_notes_folder: string; default_note_mode: NoteMode; deletion_mode?: DeletionMode }>
-    set_new_items_folder: (id: string, folder: string) => Promise<void>
-    set_default_note_mode: (id: string, mode: NoteMode) => Promise<void>
-    set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
-    set_automatic_link_update?: (id: string, enabled: boolean) => Promise<void>
-    set_link_update_scope?: (id: string, scope: LinkUpdateScope) => Promise<void>
-    delete_entry?: (id: string, path: string, expectedMode: SupportedDeletionMode) => Promise<{ path: string; is_directory: boolean; mode: string; warning: string | null }>
-    search_workspace: (id: string, query: string) => Promise<{ items: { path: string; is_directory: boolean }[]; truncated: boolean; error: string | null }>
-    search_workspace_content?: (
-      id: string,
-      query: string,
-      caseMode?: ContentSearchCaseMode,
-      pathFilter?: string | null,
-      extensions?: string[] | null,
-      limit?: number,
-      snapshots?: SearchSnapshot[],
-      regex?: boolean,
-    ) => Promise<ContentSearchResponse>
-    cancel_workspace_content_search?: (id: string) => Promise<void>
-    preview_workspace_replace?: (
-      id: string,
-      query: string,
-      replacement: string,
-      caseMode?: ContentSearchCaseMode,
-      pathFilter?: string | null,
-      extensions?: string[] | null,
-      regex?: boolean,
-      dirtyPaths?: string[],
-    ) => Promise<ReplacePreviewResponse>
-    apply_workspace_replace?: (
-      id: string,
-      query: string,
-      replacement: string,
-      targets: ReplaceTarget[],
-      caseMode?: ContentSearchCaseMode,
-      regex?: boolean,
-    ) => Promise<ReplaceApplyResponse>
-    get_index_status?: (id: string) => Promise<IndexStatus>
-    rebuild_backlink_index?: (id: string) => Promise<void>
-    get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
-    get_outgoing_links?: (id: string, path: string) => Promise<LinkResult[]>
-    get_unresolved_links?: (id: string, path?: string | null) => Promise<LinkResult[]>
-    query_note_metadata?: (id: string, query: string) => Promise<MetadataQueryResult>
-    list_metadata_facets?: (id: string) => Promise<MetadataFacetsResult>
-    set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
-    open_workspace: (path: string) => Promise<TreeSnapshot>
-    get_tree: (id: string) => Promise<TreeSnapshot>
-    set_directory_visible: (id: string, path: string, visible: boolean) => Promise<TreeSnapshot>
-    set_tree_sort: (id: string, sort: SortMode) => Promise<TreeSnapshot>
-    refresh_tree: (id: string, path: string | null) => Promise<TreeSnapshot>
-    read_note: (id: string, path: string) => Promise<NoteSnapshot>
-    read_text_file?: (id: string, path: string) => Promise<TextFileReadResult>
-    get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
-    list_draft_paths?: (id: string) => Promise<string[]>
-    save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>
-    discard_draft?: (id: string, path: string) => Promise<void>
-    list_plan_notes: (id: string) => Promise<string[]>
-    read_plan_notes: (id: string, paths: string[], start: number, maxBytes: number, maxNotes: number) => Promise<{ notes: NoteSnapshot[]; next_index: number }>
-    plan_link_targets_batch: (id: string, source: string, destination: string, notes: { path: string; targets: string[] }[]) => Promise<(string | null)[][]>
-    commit_move: (id: string, source: string, destination: string, snapshots: { path: string; version: string }[] | null, rewrites: NoteSnapshot[]) => Promise<{ destination: string; updated: string[]; failures: { path: string; error: string }[] }>
-    create_note: (id: string, directory: string, name: string) => Promise<string>
-    create_directory: (id: string, directory: string, name: string) => Promise<string>
-    resolve_note_link: (id: string, note: string, href: string) => Promise<{ path: string; fragment: string }>
-    open_workspace_file: (id: string, path: string) => Promise<boolean>
-    reveal_workspace_file: (id: string, path: string) => Promise<void>
-    set_blocked_extensions: (extensions: string[]) => Promise<void>
-    media_url: (id: string) => Promise<string>
-    file_read_url?: (id: string) => Promise<string>
-    open_external_link: (url: string) => Promise<void>
-    save_note: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<NoteSnapshot>
-    save_text_file?: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<LoadedFileSnapshot>
-    set_open_files?: (id: string, paths: string[]) => Promise<void>
-    set_open_notes?: (id: string, paths: string[]) => Promise<void>
-    check_session_paths?: (id: string, paths: string[]) => Promise<string[]>
-    get_session?: (id: string) => Promise<WorkspaceSession | null>
-    save_session?: (id: string, session: WorkspaceSession) => Promise<void>
-    finish_close: () => Promise<void>
-  }
-  declare global {
-    interface Window {
-      pywebview?: { api?: TreeApi; state: EventTarget }
-    }
+    AppearanceState,
+    BulkCloseState,
+    DeletePromptState,
+    DocumentEditorHandle,
+    DocumentTab,
+    MovePromptState,
+    NoteSnapshot,
+    TreeApi,
+    TreeSnapshot,
+    WorkspaceAppearance,
+  } from './app/bridgeTypes'
+  export type {
+    AppearanceState,
+    BulkCloseState,
+    DeletePromptState,
+    DocumentEditorHandle,
+    DocumentTab,
+    MovePromptState,
+    NoteSnapshot,
+    TreeApi,
+    TreeSnapshot,
+    WorkspaceAppearance,
   }
 </script>
 
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import Icon from './Icon.svelte'
-  import PopupMenu from './PopupMenu.svelte'
-  import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte'
-  import FileTreePanel from './FileTreePanel.svelte'
-  import CommandSearch from './CommandSearch.svelte'
-  import PaneTabBar, { type PaneTabEntry } from './PaneTabBar.svelte'
-  import { fileIconFor as classifyFileIcon, isFileIconId } from './fileIcons'
-  import { setFileIconColors } from './fileIconColors'
-  import NoteEditor from './NoteEditor.svelte'
-  import { readNoteFast, readTextFileResultFast } from './fastFileRead'
-  import TextEditor from './TextEditor.svelte'
-  import DraftRecovery from './DraftRecovery.svelte'
-  import OutlinePanel from './OutlinePanel.svelte'
-  import SettingsView from './SettingsView.svelte'
-  import InputPrompt, { type InputPromptSpec } from './InputPrompt.svelte'
-  import TopBar from './TopBar.svelte'
+  import Icon from './components/Icon.svelte'
+  import PopupMenu from './components/PopupMenu.svelte'
+  import ContextMenu, { type ContextMenuItem } from './components/ContextMenu.svelte'
+  import FileTreePanel from './components/FileTreePanel.svelte'
+  import CommandSearch from './components/CommandSearch.svelte'
+  import PaneTabBar, { type PaneTabEntry } from './components/PaneTabBar.svelte'
+  import { fileIconFor as classifyFileIcon } from './components/fileIcons'
+  import { setFileIconColors } from './components/fileIconColors'
+  import NoteEditor from './editor/NoteEditor.svelte'
+  import { readNoteFast, readTextFileResultFast } from './app/fastFileRead'
+  import TextEditor from './editor/TextEditor.svelte'
+  import DraftRecovery from './components/DraftRecovery.svelte'
+  import OutlinePanel from './components/OutlinePanel.svelte'
+  import SettingsView from './components/SettingsView.svelte'
+  import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
+  import TopBar from './components/TopBar.svelte'
   import {
     activateTab,
     activeKeyOfFocusedPane,
@@ -214,66 +56,70 @@
     removeTabs,
     type PaneId,
     type SplitLayoutState,
-  } from './splitLayout'
-  import { layoutFromSession, sessionLayoutFromTabs } from './sessionLayout'
-  import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './fileActions'
-  import { planMoveLinks } from './markdownLinkPlan'
+  } from './app/splitLayout'
+  import { layoutFromSession, sessionLayoutFromTabs } from './app/sessionLayout'
+  import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './app/fileActions'
+  import AppDialogs from './app/AppDialogs.svelte'
+  import {
+    defaultAppearance,
+    defaultEditorPreferences,
+    defaultMarkdownAppearance,
+    isThemeId,
+    markdownColorVarMap,
+    normalizeAppearance,
+    pageWidthPresets,
+    toCssFontStack,
+  } from './app/appearance'
+  import {
+    executeWorkspaceMove,
+    isPathUnderMove,
+    normalizeNotePathKey,
+    parentDirectories,
+    rebaseMovedPath,
+  } from './app/fileOps'
+  import {
+    buildFileContextItems,
+    buildFolderContextItems,
+    buildPaletteCommands,
+    buildTabContextItems,
+    buildTreeEmptyContextItems,
+    isProtectedPath,
+  } from './app/menus'
+  import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './app/shortcuts'
+  import { resolvePalettePrefixes, type PaletteCommand } from './app/paletteModes'
+  import type {
+    AppearanceFonts,
+    AppearancePatch,
+    ContentSearchCaseMode,
+    ContentSearchResponse,
+    DeletionMode,
+    DocumentInfo,
+    DocumentKind,
+    EditorLocation,
+    EditorPreferences,
+    EditorStatus,
+    EditorViewSettings,
+    FlatOutlineHeading,
+    IndexStatus,
+    LinkResult,
+    LinkUpdateScope,
+    LoadedFileSnapshot,
+    MetadataFacetsResult,
+    MetadataQueryResult,
+    NoteMode,
+    RecoveryDraft,
+    ReplaceApplyResponse,
+    ReplacePreviewResponse,
+    ReplaceTarget,
+    SearchSnapshot,
+    SupportedDeletionMode,
+    SurfaceMode,
+    TextFileReadResult,
+    ThemeId,
+  } from './sharedTypes'
+  import type { WorkspaceSession } from './app/sessionLayout'
+  import type { DirectorySnapshot, SortMode, TreeContextTarget } from './components/FileTreePanel.svelte'
 
-  const defaultMarkdownAppearance: MarkdownAppearance = {
-    heading_font: null,
-    heading_weight: null,
-    heading_italic: false,
-    blockquote_weight: null,
-    blockquote_italic: false,
-    table_striped: false,
-    frontmatter_font: 'ui',
-  }
-  const defaultAppearance: AppearanceState = {
-    theme: 'warm-charcoal',
-    surface_mode: 'seamless',
-    page_width: '96ch',
-    fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] },
-    font_sizes: { ui: 14, body: 16, monospace: 14 },
-    font_weights: { ui: 400, body: 400, monospace: 400 },
-    theme_overrides: {},
-    markdown: { ...defaultMarkdownAppearance },
-    file_icons: { set: 'minimal', extensions: {} },
-  }
-  const markdownColorVarMap: readonly [string, string][] = [
-    ['h1', '--md-h1-color'],
-    ['h2', '--md-h2-color'],
-    ['h3', '--md-h3-color'],
-    ['h4', '--md-h4-color'],
-    ['h5', '--md-h5-color'],
-    ['h6', '--md-h6-color'],
-    ['bold', '--md-bold-color'],
-    ['italic', '--md-italic-color'],
-    ['inline_code', '--md-inline-code-color'],
-    ['blockquote', '--md-blockquote-color'],
-    ['table_border', '--md-table-border-color'],
-  ]
-  const genericFontFamilies = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', '-apple-system', 'ui-sans-serif', 'ui-serif', 'ui-monospace'])
-  const defaultCssFonts: Record<keyof AppearanceFonts, string> = {
-    ui: "'Segoe UI', system-ui, -apple-system, sans-serif",
-    body: "'Palatino Linotype', 'Book Antiqua', Georgia, serif",
-    monospace: "'Cascadia Code', Consolas, 'Courier New', monospace",
-  }
-  function toCssFontStack(kind: keyof AppearanceFonts, stack: string[]): string {
-    const cleaned = stack.map((item) => item.trim()).filter(Boolean)
-    if (cleaned.length === 0) return defaultCssFonts[kind]
-    if (cleaned.length === 1) {
-      if (kind === 'ui' && cleaned[0] === 'system-ui') return defaultCssFonts.ui
-      if (kind === 'body' && cleaned[0] === 'serif') return defaultCssFonts.body
-      if (kind === 'monospace' && cleaned[0] === 'monospace') return defaultCssFonts.monospace
-    }
-    return cleaned.map((name) => (genericFontFamilies.has(name) || /^['"].*['"]$/.test(name) ? name : `'${name.replace(/'/g, "\\'")}'`)).join(', ')
-  }
-  const pageWidthPresets: { value: PageWidthPreset; label: string; title: string }[] = [
-    { value: '74ch', label: 'Readable', title: 'Readable width (74ch)' },
-    { value: '96ch', label: 'Wide', title: 'Wide width (96ch)' },
-    { value: '100%', label: 'Full', title: 'Full width (100%)' },
-  ]
-  const defaultEditorPreferences: EditorPreferences = { autosave: false, auto_reload: true, reload_notice: true }
 
   let ready = $state(false)
   let message = $state('Waiting for backend...')
@@ -533,8 +379,6 @@
   let deletionModeMessage = $state('')
   let deletePrompt = $state<{ path: string; isDirectory: boolean; mode: SupportedDeletionMode; dirtyPaths: string[]; busy: boolean } | null>(null)
   let deletePromptChoice: ((choice: 'confirm' | 'cancel') => void) | undefined
-  let deleteDialogEl = $state<HTMLDivElement | null>(null)
-  let deleteDialogCancelButton = $state<HTMLButtonElement | null>(null)
   let creating = $state(false)
   let moving = $state(false)
   let inputPrompt = $state<InputPromptSpec | null>(null)
@@ -1806,92 +1650,45 @@
   function isContextMenuShortcut(event: KeyboardEvent): boolean {
     return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
   }
-  function isProtectedPath(path: string): boolean {
-    const normalized = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    if (!normalized || normalized === '.') return true
-    return normalized.split('/')[0].toLowerCase() === '.acornwiki'
+  function contextMenuDeps() {
+    return {
+      tabsLocked,
+      moving,
+      creating,
+      deletionModeSaving,
+      totalTabs: noteTabs.length,
+      splitOpen,
+      splitLayout,
+      openFile: (path: string) => void openFile(path),
+      openFileInNewTab: (path: string) => openFileInNewTabFromMenu(path),
+      openFileInSplit: (path: string) => void openFileInSplitFromMenu(path),
+      openTreeFile: (path: string) => void openTreeFile(path),
+      revealTreeEntry: (path: string) => void revealTreeEntry(path),
+      createEntry: (kind: 'note' | 'folder', targetFolder: string) => void createEntry(kind, targetFolder),
+      renameEntry: (path: string, isDirectory: boolean) => void renameEntry(path, isDirectory),
+      moveEntry: (path: string, isDirectory: boolean) => void moveEntry(path, isDirectory),
+      deleteEntry: (path: string, isDirectory: boolean) => void deleteEntry(path, isDirectory),
+      refreshTree: (path: string) => void refreshTree(path),
+      closeNoteTab: (key: string) => void closeNoteTab(key),
+      closeOtherTabs: (key: string) => void closeOtherTabs(key),
+      closeTabsToRight: (key: string) => void closeTabsToRight(key),
+      closeAllOpenTabs: () => void closeAllOpenTabs(),
+      openSplitForTab: (key: string) => openSplitForTab(key),
+      moveTabAcrossPanes: (key: string, targetPane: PaneId) => moveTabAcrossPanes(key, targetPane),
+      closeSplitView: () => closeSplitView(),
+    }
   }
   function fileContextItems(path: string): ContextMenuItem[] {
-    return [
-      { kind: 'action', id: 'open', label: 'Open', icon: 'file', disabled: tabsLocked, onSelect: () => void openFile(path) },
-      { kind: 'action', id: 'open-new-tab', label: 'Open in new tab', icon: 'plus', disabled: tabsLocked, onSelect: () => openFileInNewTabFromMenu(path) },
-      { kind: 'action', id: 'open-in-split', label: 'Open in split view', icon: 'columns', disabled: tabsLocked || moving, onSelect: () => void openFileInSplitFromMenu(path) },
-      { kind: 'action', id: 'open-default', label: 'Open with default app', icon: 'external-link', onSelect: () => void openTreeFile(path) },
-      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(path) },
-      { kind: 'divider' },
-      { kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, false) },
-      { kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, false) },
-      { kind: 'divider' },
-      { kind: 'action', id: 'delete', label: 'Delete', icon: 'trash', danger: true, disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, false) },
-    ]
+    return buildFileContextItems(path, contextMenuDeps())
   }
   function folderContextItems(path: string): ContextMenuItem[] {
-    return [
-      { kind: 'action', id: 'new-note', label: 'New note', icon: 'file-plus', disabled: creating || moving, onSelect: () => void createEntry('note', path) },
-      { kind: 'action', id: 'new-folder', label: 'New folder', icon: 'folder-plus', disabled: creating || moving, onSelect: () => void createEntry('folder', path) },
-      { kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(path) },
-      { kind: 'divider' },
-      { kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(path, true) },
-      { kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(path, true) },
-      { kind: 'divider' },
-      { kind: 'action', id: 'delete', label: 'Delete', icon: 'trash', danger: true, disabled: tabsLocked || moving || deletionModeSaving || isProtectedPath(path), onSelect: () => void deleteEntry(path, true) },
-    ]
+    return buildFolderContextItems(path, contextMenuDeps())
   }
   function treeEmptyContextItems(): ContextMenuItem[] {
-    return [
-      { kind: 'action', id: 'new-note', label: 'New note', icon: 'file-plus', disabled: creating || moving, onSelect: () => void createEntry('note', '') },
-      { kind: 'action', id: 'new-folder', label: 'New folder', icon: 'folder-plus', disabled: creating || moving, onSelect: () => void createEntry('folder', '') },
-      { kind: 'action', id: 'refresh', label: 'Refresh', icon: 'refresh', onSelect: () => void refreshTree('') },
-    ]
+    return buildTreeEmptyContextItems(contextMenuDeps())
   }
   function tabContextItems(key: string, filePath?: string): ContextMenuItem[] {
-    const totalTabs = noteTabs.length
-    const pane = findTabPane(splitLayout, key) ?? 'left'
-    const paneKeys = splitLayout.panes[pane].tabKeys
-    const tabIndex = paneKeys.indexOf(key)
-    const hasRightTabs = tabIndex !== -1 && tabIndex < paneKeys.length - 1
-    const items: ContextMenuItem[] = [
-      { kind: 'action', id: 'close', label: 'Close', icon: 'x', disabled: tabsLocked, onSelect: () => void closeNoteTab(key) },
-      { kind: 'action', id: 'close-others', label: 'Close others', icon: 'x', disabled: tabsLocked || paneKeys.length <= 1, onSelect: () => void closeOtherTabs(key) },
-      { kind: 'action', id: 'close-right', label: 'Close to the right', icon: 'arrow-right', disabled: tabsLocked || !hasRightTabs, onSelect: () => void closeTabsToRight(key) },
-      { kind: 'action', id: 'close-all', label: 'Close all', icon: 'x', disabled: tabsLocked || totalTabs === 0, onSelect: () => void closeAllOpenTabs() },
-    ]
-    items.push({ kind: 'divider' })
-    if (!splitOpen) {
-      items.push({
-        kind: 'action',
-        id: 'open-split',
-        label: 'Open in split view',
-        icon: 'columns',
-        disabled: tabsLocked || moving,
-        onSelect: () => openSplitForTab(key),
-      })
-    } else {
-      items.push({
-        kind: 'action',
-        id: pane === 'left' ? 'move-right-pane' : 'move-left-pane',
-        label: pane === 'left' ? 'Move to right pane' : 'Move to left pane',
-        icon: pane === 'left' ? 'arrow-right' : 'arrow-left',
-        disabled: tabsLocked || moving,
-        onSelect: () => moveTabAcrossPanes(key, pane === 'left' ? 'right' : 'left'),
-      })
-      items.push({
-        kind: 'action',
-        id: 'close-split',
-        label: 'Close split view',
-        icon: 'x',
-        disabled: tabsLocked || moving,
-        onSelect: () => closeSplitView(),
-      })
-    }
-    if (filePath) {
-      items.push({ kind: 'divider' })
-      items.push({ kind: 'action', id: 'rename', label: 'Rename', icon: 'pencil', disabled: tabsLocked || moving, onSelect: () => void renameEntry(filePath, false) })
-      items.push({ kind: 'action', id: 'move', label: 'Move', icon: 'move', disabled: tabsLocked || moving, onSelect: () => void moveEntry(filePath, false) })
-      items.push({ kind: 'divider' })
-      items.push({ kind: 'action', id: 'reveal', label: 'Reveal in Explorer', icon: 'folder-open', onSelect: () => void revealTreeEntry(filePath) })
-    }
-    return items
+    return buildTabContextItems(key, filePath, contextMenuDeps())
   }
   function handleTreeContextMenu(target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) {
     if (target.kind === 'file') {
@@ -2170,239 +1967,42 @@
     closeOpenPopups()
     void commandSearch?.openAndFocus('command')
   }
-  let paletteCommands = $derived<PaletteCommand[]>([
-    {
-      id: 'search-files',
-      label: 'Quick search files',
-      category: 'Search',
-      shortcut: effectiveShortcuts.search ? formatShortcutDisplay(effectiveShortcuts.search) : '',
-      disabled: !workspaceId || moving || tabsLocked,
-      keepsPaletteOpen: true,
-      run: () => handleOpenSearch('name'),
-    },
-    {
-      id: 'search-content',
-      label: 'Search in files',
-      category: 'Search',
-      shortcut: effectiveShortcuts.content_search ? formatShortcutDisplay(effectiveShortcuts.content_search) : '',
-      disabled: !workspaceId || moving || tabsLocked,
-      keepsPaletteOpen: true,
-      run: () => handleOpenSearch('content'),
-    },
-    {
-      id: 'replace-content',
-      label: 'Find and replace',
-      category: 'Search',
-      shortcut: effectiveShortcuts.content_replace ? formatShortcutDisplay(effectiveShortcuts.content_replace) : '',
-      disabled: !workspaceId || moving || tabsLocked,
-      keepsPaletteOpen: true,
-      run: () => handleOpenSearch('content', { replace: true }),
-    },
-    {
-      id: 'new-note',
-      label: 'New note',
-      category: 'File',
-      shortcut: effectiveShortcuts.new_note ? formatShortcutDisplay(effectiveShortcuts.new_note) : '',
-      disabled: !workspaceId || moving || creating || tabsLocked,
-      opensOverlay: true,
-      run: () => createEntry('note'),
-    },
-    {
-      id: 'save-file',
-      label: 'Save file',
-      category: 'File',
-      shortcut: effectiveShortcuts.save ? formatShortcutDisplay(effectiveShortcuts.save) : '',
-      disabled: !activeTabKey || tabsLocked,
-      run: () => {
-        const instance = activeTabKey ? editors[activeTabKey] : undefined
-        if (!instance) return
-        if (!instance.closeStatus().dirty) {
-          void instance.checkExternalNow()
-          return
-        }
-        void instance.save()
-      },
-    },
-    {
-      id: 'close-tab',
-      label: 'Close tab',
-      category: 'File',
-      shortcut: effectiveShortcuts.close_tab ? formatShortcutDisplay(effectiveShortcuts.close_tab) : '',
-      disabled: !activeTabKey || tabsLocked || moving,
-      run: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
-    },
-    {
-      id: 'toggle-read-mode',
-      label: 'Toggle Read mode',
-      category: 'Editor',
-      shortcut: effectiveShortcuts.toggle_read_mode ? formatShortcutDisplay(effectiveShortcuts.toggle_read_mode) : '',
-      disabled: activeTab?.kind !== 'markdown' || tabsLocked || moving,
-      run: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
-    },
-    {
-      id: 'toggle-source-live',
-      label: 'Toggle Source / Live',
-      category: 'Editor',
-      shortcut: effectiveShortcuts.toggle_source_live ? formatShortcutDisplay(effectiveShortcuts.toggle_source_live) : '',
-      disabled: activeTab?.kind !== 'markdown' || tabsLocked || moving,
-      run: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
-    },
-    {
-      id: 'toggle-line-numbers',
-      label: 'Toggle line numbers',
-      category: 'View',
-      disabled: !activeViewSettings,
-      run: () => toggleEditorViewSetting('lineNumbers'),
-    },
-    {
-      id: 'toggle-word-wrap',
-      label: 'Toggle word wrap',
-      category: 'View',
-      disabled: !activeViewSettings,
-      run: () => toggleEditorViewSetting('wordWrap'),
-    },
-    {
-      id: 'toggle-files-panel',
-      label: 'Toggle Files panel',
-      category: 'View',
-      shortcut: effectiveShortcuts.toggle_files_panel ? formatShortcutDisplay(effectiveShortcuts.toggle_files_panel) : '',
-      run: () => toggleFilePanel(),
-    },
-    {
-      id: 'toggle-outline-panel',
-      label: 'Toggle Contents panel',
-      category: 'View',
-      shortcut: effectiveShortcuts.toggle_outline_panel ? formatShortcutDisplay(effectiveShortcuts.toggle_outline_panel) : '',
-      run: () => toggleOutlinePanel(),
-    },
-    {
-      id: 'zoom-in',
-      label: 'Zoom in',
-      category: 'View',
-      shortcut: 'Ctrl++',
-      disabled: zoomPercent >= 200,
-      run: () => handleZoomIn(),
-    },
-    {
-      id: 'zoom-out',
-      label: 'Zoom out',
-      category: 'View',
-      shortcut: 'Ctrl+-',
-      disabled: zoomPercent <= 80,
-      run: () => handleZoomOut(),
-    },
-    {
-      id: 'zoom-reset',
-      label: `Reset zoom (${zoomPercent}%)`,
-      category: 'View',
-      shortcut: 'Ctrl+0',
-      disabled: zoomPercent === 100,
-      run: () => handleResetZoom(),
-    },
-    {
-      id: 'navigate-back',
-      label: 'Navigate back',
-      category: 'Navigate',
-      shortcut: effectiveShortcuts.navigate_back ? formatShortcutDisplay(effectiveShortcuts.navigate_back) : '',
-      disabled: !canGoBack || tabsLocked || moving,
-      run: () => navigateBack(),
-    },
-    {
-      id: 'navigate-forward',
-      label: 'Navigate forward',
-      category: 'Navigate',
-      shortcut: effectiveShortcuts.navigate_forward ? formatShortcutDisplay(effectiveShortcuts.navigate_forward) : '',
-      disabled: !canGoForward || tabsLocked || moving,
-      run: () => navigateForward(),
-    },
-    {
-      id: 'open-settings',
-      label: 'Open Settings',
-      category: 'Preferences',
-      shortcut: effectiveShortcuts.open_settings ? formatShortcutDisplay(effectiveShortcuts.open_settings) : '',
-      opensOverlay: true,
-      run: () => openSettingsTab(),
-    },
-  ])
-  function isThemeId(value: string): value is ThemeId {
-    return value === 'warm-charcoal' || value === 'warm-paper' || value === 'sage-dark' || value === 'sage-light'
-  }
-  function normalizeAppearance(value: WorkspaceAppearance): AppearanceState {
-    if (!isThemeId(value.theme)) {
-      console.warn(`Unsupported workspace theme "${value.theme}". Using Warm Charcoal in the interface.`)
-    }
-    if (value.surface_mode !== 'framed' && value.surface_mode !== 'seamless') {
-      console.warn(`Unsupported workspace surface "${value.surface_mode}". Using Seamless in the interface.`)
-    }
-    if (value.file_icons.set !== 'minimal') {
-      console.warn(`Unsupported workspace file icon set "${value.file_icons.set}". Using the minimal icon set in the interface.`)
-    }
-    for (const [extension, icon] of Object.entries(value.file_icons.extensions)) {
-      if (!isFileIconId(icon)) console.warn(`Unsupported icon ID "${icon}" for "${extension}". Using that extension's minimal default icon.`)
-    }
-    const rawWidth = typeof value.page_width === 'string' ? value.page_width : defaultAppearance.page_width
-    const widthMatch = /^(\d+(?:\.\d+)?)(ch|rem|px|vw|%)$/.exec(rawWidth)
-    const pageWidth = widthMatch && Number(widthMatch[1]) > 0 ? rawWidth : defaultAppearance.page_width
-    const normalizeStack = (raw: unknown, fallback: string[]) => (Array.isArray(raw) && raw.every((item) => typeof item === 'string') && raw.length ? [...raw] : [...fallback])
-    const normalizeSize = (raw: unknown, fallback: number) => (typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : fallback)
-    const normalizeWeight = (raw: unknown, fallback: number) => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 100 && raw <= 900 ? raw : fallback)
-    const normalizeMarkdownWeight = (raw: unknown) => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 300 && raw <= 800 ? raw : null)
-    const normalizeMarkdownFont = (raw: unknown) => (
-      Array.isArray(raw) && raw.length > 0 && raw.every((item) => typeof item === 'string' && item.trim().length > 0)
-        ? [...raw]
-        : null
-    )
-    const normalizeThemeOverrides = (raw: unknown): ThemeOverrides => {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-      const result: ThemeOverrides = {}
-      for (const [themeKey, themeColors] of Object.entries(raw as Record<string, unknown>)) {
-        if (!themeColors || typeof themeColors !== 'object' || Array.isArray(themeColors)) continue
-        const validColors: Record<string, string> = {}
-        for (const [role, color] of Object.entries(themeColors as Record<string, unknown>)) {
-          if (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) {
-            validColors[role] = color.toLowerCase()
-          }
-        }
-        if (Object.keys(validColors).length > 0) result[themeKey] = validColors
+  let paletteCommands = $derived<PaletteCommand[]>(buildPaletteCommands({
+    workspaceId,
+    moving,
+    creating,
+    tabsLocked,
+    activeTabKey,
+    activeTab,
+    activeViewSettings,
+    zoomPercent,
+    canGoBack,
+    canGoForward,
+    shortcuts: effectiveShortcuts,
+    openSearch: handleOpenSearch,
+    newNote: () => createEntry('note'),
+    saveActiveFile: () => {
+      const instance = activeTabKey ? editors[activeTabKey] : undefined
+      if (!instance) return
+      if (!instance.closeStatus().dirty) {
+        void instance.checkExternalNow()
+        return
       }
-      return result
-    }
-    const theme: ThemeId = isThemeId(value.theme) ? value.theme : 'warm-charcoal'
-    return {
-      theme,
-      surface_mode: value.surface_mode === 'framed' ? 'framed' : 'seamless',
-      page_width: pageWidth,
-      fonts: {
-        ui: normalizeStack(value.fonts?.ui, defaultAppearance.fonts.ui),
-        body: normalizeStack(value.fonts?.body, defaultAppearance.fonts.body),
-        monospace: normalizeStack(value.fonts?.monospace, defaultAppearance.fonts.monospace),
-      },
-      font_sizes: {
-        ui: normalizeSize(value.font_sizes?.ui, defaultAppearance.font_sizes.ui),
-        body: normalizeSize(value.font_sizes?.body, defaultAppearance.font_sizes.body),
-        monospace: normalizeSize(value.font_sizes?.monospace, defaultAppearance.font_sizes.monospace),
-      },
-      font_weights: {
-        ui: normalizeWeight(value.font_weights?.ui, defaultAppearance.font_weights.ui),
-        body: normalizeWeight(value.font_weights?.body, defaultAppearance.font_weights.body),
-        monospace: normalizeWeight(value.font_weights?.monospace, defaultAppearance.font_weights.monospace),
-      },
-      theme_overrides: normalizeThemeOverrides(value.theme_overrides),
-      markdown: {
-        heading_font: normalizeMarkdownFont(value.markdown?.heading_font),
-        heading_weight: normalizeMarkdownWeight(value.markdown?.heading_weight),
-        heading_italic: typeof value.markdown?.heading_italic === 'boolean' ? value.markdown.heading_italic : false,
-        blockquote_weight: normalizeMarkdownWeight(value.markdown?.blockquote_weight),
-        blockquote_italic: typeof value.markdown?.blockquote_italic === 'boolean' ? value.markdown.blockquote_italic : false,
-        table_striped: typeof value.markdown?.table_striped === 'boolean' ? value.markdown.table_striped : false,
-        frontmatter_font:
-          value.markdown?.frontmatter_font === 'body' || value.markdown?.frontmatter_font === 'mono'
-            ? value.markdown.frontmatter_font
-            : 'ui',
-      },
-      file_icons: value.file_icons,
-    }
-  }
+      void instance.save()
+    },
+    closeActiveTab: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
+    toggleReadMode: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
+    toggleSourceLiveMode: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
+    toggleViewSetting: toggleEditorViewSetting,
+    toggleFilesPanel: toggleFilePanel,
+    toggleOutlinePanel,
+    zoomIn: handleZoomIn,
+    zoomOut: handleZoomOut,
+    resetZoom: handleResetZoom,
+    navigateBack,
+    navigateForward,
+    openSettings: openSettingsTab,
+  }))
   function fileIconFor(name: string) {
     return classifyFileIcon(name, appearance.file_icons.extensions)
   }
@@ -2502,32 +2102,6 @@
     const resolve = movePromptChoice
     movePromptChoice = undefined
     resolve?.(choice)
-  }
-
-  function isPathUnderMove(path: string, source: string): boolean {
-    const key = notePathKey(path)
-    const sourceKey = notePathKey(source)
-    return key === sourceKey || key.startsWith(`${sourceKey}/`)
-  }
-
-  function rebaseMovedPath(path: string, source: string, destination: string): string {
-    if (!isPathUnderMove(path, source)) return path
-    const normalizedPath = path.replace(/\\/g, '/')
-    const normalizedSource = source.replace(/\\/g, '/')
-    const suffix = normalizedPath.slice(normalizedSource.length)
-    return `${destination}${suffix}`
-  }
-
-  function parentDirectories(path: string): string[] {
-    const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
-    parts.pop()
-    const parents: string[] = []
-    let current = ''
-    for (const part of parts) {
-      current = current ? `${current}/${part}` : part
-      parents.push(current)
-    }
-    return parents
   }
 
   async function renameEntry(source: string, isDirectory: boolean) {
@@ -2656,19 +2230,23 @@
           movePrompt = null
         }
 
-        setWorkspaceMessage(automaticLinkUpdate ? 'Preparing link updates...' : 'Moving...', 'progress')
-        const plan = automaticLinkUpdate ? await planMoveLinks(api, id, source, destination) : null
-        setWorkspaceMessage(automaticLinkUpdate ? 'Moving and updating links...' : 'Moving...', 'progress')
-        const result = await api.commit_move(id, source, destination, plan?.snapshots ?? null, plan?.rewrites ?? [])
+        const moveResult = await executeWorkspaceMove(
+          api,
+          id,
+          source,
+          destination,
+          automaticLinkUpdate,
+          (progressText) => setWorkspaceMessage(progressText, 'progress'),
+        )
         moved = true
-        movedDestination = result.destination
-
-        const rewrittenByKey = new Map<string, string>()
-        for (const note of plan?.rewrites ?? []) {
-          const nextNotePath = rebaseMovedPath(note.path, source, result.destination)
-          rewrittenByKey.set(notePathKey(nextNotePath), note.content)
+        movedDestination = moveResult.destination
+        const result = {
+          destination: moveResult.destination,
+          updated: moveResult.updated,
+          failures: moveResult.failures,
         }
-        const updatedKeys = new Set(result.updated.map((path) => notePathKey(path)))
+        const rewrittenByKey = moveResult.rewrittenByKey
+        const updatedKeys = moveResult.updatedKeys
 
         noteTabs = noteTabs.map((tab) => {
           if (!isPathUnderMove(tab.path, source)) return tab
@@ -2719,7 +2297,7 @@
         if (!(await syncTree())) {
           syncErrors.push('Could not refresh the file tree.')
         }
-        const skippedItems = plan?.skipped ?? []
+        const skippedItems = moveResult.skipped
         const shownSkipped = skippedItems.slice(0, 5)
         const remainingSkipped = skippedItems.length - shownSkipped.length
         const skippedNote = skippedItems.length
@@ -2774,28 +2352,6 @@
     const resolve = deletePromptChoice
     deletePromptChoice = undefined
     resolve?.(choice)
-  }
-
-  function handleDeleteDialogKeydown(event: KeyboardEvent) {
-    if (!deletePrompt) return
-    if (event.key === 'Escape') {
-      if (!deletePrompt.busy) {
-        event.preventDefault()
-        event.stopPropagation()
-        chooseDeletePrompt('cancel')
-      }
-      return
-    }
-    if (event.key === 'Tab' && deleteDialogEl) {
-      const focusable = Array.from(deleteDialogEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
-      if (!focusable.length) return
-      const currentIndex = focusable.indexOf(document.activeElement as HTMLButtonElement)
-      event.preventDefault()
-      const nextIndex = event.shiftKey
-        ? (currentIndex <= 0 ? focusable.length - 1 : currentIndex - 1)
-        : (currentIndex === -1 || currentIndex >= focusable.length - 1 ? 0 : currentIndex + 1)
-      focusable[nextIndex].focus()
-    }
   }
 
   async function setDefaultNoteMode(mode: NoteMode) {
@@ -2925,7 +2481,6 @@
           busy: false,
         }
         await tick()
-        deleteDialogCancelButton?.focus()
         const choice = await new Promise<'confirm' | 'cancel'>((resolve) => { deletePromptChoice = resolve })
         if (choice === 'cancel') return
 
@@ -3388,84 +2943,14 @@
       </div>
     {/if}
   </footer>
-  {#if bulkClose}
-    <div class="bulk-close-backdrop">
-      <div class="bulk-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="bulk-close-title" aria-describedby="bulk-close-description">
-        <h2 id="bulk-close-title">Close open tabs?</h2>
-        <p id="bulk-close-description">Choose what to do with unsaved edits before the tabs close.</p>
-        {#if bulkClose.paths.length}
-          <ul class="bulk-close-list">{#each bulkClose.paths as path}<li>{path}</li>{/each}</ul>
-        {:else if bulkClose.busy}
-          <p class="bulk-close-wait">Finishing a save already in progress…</p>
-        {/if}
-        {#if bulkClose.error}<p class="bulk-close-error" role="alert">{bulkClose.error}</p>{/if}
-        {#if !bulkClose.cancelable}<p class="bulk-close-wait" aria-live="polite">Closing note tabs…</p>
-        {:else if bulkClose.busy && bulkClose.paths.length}<p class="bulk-close-wait" aria-live="polite">Saving open notes…</p>{/if}
-        <div class="bulk-close-actions">
-          <button class="text-button" disabled={!bulkClose.cancelable} onclick={() => chooseBulkClose('cancel')}>Cancel</button>
-          <button class="text-button" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => chooseBulkClose('discard')}>Discard all</button>
-          <button class="primary-button" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => chooseBulkClose('save')}>Save all</button>
-        </div>
-      </div>
-    </div>
-  {/if}
-  {#if movePrompt}
-    <div class="bulk-close-backdrop">
-      <div class="bulk-close-dialog move-prompt-dialog" role="alertdialog" aria-modal="true" aria-labelledby="move-prompt-title" aria-describedby="move-prompt-description">
-        <h2 id="move-prompt-title">Save changes before moving?</h2>
-        <p id="move-prompt-description">Save unsaved changes in these open files before continuing, or cancel the move.</p>
-        <ul class="bulk-close-list">{#each movePrompt.paths as path}<li>{path}</li>{/each}</ul>
-        {#if movePrompt.error}<p class="bulk-close-error" role="alert">{movePrompt.error}</p>{/if}
-        {#if movePrompt.busy}<p class="bulk-close-wait" aria-live="polite">Saving open files…</p>{/if}
-        <div class="bulk-close-actions">
-          <button class="text-button" disabled={movePrompt.busy} onclick={() => chooseMovePrompt('cancel')}>Cancel</button>
-          <button class="primary-button" disabled={movePrompt.busy} onclick={() => chooseMovePrompt('save')}>Save and continue</button>
-        </div>
-      </div>
-    </div>
-  {/if}
-  {#if deletePrompt}
-    <div class="bulk-close-backdrop">
-      <div
-        class="bulk-close-dialog delete-prompt-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="delete-prompt-title"
-        aria-describedby="delete-prompt-description"
-        tabindex="-1"
-        bind:this={deleteDialogEl}
-        onkeydown={handleDeleteDialogKeydown}
-      >
-        <h2 id="delete-prompt-title">
-          {deletePrompt.mode === 'permanent'
-            ? `Permanently delete ${deletePrompt.isDirectory ? 'folder' : 'file'}?`
-            : `Move ${deletePrompt.isDirectory ? 'folder' : 'file'} to Recycle Bin?`}
-        </h2>
-        <p id="delete-prompt-description">
-          {#if deletePrompt.mode === 'permanent'}
-            "{deletePrompt.path}" will be permanently deleted. This cannot be undone.
-          {:else}
-            "{deletePrompt.path}" will be moved to the system Recycle Bin.
-          {/if}
-        </p>
-        {#if deletePrompt.dirtyPaths.length}
-          <p class="bulk-close-error">Unsaved changes in these open files will be discarded:</p>
-          <ul class="bulk-close-list">{#each deletePrompt.dirtyPaths as path}<li>{path}</li>{/each}</ul>
-        {/if}
-        {#if deletePrompt.busy}<p class="bulk-close-wait" aria-live="polite">Deleting…</p>{/if}
-        <div class="bulk-close-actions">
-          <button class="text-button" bind:this={deleteDialogCancelButton} disabled={deletePrompt.busy} onclick={() => chooseDeletePrompt('cancel')}>Cancel</button>
-          <button class="primary-button" disabled={deletePrompt.busy} onclick={() => chooseDeletePrompt('confirm')}>
-            {#if deletePrompt.dirtyPaths.length}
-              {deletePrompt.mode === 'permanent' ? 'Discard changes and delete permanently' : 'Discard changes and delete'}
-            {:else}
-              {deletePrompt.mode === 'permanent' ? 'Delete permanently' : 'Move to Recycle Bin'}
-            {/if}
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
+  <AppDialogs
+    {bulkClose}
+    {movePrompt}
+    {deletePrompt}
+    onBulkCloseChoice={chooseBulkClose}
+    onMovePromptChoice={chooseMovePrompt}
+    onDeletePromptChoice={chooseDeletePrompt}
+  />
   {#if settingsTabOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="settings-modal-backdrop" onpointerdown={(event) => { if (event.target === event.currentTarget) closeSettingsTab() }}>

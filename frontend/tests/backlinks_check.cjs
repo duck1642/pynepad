@@ -424,7 +424,7 @@ async function maybeScreenshot(page, filename) {
     // 10. Direct BacklinksPanel check: Outgoing !notePath state and unresolved outgoing fallback to onOpenBacklink.
     const fallbackResult = await page.evaluate(async () => {
       const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
-      const { default: BacklinksPanel } = await import('/src/BacklinksPanel.svelte');
+      const { default: BacklinksPanel } = await import('/src/components/BacklinksPanel.svelte');
       const host = document.createElement('div');
       document.body.appendChild(host);
       const calls = [];
@@ -481,7 +481,7 @@ async function maybeScreenshot(page, filename) {
     // 11. Excerpt highlight renders safely in UI font (not monospace) and narrow panel stays clean.
     const excerptCheck = await page.evaluate(async () => {
       const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
-      const { default: BacklinksPanel } = await import('/src/BacklinksPanel.svelte');
+      const { default: BacklinksPanel } = await import('/src/components/BacklinksPanel.svelte');
       const host = document.createElement('div');
       host.style.width = '240px';
       document.body.appendChild(host);

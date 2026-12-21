@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { history, isolateHistory, redo, undo } from '@codemirror/commands'
 import { EditorState, Transaction } from '@codemirror/state'
-import { noteLineEndings, noteText } from '../src/noteLineEndings.ts'
+import { noteLineEndings, noteText } from '../src/editor/noteLineEndings.ts'
 
 function open(content) {
   return EditorState.create({ doc: content, extensions: [history(), noteLineEndings(content)] })

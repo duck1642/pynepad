@@ -3,8 +3,8 @@
   import type { LanguageSupport } from '@codemirror/language'
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
-  import Icon from './Icon.svelte'
-  import PopupMenu from './PopupMenu.svelte'
+  import Icon from '../components/Icon.svelte'
+  import PopupMenu from '../components/PopupMenu.svelte'
   import {
     createBaseEditorExtensions,
     foldGutterExtension,
@@ -16,8 +16,8 @@
     wordWrapExtension,
     type DocumentLoadReason,
   } from './editorCore'
-  import { FileSession } from './fileSession.svelte'
-  import { readTextFileFast } from './fastFileRead'
+  import { FileSession } from '../app/fileSession.svelte'
+  import { readTextFileFast } from '../app/fastFileRead'
   import { noteLineEndings, noteText } from './noteLineEndings'
   import { documentCounts, editorCursor } from './documentInfo'
   import type {
@@ -26,7 +26,7 @@
     EditorStatus,
     LoadedFileSnapshot,
     SearchSnapshot,
-  } from './sharedTypes'
+  } from '../sharedTypes'
 
   let {
     workspaceId,

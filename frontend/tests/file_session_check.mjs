@@ -5,9 +5,9 @@ import { createServer } from 'vite'
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
 try {
-  const { FileSession } = await server.ssrLoadModule('/src/fileSession.svelte.ts')
-  const { layoutFromSession } = await server.ssrLoadModule('/src/sessionLayout.ts')
-  const { createBaseEditorExtensions, replaceEditorDocument, resolveLanguageByFilename } = await server.ssrLoadModule('/src/editorCore.ts')
+  const { FileSession } = await server.ssrLoadModule('/src/app/fileSession.svelte.ts')
+  const { layoutFromSession } = await server.ssrLoadModule('/src/app/sessionLayout.ts')
+  const { createBaseEditorExtensions, replaceEditorDocument, resolveLanguageByFilename } = await server.ssrLoadModule('/src/editor/editorCore.ts')
 
   // 1. resolveLanguageByFilename handles uppercase extensions, CMakeLists.txt, and plain text.
   assert.equal(resolveLanguageByFilename('SCRIPT.PY')?.name, 'Python')

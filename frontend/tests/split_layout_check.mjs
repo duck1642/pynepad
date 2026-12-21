@@ -10,7 +10,7 @@ import {
   openTabInFocusedPane,
   openTabInSplit,
   removeTabs,
-} from '../src/splitLayout.ts'
+} from '../src/app/splitLayout.ts'
 
 // 1. A single tab can move right while leaving an empty left pane.
 let layout = createSplitLayout()

@@ -6,7 +6,7 @@ import {
   parsePaletteInput,
   resolvePalettePrefixes,
   validatePalettePrefixDraft,
-} from '../src/paletteModes.ts'
+} from '../src/app/paletteModes.ts'
 
 // Default file mode
 assert.deepEqual(parsePaletteInput(''), { mode: 'file', prefix: '', query: '', rawQuery: '', escaped: false })

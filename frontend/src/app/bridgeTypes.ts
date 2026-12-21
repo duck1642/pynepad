@@ -1,0 +1,262 @@
+import type {
+  AppearanceFonts,
+  DocumentInfo,
+  DocumentKind,
+  EditorLocation,
+  EditorPreferences,
+  EditorStatus,
+  FlatOutlineHeading,
+  IndexStatus,
+  LinkResult,
+  LinkUpdateScope,
+  LoadedFileSnapshot,
+  MarkdownAppearance,
+  MetadataFacetsResult,
+  MetadataQueryResult,
+  NoteMode,
+  RecoveryDraft,
+  ReplaceApplyResponse,
+  ReplacePreviewResponse,
+  ReplaceTarget,
+  SearchSnapshot,
+  SupportedDeletionMode,
+  TextFileReadResult,
+  ThemeOverrides,
+  DeletionMode,
+  ContentSearchCaseMode,
+  ContentSearchResponse,
+  AppearancePatch,
+  AppearanceFontSizes,
+  AppearanceFontWeights,
+  AppearanceView,
+} from '../sharedTypes'
+import type { WorkspaceSession } from './sessionLayout'
+import type { DirectorySnapshot, SortMode } from '../components/FileTreePanel.svelte'
+
+export type TreeSnapshot = {
+  workspace_id: string
+  revision: number
+  directories: DirectorySnapshot[]
+  watcher_error: string | null
+}
+
+export type NoteSnapshot = LoadedFileSnapshot
+
+export type DocumentTab = {
+  key: string
+  path: string
+  kind: DocumentKind
+}
+
+export type DocumentEditorHandle = {
+  save: (expected?: string) => Promise<boolean>
+  prepareClose: () => Promise<boolean>
+  waitForLoad: () => Promise<void>
+  waitForSave: () => Promise<boolean>
+  resumeAfterFailedClose: () => void
+  scheduleExternalCheck: () => void
+  checkExternalNow: () => Promise<void>
+  hasUnsavedWork: () => boolean
+  getDirtySnapshot?: () => SearchSnapshot | null
+  closeStatus: () => EditorStatus
+  discardForClose: () => Promise<boolean>
+  relocatePath: (newPath: string) => void
+  reloadAfterMove: (expectedContent?: string) => Promise<void>
+  jumpToHeading?: (id: string) => void
+  navigateToFragment?: (fragment: string) => Promise<void>
+  navigateToLocation?: (line: number, column: number) => Promise<void>
+  toggleReadMode?: () => void
+  toggleSourceLiveMode?: () => void
+}
+
+export type WorkspaceAppearance = {
+  theme: string
+  surface_mode: string
+  page_width?: string
+  fonts?: Partial<AppearanceFonts>
+  font_sizes?: Partial<AppearanceFontSizes>
+  font_weights?: Partial<AppearanceFontWeights>
+  theme_overrides?: ThemeOverrides
+  markdown?: Partial<MarkdownAppearance>
+  file_icons: { set: string; extensions: Record<string, string> }
+}
+
+export type AppearanceState = AppearanceView & {
+  file_icons: WorkspaceAppearance['file_icons']
+}
+
+export type TreeApi = {
+  ping: () => Promise<string>
+  get_settings: () => Promise<{
+    workspaces: string[]
+    blocked_extensions: string[]
+    debug?: boolean
+    zoom?: number
+    tab_size?: number
+    shortcuts?: Record<string, string>
+    palette_prefixes?: Record<string, string>
+    editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean }
+  }>
+  set_debug: (enabled: boolean) => Promise<void>
+  set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
+  set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
+  set_tab_size?: (size: number) => Promise<number>
+  get_zoom?: () => Promise<number>
+  set_zoom?: (percent: number) => Promise<number>
+  zoom_in?: () => Promise<number>
+  zoom_out?: () => Promise<number>
+  reset_zoom?: () => Promise<number>
+  choose_workspace_directory: () => Promise<string | null>
+  add_workspace: (path: string) => Promise<string[]>
+  remove_workspace: (path: string) => Promise<string[]>
+  relocate_workspace: (oldPath: string, newPath: string) => Promise<string[]>
+  set_editor_preference: (name: string, value: boolean) => Promise<void>
+  get_workspace_settings: (path: string) => Promise<{
+    automatic_link_update: boolean
+    link_update_scope?: LinkUpdateScope
+    appearance: WorkspaceAppearance
+    new_notes_folder: string
+    default_note_mode: NoteMode
+    deletion_mode?: DeletionMode
+  }>
+  set_new_items_folder: (id: string, folder: string) => Promise<void>
+  set_default_note_mode: (id: string, mode: NoteMode) => Promise<void>
+  set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
+  set_automatic_link_update?: (id: string, enabled: boolean) => Promise<void>
+  set_link_update_scope?: (id: string, scope: LinkUpdateScope) => Promise<void>
+  delete_entry?: (id: string, path: string, expectedMode: SupportedDeletionMode) => Promise<{
+    path: string
+    is_directory: boolean
+    mode: string
+    warning: string | null
+  }>
+  search_workspace: (id: string, query: string) => Promise<{
+    items: { path: string; is_directory: boolean }[]
+    truncated: boolean
+    error: string | null
+  }>
+  search_workspace_content?: (
+    id: string,
+    query: string,
+    caseMode?: ContentSearchCaseMode,
+    pathFilter?: string | null,
+    extensions?: string[] | null,
+    limit?: number,
+    snapshots?: SearchSnapshot[],
+    regex?: boolean,
+  ) => Promise<ContentSearchResponse>
+  cancel_workspace_content_search?: (id: string) => Promise<void>
+  preview_workspace_replace?: (
+    id: string,
+    query: string,
+    replacement: string,
+    caseMode?: ContentSearchCaseMode,
+    pathFilter?: string | null,
+    extensions?: string[] | null,
+    regex?: boolean,
+    dirtyPaths?: string[],
+  ) => Promise<ReplacePreviewResponse>
+  apply_workspace_replace?: (
+    id: string,
+    query: string,
+    replacement: string,
+    targets: ReplaceTarget[],
+    caseMode?: ContentSearchCaseMode,
+    regex?: boolean,
+  ) => Promise<ReplaceApplyResponse>
+  get_index_status?: (id: string) => Promise<IndexStatus>
+  rebuild_backlink_index?: (id: string) => Promise<void>
+  get_backlinks?: (id: string, path: string) => Promise<LinkResult[]>
+  get_outgoing_links?: (id: string, path: string) => Promise<LinkResult[]>
+  get_unresolved_links?: (id: string, path?: string | null) => Promise<LinkResult[]>
+  query_note_metadata?: (id: string, query: string) => Promise<MetadataQueryResult>
+  list_metadata_facets?: (id: string) => Promise<MetadataFacetsResult>
+  set_workspace_appearance: (workspace_id: string, appearance: AppearancePatch) => Promise<void>
+  open_workspace: (path: string) => Promise<TreeSnapshot>
+  get_tree: (id: string) => Promise<TreeSnapshot>
+  set_directory_visible: (id: string, path: string, visible: boolean) => Promise<TreeSnapshot>
+  set_tree_sort: (id: string, sort: SortMode) => Promise<TreeSnapshot>
+  refresh_tree: (id: string, path: string | null) => Promise<TreeSnapshot>
+  read_note: (id: string, path: string) => Promise<NoteSnapshot>
+  read_text_file?: (id: string, path: string) => Promise<TextFileReadResult>
+  get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
+  list_draft_paths?: (id: string) => Promise<string[]>
+  save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>
+  discard_draft?: (id: string, path: string) => Promise<void>
+  list_plan_notes: (id: string) => Promise<string[]>
+  read_plan_notes: (id: string, paths: string[], start: number, maxBytes: number, maxNotes: number) => Promise<{
+    notes: NoteSnapshot[]
+    next_index: number
+  }>
+  plan_link_targets_batch: (
+    id: string,
+    source: string,
+    destination: string,
+    notes: { path: string; targets: string[] }[],
+  ) => Promise<(string | null)[][]>
+  commit_move: (
+    id: string,
+    source: string,
+    destination: string,
+    snapshots: { path: string; version: string }[] | null,
+    rewrites: NoteSnapshot[],
+  ) => Promise<{
+    destination: string
+    updated: string[]
+    failures: { path: string; error: string }[]
+  }>
+  create_note: (id: string, directory: string, name: string) => Promise<string>
+  create_directory: (id: string, directory: string, name: string) => Promise<string>
+  resolve_note_link: (id: string, note: string, href: string) => Promise<{ path: string; fragment: string }>
+  open_workspace_file: (id: string, path: string) => Promise<boolean>
+  reveal_workspace_file: (id: string, path: string) => Promise<void>
+  set_blocked_extensions: (extensions: string[]) => Promise<void>
+  media_url: (id: string) => Promise<string>
+  file_read_url?: (id: string) => Promise<string>
+  open_external_link: (url: string) => Promise<void>
+  save_note: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<NoteSnapshot>
+  save_text_file?: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<LoadedFileSnapshot>
+  set_open_files?: (id: string, paths: string[]) => Promise<void>
+  set_open_notes?: (id: string, paths: string[]) => Promise<void>
+  check_session_paths?: (id: string, paths: string[]) => Promise<string[]>
+  get_session?: (id: string) => Promise<WorkspaceSession | null>
+  save_session?: (id: string, session: WorkspaceSession) => Promise<void>
+  finish_close: () => Promise<void>
+}
+
+export type BulkCloseState = {
+  paths: string[]
+  error: string
+  busy: boolean
+  cancelable: boolean
+}
+
+export type MovePromptState = {
+  paths: string[]
+  error: string
+  busy: boolean
+}
+
+export type DeletePromptState = {
+  path: string
+  isDirectory: boolean
+  mode: SupportedDeletionMode
+  dirtyPaths: string[]
+  busy: boolean
+}
+
+// Re-export commonly paired types for convenience.
+export type {
+  DocumentInfo,
+  EditorLocation,
+  EditorPreferences,
+  FlatOutlineHeading,
+  IndexStatus,
+  LinkResult,
+}
+
+declare global {
+  interface Window {
+    pywebview?: { api?: TreeApi; state: EventTarget }
+  }
+}

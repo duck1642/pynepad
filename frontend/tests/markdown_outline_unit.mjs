@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { extractOutlineFromMarkdown, slugifyHeading } from '../src/markdownOutline.ts'
+import { extractOutlineFromMarkdown, slugifyHeading } from '../src/editor/markdownOutline.ts'
 
 // 1. Frontmatter exclusion (Setext-like date lines inside YAML must not become headings)
 {

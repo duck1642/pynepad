@@ -1,6 +1,6 @@
 import { Marked, type Token, type Tokens } from 'marked'
 import { parseFrontmatter } from './frontmatter.ts'
-import type { FlatOutlineHeading } from './sharedTypes'
+import type { FlatOutlineHeading } from '../sharedTypes'
 
 const outlineParser = new Marked()
 let entityDecoder: HTMLTextAreaElement | null = null

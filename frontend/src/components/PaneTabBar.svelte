@@ -1,8 +1,8 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import type { FileIconId } from './fileIcons'
-  import type { PaneId } from './splitLayout'
-  import type { EditorStatus } from './sharedTypes'
+  import type { PaneId } from '../app/splitLayout'
+  import type { EditorStatus } from '../sharedTypes'
 
   export type PaneTabEntry =
     { kind: 'document'; key: string; path: string; title: string; icon: FileIconId; status?: EditorStatus }

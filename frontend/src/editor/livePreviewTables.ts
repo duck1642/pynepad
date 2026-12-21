@@ -1,0 +1,539 @@
+import type { Range, Transaction } from '@codemirror/state'
+import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
+import type { Tree } from '@lezer/common'
+import { makeIconSvg } from './livePreviewWidgets'
+
+type TableAlignment = 'left' | 'center' | 'right' | null
+
+interface ParsedMarkdownTable {
+  headers: string[]
+  alignments: TableAlignment[]
+  rows: string[][]
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  let trimmed = line.trim()
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1)
+  const cells: string[] = []
+  let current = ''
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === '|') {
+      current += '|'
+      i++
+      continue
+    }
+    if (ch === '|') {
+      cells.push(current.trim())
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+function parseTableAlignment(cell: string): TableAlignment | undefined {
+  const trimmed = cell.trim()
+  if (!/^:?-{1,}:?$/.test(trimmed)) return undefined
+  const left = trimmed.startsWith(':')
+  const right = trimmed.endsWith(':')
+  if (left && right) return 'center'
+  if (right) return 'right'
+  if (left) return 'left'
+  return null
+}
+
+function parseMarkdownTable(raw: string): ParsedMarkdownTable | null {
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0)
+  if (lines.length < 2) return null
+  const headers = splitMarkdownTableRow(lines[0])
+  if (headers.length === 0) return null
+  const delimCells = splitMarkdownTableRow(lines[1])
+  if (delimCells.length !== headers.length) return null
+  const alignments: TableAlignment[] = []
+  for (const cell of delimCells) {
+    const align = parseTableAlignment(cell)
+    if (align === undefined) return null
+    alignments.push(align)
+  }
+  const rows: string[][] = []
+  for (const line of lines.slice(2)) {
+    const parsed = splitMarkdownTableRow(line)
+    if (parsed.length > headers.length) return null
+    rows.push(Array.from({ length: headers.length }, (_, idx) => parsed[idx] ?? ''))
+  }
+  return { headers, alignments, rows }
+}
+
+function serializeTableCell(text: string): string {
+  return text.replace(/\r?\n+/g, ' ').replace(/(?<!\\)\|/g, '\\|').trim()
+}
+
+function serializeMarkdownTable(
+  headers: string[],
+  alignments: TableAlignment[],
+  rows: string[][],
+): string {
+  const headerLine = `| ${headers.map(serializeTableCell).join(' | ')} |`
+  const delimLine = `| ${alignments
+    .map((align) => {
+      if (align === 'center') return ':---:'
+      if (align === 'right') return '---:'
+      if (align === 'left') return ':---'
+      return '---'
+    })
+    .join(' | ')} |`
+  const bodyLines = rows.map(
+    (row) => `| ${Array.from({ length: headers.length }, (_, i) => serializeTableCell(row[i] ?? '')).join(' | ')} |`,
+  )
+  return [headerLine, delimLine, ...bodyLines].join('\n')
+}
+
+interface TableWidgetState {
+  from: number
+  to: number
+  raw: string
+  needsRebuild: boolean
+}
+
+const tableWidgetStates = new WeakMap<HTMLElement, TableWidgetState>()
+const activeTableMenus = new WeakMap<HTMLElement, () => void>()
+let dismissActiveTableMenu: (() => void) | null = null
+
+export class TableBlockWidget extends WidgetType {
+  constructor(
+    readonly raw: string,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super()
+  }
+
+  eq(other: TableBlockWidget): boolean {
+    return other.raw === this.raw && other.from === this.from && other.to === this.to
+  }
+
+  updateDOM(dom: HTMLElement): boolean {
+    const state = tableWidgetStates.get(dom)
+    if (!state) return false
+    if (this.raw === state.raw && !state.needsRebuild) {
+      state.from = this.from
+      state.to = this.to
+      return true
+    }
+    return false
+  }
+
+  destroy(dom: HTMLElement): void {
+    activeTableMenus.get(dom)?.()
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const parsed = parseMarkdownTable(this.raw)
+    const block = document.createElement('div')
+    block.className = 'cm-lp-table-block'
+    block.contentEditable = 'false'
+    if (!parsed) {
+      const fallback = document.createElement('pre')
+      fallback.textContent = this.raw
+      block.appendChild(fallback)
+      return block
+    }
+
+    const widgetState: TableWidgetState = {
+      from: this.from,
+      to: this.to,
+      raw: this.raw,
+      needsRebuild: false,
+    }
+    tableWidgetStates.set(block, widgetState)
+
+    const headers = [...parsed.headers]
+    const alignments = [...parsed.alignments]
+    const rows = parsed.rows.map((r) => [...r])
+
+    const commit = (rebuild = false) => {
+      const nextRaw = serializeMarkdownTable(headers, alignments, rows)
+      if (nextRaw === widgetState.raw) return
+      if (widgetState.from < 0 || widgetState.to > view.state.doc.length) return
+      const prevRaw = widgetState.raw
+      const prevFrom = widgetState.from
+      const prevTo = widgetState.to
+      let prefix = 0
+      const minLen = Math.min(prevRaw.length, nextRaw.length)
+      while (prefix < minLen && prevRaw[prefix] === nextRaw[prefix]) prefix++
+      let suffix = 0
+      while (
+        suffix < minLen - prefix &&
+        prevRaw[prevRaw.length - 1 - suffix] === nextRaw[nextRaw.length - 1 - suffix]
+      ) {
+        suffix++
+      }
+      widgetState.raw = nextRaw
+      widgetState.to = prevFrom + nextRaw.length
+      widgetState.needsRebuild = rebuild
+      view.dispatch({
+        changes: {
+          from: prevFrom + prefix,
+          to: prevTo - suffix,
+          insert: nextRaw.slice(prefix, nextRaw.length - suffix),
+        },
+      })
+    }
+
+    const rowWrap = document.createElement('div')
+    rowWrap.className = 'cm-lp-table-row-wrap'
+
+    const scrollBox = document.createElement('div')
+    scrollBox.className = 'cm-lp-table-scroll'
+
+    const table = document.createElement('table')
+    table.className = 'cm-lp-table'
+
+    const thead = document.createElement('thead')
+    const headRow = document.createElement('tr')
+    const cellElements: HTMLElement[][] = []
+    const headCells: HTMLElement[] = []
+
+    const focusCell = (rIdx: number, cIdx: number) => {
+      const target = cellElements[rIdx]?.[cIdx]
+      if (!target) return
+      target.focus()
+      const sel = window.getSelection()
+      if (sel) {
+        const range = document.createRange()
+        range.selectNodeContents(target)
+        range.collapse(false)
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+    }
+
+    const openContextMenu = (event: MouseEvent, isHeader: boolean, rowIdx: number, colIdx: number) => {
+      if (view.state.readOnly) return
+      event.preventDefault()
+      event.stopPropagation()
+      dismissActiveTableMenu?.()
+
+      const menu = document.createElement('div')
+      menu.className = 'cm-lp-table-menu'
+      menu.setAttribute('role', 'menu')
+      menu.tabIndex = -1
+      let closed = false
+
+      const getEnabledItems = () =>
+        Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+
+      const close = () => {
+        if (closed) return
+        closed = true
+        document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+        document.removeEventListener('contextmenu', onOutsideContextMenu, true)
+        document.removeEventListener('keydown', onKeyDown, true)
+        window.removeEventListener('blur', close)
+        window.removeEventListener('scroll', close, true)
+        window.removeEventListener('resize', close)
+        menu.remove()
+        if (dismissActiveTableMenu === close) dismissActiveTableMenu = null
+        if (activeTableMenus.get(block) === close) activeTableMenus.delete(block)
+      }
+
+      const onOutsidePointerDown = (pointerEvent: PointerEvent) => {
+        if (pointerEvent.target instanceof Node && menu.contains(pointerEvent.target)) return
+        close()
+      }
+
+      const onOutsideContextMenu = (ctxEvent: MouseEvent) => {
+        if (ctxEvent.target instanceof Node && menu.contains(ctxEvent.target)) return
+        close()
+      }
+
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault()
+          keyEvent.stopPropagation()
+          close()
+          return
+        }
+        if (
+          keyEvent.key === 'ArrowDown'
+          || keyEvent.key === 'ArrowUp'
+          || keyEvent.key === 'Home'
+          || keyEvent.key === 'End'
+        ) {
+          keyEvent.preventDefault()
+          keyEvent.stopPropagation()
+          const items = getEnabledItems()
+          if (items.length === 0) return
+          const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+          if (keyEvent.key === 'Home') {
+            items[0].focus()
+          } else if (keyEvent.key === 'End') {
+            items[items.length - 1].focus()
+          } else if (keyEvent.key === 'ArrowDown') {
+            items[activeIdx === -1 ? 0 : (activeIdx + 1) % items.length].focus()
+          } else {
+            items[activeIdx === -1 ? items.length - 1 : (activeIdx - 1 + items.length) % items.length].focus()
+          }
+        }
+      }
+
+      const addMenuItem = (label: string, disabled: boolean, onAction: () => void) => {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'cm-lp-table-menu-item'
+        btn.setAttribute('role', 'menuitem')
+        btn.textContent = label
+        btn.disabled = disabled
+        btn.addEventListener('mousedown', (mouseEvent) => {
+          mouseEvent.preventDefault()
+          mouseEvent.stopPropagation()
+        })
+        btn.addEventListener('click', (clickEvent) => {
+          clickEvent.preventDefault()
+          clickEvent.stopPropagation()
+          if (disabled) return
+          close()
+          if (!block.isConnected || view.state.readOnly) return
+          onAction()
+          view.focus()
+        })
+        menu.appendChild(btn)
+      }
+
+      if (!isHeader) {
+        addMenuItem('Delete row', false, () => {
+          if (rowIdx < 0 || rowIdx >= rows.length) return
+          rows.splice(rowIdx, 1)
+          commit(true)
+        })
+      }
+      addMenuItem('Delete column', headers.length <= 1, () => {
+        if (headers.length <= 1 || colIdx < 0 || colIdx >= headers.length) return
+        headers.splice(colIdx, 1)
+        alignments.splice(colIdx, 1)
+        for (const row of rows) row.splice(colIdx, 1)
+        commit(true)
+      })
+
+      menu.style.left = `${event.clientX}px`
+      menu.style.top = `${event.clientY}px`
+      document.body.appendChild(menu)
+      const rect = menu.getBoundingClientRect()
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8)
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8)
+      menu.style.left = `${Math.max(8, Math.min(event.clientX, maxLeft))}px`
+      menu.style.top = `${Math.max(8, Math.min(event.clientY, maxTop))}px`
+
+      document.addEventListener('pointerdown', onOutsidePointerDown, true)
+      document.addEventListener('contextmenu', onOutsideContextMenu, true)
+      document.addEventListener('keydown', onKeyDown, true)
+      window.addEventListener('blur', close)
+      window.addEventListener('scroll', close, true)
+      window.addEventListener('resize', close)
+      dismissActiveTableMenu = close
+      activeTableMenus.set(block, close)
+      const firstEnabled = getEnabledItems()[0]
+      if (firstEnabled) firstEnabled.focus()
+      else menu.focus()
+    }
+
+    const bindCellEvents = (cell: HTMLElement, isHeader: boolean, rowIdx: number, colIdx: number) => {
+      cell.contentEditable = 'true'
+      cell.spellcheck = true
+      const align = alignments[colIdx]
+      if (align) cell.style.textAlign = align
+
+      cell.addEventListener('contextmenu', (event) => {
+        openContextMenu(event, isHeader, rowIdx, colIdx)
+      })
+
+      cell.addEventListener('input', () => {
+        const value = (cell.textContent ?? '').replace(/\u00a0/g, ' ')
+        if (isHeader) headers[colIdx] = value
+        else rows[rowIdx][colIdx] = value
+        commit(false)
+      })
+
+      cell.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+          event.preventDefault()
+          event.stopPropagation()
+          const sel = window.getSelection()
+          if (sel) {
+            const range = document.createRange()
+            range.selectNodeContents(cell)
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }
+          return
+        }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          commit(false)
+          return
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          const flatRow = isHeader ? 0 : rowIdx + 1
+          if (flatRow + 1 < cellElements.length) {
+            focusCell(flatRow + 1, colIdx)
+          } else {
+            cell.blur()
+          }
+          return
+        }
+        if (event.key === 'Tab') {
+          event.preventDefault()
+          const flatRow = isHeader ? 0 : rowIdx + 1
+          const totalCols = headers.length
+          if (event.shiftKey) {
+            if (colIdx > 0) focusCell(flatRow, colIdx - 1)
+            else if (flatRow > 0) focusCell(flatRow - 1, totalCols - 1)
+          } else {
+            if (colIdx + 1 < totalCols) focusCell(flatRow, colIdx + 1)
+            else if (flatRow + 1 < cellElements.length) focusCell(flatRow + 1, 0)
+            else {
+              rows.push(Array(headers.length).fill(''))
+              commit(true)
+            }
+          }
+        }
+      })
+
+      cell.addEventListener('blur', (event) => {
+        const nextTarget = event.relatedTarget
+        if (nextTarget instanceof Node && table.contains(nextTarget)) return
+        commit(false)
+      })
+    }
+
+    headers.forEach((text, cIdx) => {
+      const th = document.createElement('th')
+      th.textContent = text
+      bindCellEvents(th, true, 0, cIdx)
+      headRow.appendChild(th)
+      headCells.push(th)
+    })
+    cellElements.push(headCells)
+    thead.appendChild(headRow)
+    table.appendChild(thead)
+
+    const tbody = document.createElement('tbody')
+    rows.forEach((row, rIdx) => {
+      const tr = document.createElement('tr')
+      const bodyCells: HTMLElement[] = []
+      row.forEach((text, cIdx) => {
+        const td = document.createElement('td')
+        td.textContent = text
+        bindCellEvents(td, false, rIdx, cIdx)
+        tr.appendChild(td)
+        bodyCells.push(td)
+      })
+      cellElements.push(bodyCells)
+      tbody.appendChild(tr)
+    })
+    table.appendChild(tbody)
+
+    scrollBox.appendChild(table)
+
+    const addColZone = document.createElement('div')
+    addColZone.className = 'cm-lp-table-add-col-zone'
+    const addColBtn = document.createElement('button')
+    addColBtn.type = 'button'
+    addColBtn.className = 'cm-lp-table-add-col'
+    addColBtn.setAttribute('aria-label', 'Add column')
+    addColBtn.title = 'Add column'
+    addColBtn.appendChild(makeIconSvg('plus', 14))
+    addColBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    addColBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      headers.push(`Column ${headers.length + 1}`)
+      alignments.push(null)
+      for (const row of rows) row.push('')
+      commit(true)
+    })
+    addColZone.appendChild(addColBtn)
+
+    rowWrap.append(scrollBox, addColZone)
+
+    const addRowZone = document.createElement('div')
+    addRowZone.className = 'cm-lp-table-add-row-zone'
+    const addRowBtn = document.createElement('button')
+    addRowBtn.type = 'button'
+    addRowBtn.className = 'cm-lp-table-add-row'
+    addRowBtn.setAttribute('aria-label', 'Add row')
+    addRowBtn.title = 'Add row'
+    addRowBtn.appendChild(makeIconSvg('plus', 14))
+    addRowBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    addRowBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      rows.push(Array(headers.length).fill(''))
+      commit(true)
+    })
+    addRowZone.appendChild(addRowBtn)
+
+    block.append(rowWrap, addRowZone)
+    return block
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+export function buildTableBlocks(
+  state: EditorView['state'],
+  tree: Tree,
+  fmBlockTo: number,
+): DecorationSet {
+  const ranges: Range<Decoration>[] = []
+  tree.iterate({
+    enter(nodeRef) {
+      if (nodeRef.name !== 'Table') return
+      if (fmBlockTo > 0 && nodeRef.from < fmBlockTo) return false
+      const raw = state.sliceDoc(nodeRef.from, nodeRef.to)
+      if (!parseMarkdownTable(raw)) return false
+      ranges.push(
+        Decoration.replace({
+          widget: new TableBlockWidget(raw, nodeRef.from, nodeRef.to),
+          block: true,
+        }).range(nodeRef.from, nodeRef.to),
+      )
+      return false
+    },
+  })
+  return Decoration.set(ranges, true)
+}
+
+export function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean {
+  let affected = false
+  tr.changes.iterChanges((fromA, toA) => {
+    if (affected) return
+    existing.between(Math.max(0, fromA - 1), toA + 1, () => {
+      affected = true
+      return false
+    })
+  })
+  if (affected) return true
+  tr.changes.iterChanges((_fromA, _toA, fromB, toB) => {
+    if (affected) return
+    const startLine = tr.state.doc.lineAt(fromB)
+    const endLine = toB > startLine.to ? tr.state.doc.lineAt(toB) : startLine
+    for (let n = startLine.number; n <= endLine.number; n++) {
+      if (tr.state.doc.line(n).text.includes('|')) {
+        affected = true
+        break
+      }
+    }
+  })
+  return affected
+}

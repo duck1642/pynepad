@@ -4,15 +4,15 @@
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
   import DOMPurify from 'dompurify'
-  import Icon from './Icon.svelte'
-  import { icons } from './icons'
-  import PopupMenu from './PopupMenu.svelte'
+  import Icon from '../components/Icon.svelte'
+  import { icons } from '../components/icons'
+  import PopupMenu from '../components/PopupMenu.svelte'
   import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
-  import { FileSession } from './fileSession.svelte'
+  import { FileSession } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
-  import { readNoteFast } from './fastFileRead'
+  import { readNoteFast } from '../app/fastFileRead'
   import {
     createMarkdownEditorExtensions,
     highlightCodeElement,
@@ -31,7 +31,7 @@
     PageWidthPreset,
     SearchSnapshot,
     SurfaceMode,
-  } from './sharedTypes'
+  } from '../sharedTypes'
 
   const markdownParser = new Marked()
 
@@ -40,7 +40,7 @@
     return className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? ''
   }
 
-  import type { DocumentInfo } from './sharedTypes'
+  import type { DocumentInfo } from '../sharedTypes'
 
   let {
     workspaceId,

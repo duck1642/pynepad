@@ -8,7 +8,7 @@
     resolveShortcuts,
     shortcutFromEvent,
     type ShortcutActionId,
-  } from './shortcuts'
+  } from '../app/shortcuts'
   import {
     DEFAULT_PALETTE_PREFIXES,
     PALETTE_MODE_DEFINITIONS,
@@ -18,7 +18,7 @@
     resolvePalettePrefixes,
     validatePalettePrefixDraft,
     type PalettePrefixMode,
-  } from './paletteModes'
+  } from '../app/paletteModes'
   import type {
     AppearanceFonts,
     AppearanceFontSizes,
@@ -34,7 +34,7 @@
     NoteMode,
     SupportedDeletionMode,
     ThemeId,
-  } from './sharedTypes'
+  } from '../sharedTypes'
 
   type Scope = 'workspace' | 'application'
 

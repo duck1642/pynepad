@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readNoteFast, readTextFileResultFast } from '../src/fastFileRead.ts'
+import { readNoteFast, readTextFileResultFast } from '../src/app/fastFileRead.ts'
 
 const originalFetch = globalThis.fetch
 try {

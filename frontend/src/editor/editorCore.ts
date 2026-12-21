@@ -25,7 +25,7 @@ import {
   type KeyBinding,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { icons } from './icons'
+import { icons } from '../components/icons'
 
 export function createFoldMarker(open: boolean): HTMLElement {
   const wrapper = document.createElement('span')

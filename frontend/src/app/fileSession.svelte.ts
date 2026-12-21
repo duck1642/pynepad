@@ -1,5 +1,5 @@
-import type { DocumentLoadReason } from './editorCore'
-import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from './sharedTypes'
+import type { DocumentLoadReason } from '../editor/editorCore'
+import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from '../sharedTypes'
 
 const draftDebounceMs = 600
 const draftFlushIntervalMs = 2000

@@ -1,5 +1,5 @@
 import type { FileReadOutcome } from './fileSession.svelte'
-import type { LoadedFileSnapshot, TextFileReadResult } from './sharedTypes'
+import type { LoadedFileSnapshot, TextFileReadResult } from '../sharedTypes'
 
 const utf8PreserveBomDecoder = new TextDecoder('utf-8', { ignoreBOM: true })
 

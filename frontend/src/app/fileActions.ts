@@ -1,4 +1,4 @@
-import type { TextFileReadResult } from './sharedTypes'
+import type { TextFileReadResult } from '../sharedTypes'
 
 const KNOWN_EXTERNAL_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.jxl', '.bmp', '.ico', '.tif', '.tiff', '.avif', '.heic', '.heif', '.psd',

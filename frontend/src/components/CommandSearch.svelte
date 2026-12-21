@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
-  import { isKnownExternalFile } from './fileActions'
+  import { isKnownExternalFile } from '../app/fileActions'
   import type { FileIconId } from './fileIcons'
   import type { TreeContextTarget } from './FileTreePanel.svelte'
   import type {
@@ -16,7 +16,7 @@
     ReplacePreviewResponse,
     ReplaceTarget,
     SearchSnapshot,
-  } from './sharedTypes'
+  } from '../sharedTypes'
   import {
     DEFAULT_PALETTE_PREFIXES,
     PALETTE_MODE_DEFINITIONS,
@@ -24,7 +24,7 @@
     type PaletteCommand,
     type PaletteMode,
     type PalettePrefixMode,
-  } from './paletteModes'
+  } from '../app/paletteModes'
 
   let {
     workspaceId,

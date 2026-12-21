@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RecoveryDraft } from './sharedTypes'
+  import type { RecoveryDraft } from '../sharedTypes'
 
   let { workspaceId, openPaths, normalizePath, listPaths, getDraft, discard }: {
     workspaceId: string

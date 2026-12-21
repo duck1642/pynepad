@@ -3,7 +3,7 @@
   import BacklinksPanel from './BacklinksPanel.svelte'
   import Icon from './Icon.svelte'
   import PanelResizeHandle from './PanelResizeHandle.svelte'
-  import type { FlatOutlineHeading, IndexStatus, LinkResult } from './sharedTypes'
+  import type { FlatOutlineHeading, IndexStatus, LinkResult } from '../sharedTypes'
 
   type OutlineHeading = FlatOutlineHeading & { children: OutlineHeading[] }
 

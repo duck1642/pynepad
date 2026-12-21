@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
-  import type { IndexStatus, LinkResult } from './sharedTypes'
+  import type { IndexStatus, LinkResult } from '../sharedTypes'
 
   let {
     notePath,

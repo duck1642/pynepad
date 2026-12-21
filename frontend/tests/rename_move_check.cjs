@@ -100,7 +100,10 @@ const net = require('node:net');
             editor: { autosave: false, auto_reload: true, reload_notice: true },
           }),
           get_workspace_settings: async () => ({
-            automatic_link_update: true, appearance: window.appearance, new_notes_folder: '.',
+            automatic_link_update: true,
+            appearance: window.appearance,
+            new_notes_folder: '.',
+            default_note_mode: 'source',
           }),
           open_workspace: async () => snap(),
           get_tree: async () => snap(),
@@ -332,7 +335,7 @@ const net = require('node:net');
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.txt"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
     await submitInputPrompt('notes.py');
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').waitFor();
-    assert.equal(await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .text-editor-lang').innerText(), 'Python');
+    await page.locator('.status-details').getByText('Python', { exact: true }).waitFor();
 
     // Attempt .py -> .md and .py -> .pdf are both rejected cleanly without closing tab.
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();

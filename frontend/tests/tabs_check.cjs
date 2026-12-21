@@ -143,7 +143,7 @@ const net = require('node:net');
     await editorFor('note.md').waitFor();
     await page.evaluate(() => { window.rejectRegistration = true; });
     await page.getByRole('button', { name: 'Navigate back' }).click();
-    await page.getByText('Could not update the open note list.').waitFor();
+    await page.getByText('Could not update the open file list.').waitFor();
     assert.equal(await editorFor('note.md').isVisible(), true);
     assert.equal(await page.getByRole('button', { name: 'Navigate back' }).isEnabled(), true);
     await page.evaluate(() => { window.rejectRegistration = false; });

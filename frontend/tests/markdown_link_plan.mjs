@@ -5,8 +5,8 @@ import { createServer } from 'vite'
 import { isMap, parseDocument } from 'yaml'
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
-const { applyMarkdownTargetReplacements, applyMarkdownTargetReplacementsWithReport, planMoveLinks } = await server.ssrLoadModule('/src/markdownLinkPlan.ts')
-const { markdownLinkRanges } = await server.ssrLoadModule('/src/markdownLinkRanges.ts')
+const { applyMarkdownTargetReplacements, applyMarkdownTargetReplacementsWithReport, planMoveLinks } = await server.ssrLoadModule('/src/editor/markdownLinkPlan.ts')
+const { markdownLinkRanges } = await server.ssrLoadModule('/src/editor/markdownLinkRanges.ts')
 await server.close()
 
 const source = '😀 [first](a.md#part) ![image](<some file.png>)\r\n\r\n[ref][id]\r\n\r\n[id]: a.md "Title"\r\n\r\n`[code](a.md)`\r\n'

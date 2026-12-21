@@ -4,7 +4,7 @@ import {
   buildLiveFrontmatterDecorations,
   extractFrontmatterPrefix,
   inspectLiveFrontmatter,
-} from '../src/frontmatterLive.ts'
+} from '../src/editor/frontmatterLive.ts'
 
 function collectDecos(docText, cursorRanges = []) {
   const doc = Text.of(docText.split('\n'))

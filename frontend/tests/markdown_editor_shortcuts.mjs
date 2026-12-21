@@ -6,7 +6,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
 try {
-  const { createMarkdownEditorExtensions } = await server.ssrLoadModule('/src/markdownEditor.ts')
+  const { createMarkdownEditorExtensions } = await server.ssrLoadModule('/src/editor/markdownEditor.ts')
 
   function foldAtFirstLine(doc) {
     const state = EditorState.create({ doc, extensions: createMarkdownEditorExtensions([]) })

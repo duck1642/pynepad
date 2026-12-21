@@ -638,8 +638,9 @@ async function maybeScreenshot(page, filename) {
     for (const key of ['cont', 'taskCont', 'nextCont']) {
       assert.ok(liveList[key] && sourceList[key], `Missing metrics for ${key}`);
       assert.ok(liveList[key].indentWidth > 0, `Expected .cm-list-indent on Live ${key}`);
-      assert.ok(Math.abs(liveList[key].indentWidth - sourceList[key].indentWidth) <= 1, `Indent width mismatch for ${key}: live=${liveList[key].indentWidth} source=${sourceList[key].indentWidth}`);
-      assert.ok(Math.abs(liveList[key].textX - sourceList[key].textX) <= 1, `Text X mismatch for ${key}: live=${liveList[key].textX} source=${sourceList[key].textX}`);
+      assert.ok(liveList[key].indentWidth > sourceList[key].indentWidth, `Expected Live C·2.4em indent > Source monospace for ${key}: live=${liveList[key].indentWidth} source=${sourceList[key].indentWidth}`);
+      assert.ok(Math.abs(liveList[key].indentWidth - liveList.cont.indentWidth) <= 1, `Live indent consistency mismatch for ${key}`);
+      assert.ok(Math.abs(liveList[key].textX - liveList.cont.textX) <= 1, `Live text X consistency mismatch for ${key}`);
       assert.equal(liveList[key].hasGuide, true, `Expected .cm-list-guide on Live ${key}`);
       assert.equal(sourceList[key].hasGuide, true, `Expected .cm-list-guide on Source ${key}`);
       assert.ok(liveList[key].guideVar.includes('linear-gradient'), `Expected --list-guides on Live ${key}`);
@@ -994,6 +995,242 @@ async function maybeScreenshot(page, filename) {
     await page.keyboard.press('Control+z');
     await page.waitForTimeout(80);
     assert.equal((await readEditorSnapshot(rightSlot)).doc, rightBefore.doc, 'Case C: right pane restored');
+
+    // Close split view for clean List UX regression checks on left pane
+    await page.locator('.document-tabs[data-pane="right"] .document-tab-close').click();
+    await page.setViewportSize({ width: 900, height: 820 });
+    await page.getByRole('button', { name: 'list_cont.md', exact: true }).click();
+    const uxPanel = page.locator('.note-panel[data-note-path="list_cont.md"]');
+    await uxPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Regression (List UX): classic bullet vertical centering, 3px item gap, neutral border-left caret, 0ch guides + active ancestor highlight
+    const uxMetrics = await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const lines = Array.from(document.querySelectorAll('.note-panel[data-note-path="list_cont.md"] .cm-line'));
+      const rootLine = lines.find((el) => el.textContent.includes('Root'));
+      const childLine = lines.find((el) => el.textContent.includes('child'));
+      const bullet = rootLine?.querySelector('.cm-lp-bullet');
+      const br = bullet?.getBoundingClientRect();
+      const range = document.createRange();
+      let textMid = null;
+      const w = document.createTreeWalker(rootLine, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        const idx = n.nodeValue.indexOf('Root');
+        if (idx >= 0) {
+          range.setStart(n, idx);
+          range.setEnd(n, idx + 4);
+          const tr = range.getBoundingClientRect();
+          textMid = (tr.top + tr.bottom) / 2;
+          break;
+        }
+      }
+      // Put cursor on child line so ancestor guide at col 0 is active
+      const childPos = view.state.doc.toString().indexOf('child');
+      view.dispatch({ selection: { anchor: childPos, head: childPos } });
+      view.focus();
+      return {
+        bulletDiffMid: br && textMid !== null ? +Math.abs(((br.top + br.bottom) / 2) - textMid).toFixed(2) : null,
+        childHasItemStart: childLine?.classList.contains('cm-list-item-start') ?? false,
+        childPaddingTop: childLine ? parseFloat(getComputedStyle(childLine).paddingTop) : null,
+        childGuideStyle: childLine?.getAttribute('style') ?? '',
+      };
+    });
+    await page.waitForTimeout(60);
+    const activeGuideAndCaret = await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const lines = Array.from(document.querySelectorAll('.note-panel[data-note-path="list_cont.md"] .cm-line'));
+      const childLine = lines.find((el) => el.textContent.includes('child'));
+      const lr = childLine.getBoundingClientRect();
+      const lineStart = view.state.doc.lineAt(view.state.selection.main.head).from;
+      const caret0 = view.coordsAtPos(lineStart, 1);
+      const guideX = parseFloat(getComputedStyle(childLine, '::before').backgroundPositionX.split(',')[0]) + 2;
+      const cursor = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-cursor-primary');
+      return {
+        guideUsesActiveVar: (childLine.getAttribute('style') || '').includes('var(--guide-active)'),
+        col0DeltaPx: caret0 ? +Math.abs(guideX - (caret0.left - lr.left)).toFixed(2) : null,
+        borderLeftWidth: cursor ? getComputedStyle(cursor).borderLeftWidth : null,
+        afterContent: cursor ? getComputedStyle(cursor, '::after').content : null,
+      };
+    });
+    assert.ok(uxMetrics.bulletDiffMid !== null && uxMetrics.bulletDiffMid <= 1.2, `Bullet vertical centering diff ${uxMetrics.bulletDiffMid} > 1.2px`);
+    assert.equal(uxMetrics.childHasItemStart, true, 'Expected .cm-list-item-start on second list item');
+    assert.equal(uxMetrics.childPaddingTop, 4, 'Expected 3px item gap (padding-top: 4px)');
+    assert.equal(activeGuideAndCaret.guideUsesActiveVar, true, 'Expected active ancestor guide to use var(--guide-active)');
+    assert.ok(activeGuideAndCaret.col0DeltaPx !== null && activeGuideAndCaret.col0DeltaPx <= 1.5, `Guide/caret col 0 delta ${activeGuideAndCaret.col0DeltaPx} > 1.5px`);
+    assert.equal(activeGuideAndCaret.borderLeftWidth, '1px', 'Expected 1px border-left caret');
+    assert.equal(activeGuideAndCaret.afterContent, 'none', 'Expected no ::after caret pseudo-element');
+
+    // Regression: nested ordered list hanging indent (9. -> 10. -> 11.) aligns wrapped rows under text, not marker
+    const origUxDoc = await readEditorSnapshot(uxPanel).then((s) => s.doc);
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const doc = [
+        '9. Dokuzuncu madde: uzun metin satir sonuna ulastiginda gorsel devam satiri kendi metin hizasinda kalmali.',
+        '    10. Onuncu madde: iki basamakli numara nedeniyle hanging indent birkac piksel daha genis olmali ve devam satiri metinle hizalanmali.',
+        '        11. On birinci madde: tum liste turlerinde imlec yuksekligi sabit kalmali ve metinle hizalanmali.',
+        '',
+        '```js',
+        'const arr = [1, 2]',
+        '```',
+        '',
+      ].join('\n');
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, selection: { anchor: doc.length, head: doc.length } });
+      view.focus();
+    });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    await page.waitForTimeout(100);
+    const nestedOrd = await uxPanel.evaluate(() => {
+      const scroller = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-scroller');
+      const sr = scroller.getBoundingClientRect();
+      const lines = Array.from(document.querySelectorAll('.note-panel[data-note-path="list_cont.md"] .cm-line'));
+      const measure = (needle) => {
+        const line = lines.find((el) => el.textContent.includes(needle));
+        if (!line) return null;
+        const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let n; let started = false;
+        const range = document.createRange();
+        const rects = [];
+        while ((n = w.nextNode())) {
+          const val = n.nodeValue || '';
+          if (!started) {
+            const idx = val.indexOf(needle);
+            if (idx < 0) continue;
+            started = true;
+            range.setStart(n, idx);
+            range.setEnd(n, val.length);
+          } else {
+            range.selectNodeContents(n);
+          }
+          for (const r of range.getClientRects()) {
+            if (r.width > 0.5 && r.height > 1) rects.push({ top: r.top - sr.top, left: r.left - sr.left });
+          }
+        }
+        const rows = [];
+        for (const r of rects) {
+          let row = rows.find((x) => Math.abs(x.top - r.top) < 6);
+          if (!row) { row = { top: r.top, left: r.left }; rows.push(row); }
+          else row.left = Math.min(row.left, r.left);
+        }
+        rows.sort((a, b) => a.top - b.top);
+        const guideCount = line.classList.contains('cm-list-guide')
+          ? getComputedStyle(line, '::before').backgroundPositionX.split(',').length
+          : 0;
+        return {
+          rows: rows.length,
+          maxDeltaPx: rows.length >= 2 ? +Math.max(...rows.slice(1).map((r) => Math.abs(r.left - rows[0].left))).toFixed(2) : null,
+          guideCount,
+        };
+      };
+      return {
+        ten: measure('Onuncu'),
+        eleven: measure('On birinci'),
+      };
+    });
+    assert.ok(nestedOrd.ten && nestedOrd.ten.rows >= 2 && nestedOrd.ten.maxDeltaPx <= 2, `Nested 10. wrap failed: ${JSON.stringify(nestedOrd.ten)}`);
+    assert.ok(nestedOrd.eleven && nestedOrd.eleven.rows >= 2 && nestedOrd.eleven.maxDeltaPx <= 2, `Nested 11. wrap failed: ${JSON.stringify(nestedOrd.eleven)}`);
+    assert.equal(nestedOrd.eleven.guideCount, 2, 'Expected 2 ancestor guides on nested 11.');
+
+    // Regression: smart list typing (Enter continue/outdent/exit, completed TODO -> unchecked, empty raw marker, active-raw TODO & code bracket matching)
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '```js\nconst arr = [1, 2]\n```\n\n' } });
+      view.dispatch({ selection: { anchor: view.state.doc.length, head: view.state.doc.length } });
+      view.focus();
+    });
+    await page.keyboard.type('- Root');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(40);
+    // Empty root item shows raw marker (no bullet widget)
+    assert.equal(await uxPanel.locator('.cm-line').last().locator('.cm-lp-bullet').count(), 0, 'Empty active item must show raw marker');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Child');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter'); // outdent empty nested -> '- '
+    await page.waitForTimeout(40);
+    assert.ok((await readEditorSnapshot(uxPanel)).doc.endsWith('- Root\n    - Child\n- '), 'Empty nested Enter must outdent');
+    await page.keyboard.press('Enter'); // exit root -> ''
+    await page.waitForTimeout(40);
+    assert.ok((await readEditorSnapshot(uxPanel)).doc.endsWith('- Root\n    - Child\n'), 'Empty root Enter must exit list');
+
+    // Active-raw TODO typing suppresses bullet & bracket highlight box; code block retains bracket matching
+    await page.keyboard.type('- [');
+    await page.waitForTimeout(50);
+    assert.equal(await uxPanel.locator('.cm-line').last().locator('.cm-lp-bullet').count(), 0, 'No bullet while typing - [');
+    assert.equal(await uxPanel.locator('.cm-line').last().evaluate((el) => el.classList.contains('cm-lp-task-typing')), true, 'Task typing class applied');
+    await page.keyboard.type(' ]');
+    await page.waitForTimeout(50);
+    assert.equal(await uxPanel.locator('.cm-line').last().locator('.cm-lp-bullet').count(), 0, 'No bullet while typing - [ ]');
+    await page.keyboard.type(' DoneItem');
+    await page.waitForTimeout(50);
+    assert.equal(await uxPanel.locator('.cm-line').last().locator('.cm-lp-checkbox').count(), 1, 'Checkbox renders after text');
+
+    // Check completed TODO Enter spawns unchecked [ ]
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const doc = view.state.doc.toString().replace('- [ ] DoneItem', '- [x] DoneItem');
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, selection: { anchor: doc.length, head: doc.length } });
+      view.focus();
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(40);
+    assert.ok((await readEditorSnapshot(uxPanel)).doc.endsWith('- [x] DoneItem\n- [ ] '), 'Enter on [x] task must spawn unchecked [ ]');
+
+    // Code block still keeps matching bracket highlight
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const pos = view.state.doc.toString().indexOf('[');
+      view.dispatch({ selection: { anchor: pos, head: pos } });
+      view.focus();
+    });
+    await page.waitForTimeout(60);
+    assert.ok(await uxPanel.locator('.cm-lp-codeblock .cm-matchingBracket').count() >= 1, 'Code block must keep matchingBracket highlight');
+
+    // Reduced-motion mode must not freeze CodeMirror's .cm-cursorLayer blink
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForTimeout(40);
+    const reducedMotionCaret = await uxPanel.evaluate(() => {
+      const layer = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-cursorLayer');
+      const tab = document.querySelector('.document-tab.active');
+      const lcs = layer ? getComputedStyle(layer) : null;
+      const tcs = tab ? getComputedStyle(tab) : null;
+      return {
+        durationSec: lcs ? parseFloat(lcs.animationDuration) : 0,
+        iterations: lcs ? lcs.animationIterationCount : null,
+        uiTransitionSec: tcs ? parseFloat(tcs.transitionDuration) : null,
+      };
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.equal(reducedMotionCaret.iterations, 'infinite', 'Caret layer must keep infinite blink under reduced motion');
+    assert.ok(reducedMotionCaret.durationSec >= 1, `Caret blink duration should be >= 1s, got ${reducedMotionCaret.durationSec}s`);
+    assert.ok(reducedMotionCaret.uiTransitionSec !== null && reducedMotionCaret.uiTransitionSec < 0.01, `UI transitions must stay reduced, got ${reducedMotionCaret.uiTransitionSec}s`);
+
+    // Restore list_cont.md original content
+    await uxPanel.evaluate((_root, orig) => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      t.view.dispatch({ changes: { from: 0, to: t.view.state.doc.length, insert: orig } });
+    }, origUxDoc);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

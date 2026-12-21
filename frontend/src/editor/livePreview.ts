@@ -39,6 +39,11 @@ export type LivePreviewOptions = {
 }
 
 const HIDE_DECO = Decoration.replace({})
+const taskTypingLineDeco = Decoration.line({ class: 'cm-lp-task-typing' })
+
+function isTaskTypingLine(text: string): boolean {
+  return /^[ \t]*[-+*][ \t]+\[[^\]]*\]?[ \t]*$/.test(text)
+}
 const FREEZE_RELEASE_MS = 100
 const TREE_TICK_BUDGET_MS = 30
 const TREE_GROWTH_THRESHOLD = 8192
@@ -319,6 +324,7 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
   const visibleLastLine = state.doc.lineAt(maxVisibleTo).number
   const seenNodes = new Set<string>()
   const fmBlockTo = getFrontmatterBlockTo(state)
+  const activeTaskTypingLines = new Set<number>()
 
   const addHideOrSyntax = (from: number, to: number, active: boolean) => {
     if (from >= to) return
@@ -514,12 +520,32 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
             }
             return
           }
+          const line = state.doc.lineAt(from)
           const taskMarker = parent?.name === 'ListItem' && parent.getChild('Task')?.getChild('TaskMarker')
+
+          if (!taskMarker && isTaskTypingLine(line.text)) {
+            activeTaskTypingLines.add(line.number)
+            ranges.push(taskTypingLineDeco.range(line.from))
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, line.to))
+            return
+          }
+
           if (taskMarker) {
-            if (!isCursorInRange(state, from, taskMarker.to)) {
+            const active = isCursorInRange(state, from, taskMarker.to)
+            if (active) {
+              activeTaskTypingLines.add(line.number)
+              ranges.push(taskTypingLineDeco.range(line.from))
+              ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, taskMarker.to))
+            } else {
               const trail = state.sliceDoc(to, to + 1) === ' ' ? 1 : 0
               ranges.push(HIDE_DECO.range(from, to + trail))
             }
+            return
+          }
+
+          const isEmpty = line.text.slice(to - line.from).trim() === ''
+          if (isEmpty && isCursorOnLine(state, line.from, line.to)) {
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, Math.min(line.to, to + 1)))
             return
           }
           if (!isCursorInRange(state, from, to)) {
@@ -531,18 +557,27 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
         if (name === 'TaskMarker') {
           const markerText = state.sliceDoc(from, to)
           const checked = /^\[[xX]\]$/.test(markerText)
+          const line = state.doc.lineAt(to)
           if (checked) {
-            const line = state.doc.lineAt(to)
             const label = line.text.slice(to - line.from).trim()
             if (label) {
               const start = line.from + line.text.indexOf(label, to - line.from)
               ranges.push(Decoration.mark({ class: 'cm-lp-task-done' }).range(start, start + label.length))
             }
           }
-          if (!isCursorInRange(state, from, to)) {
+          const parentItem = node.parent?.parent
+          const listMark = parentItem?.getChild('ListMark')
+          const active = listMark
+            ? isCursorInRange(state, listMark.from, to)
+            : isCursorInRange(state, from, to)
+          if (!active) {
             ranges.push(Decoration.replace({ widget: new TaskCheckboxWidget(checked, from) }).range(from, to))
           } else {
             ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
+            if (!activeTaskTypingLines.has(line.number)) {
+              activeTaskTypingLines.add(line.number)
+              ranges.push(taskTypingLineDeco.range(line.from))
+            }
           }
         }
       },

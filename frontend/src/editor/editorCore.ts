@@ -91,14 +91,14 @@ export const acornEditorTheme = EditorView.theme({
   },
   '.cm-content': {
     padding: '2px 0 96px',
-    caretColor: 'var(--accent)',
   },
   '.cm-line': {
     padding: '1px 2px',
   },
   '.cm-cursor, .cm-dropCursor': {
-    borderLeftColor: 'var(--accent)',
-    borderLeftWidth: '2px',
+    borderLeftColor: 'var(--caret-color, var(--ink))',
+    borderLeftWidth: '1.2px',
+    marginLeft: '-0.6px',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--bg-selection)',
@@ -399,10 +399,24 @@ const typographyRefreshThemes: [Extension, Extension] = [
   EditorView.theme({}),
 ]
 
+function syncMonoChRatio(): void {
+  if (typeof document === 'undefined' || !document.body) return
+  const probe = document.createElement('span')
+  probe.textContent = '0'.repeat(100)
+  probe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;font-family:var(--font-mono);font-size:100px;line-height:1;'
+  document.body.appendChild(probe)
+  const w = probe.getBoundingClientRect().width / 100
+  probe.remove()
+  const ratio = w / 100
+  if (Number.isFinite(ratio) && ratio > 0.3 && ratio < 0.9) {
+    document.documentElement.style.setProperty('--mono-ch-ratio', ratio.toFixed(4))
+  }
+}
+
 function readMonoTypographyKey(): string {
   if (typeof document === 'undefined') return ''
   const style = document.documentElement.style
-  return `${style.getPropertyValue('--font-mono')}|${style.getPropertyValue('--font-size-mono')}|${style.getPropertyValue('--font-weight-mono')}`
+  return `${style.getPropertyValue('--font-mono')}|${style.getPropertyValue('--font-size-mono')}|${style.getPropertyValue('--font-weight-mono')}|${style.getPropertyValue('--font-size-body')}`
 }
 
 function typographySyncExtension(): Extension {
@@ -414,10 +428,12 @@ function typographySyncExtension(): Extension {
 
     constructor(view: EditorView) {
       if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
+      syncMonoChRatio()
       this.observer = new MutationObserver(() => {
         const nextKey = readMonoTypographyKey()
         if (nextKey === this.lastKey) return
         this.lastKey = nextKey
+        syncMonoChRatio()
         if (!view.dom.isConnected) return
         this.toggle = this.toggle === 0 ? 1 : 0
         view.dispatch({ effects: compartment.reconfigure(typographyRefreshThemes[this.toggle]) })

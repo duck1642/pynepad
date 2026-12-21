@@ -13,6 +13,8 @@
   --border: rgba(234, 228, 216, 0.09);
   --border-strong: color-mix(in srgb, var(--ink) 24%, var(--bg-paper));
   --guide: rgba(234, 228, 216, 0.12);
+  --guide-active: rgba(234, 228, 216, 0.34);
+  --caret-color: #e6dfd3;
   --accent: #84ba93;
   --accent-soft: #253c2e;
   --accent-ink: #cde9d5;
@@ -36,6 +38,7 @@
   --font-size-ui: 14px;
   --font-size-body: 16px;
   --font-size-mono: 14px;
+  --mono-ch-ratio: 0.55;
   --font-weight-ui: 400;
   --font-weight-body: 400;
   --font-weight-mono: 400;
@@ -58,6 +61,8 @@
   --ink-faint: #7b7367;
   --border: rgba(234, 228, 216, 0.09);
   --guide: rgba(234, 228, 216, 0.12);
+  --guide-active: rgba(234, 228, 216, 0.34);
+  --caret-color: #e6dfd3;
   --accent: #84ba93;
   --accent-soft: #253c2e;
   --accent-ink: #cde9d5;
@@ -84,6 +89,8 @@
   --ink-faint: #948b7e;
   --border: rgba(38, 34, 28, 0.09);
   --guide: rgba(38, 34, 28, 0.12);
+  --guide-active: rgba(38, 34, 28, 0.34);
+  --caret-color: #26221c;
   --accent: #2d6a4d;
   --accent-soft: #d1e7d9;
   --accent-ink: #113624;
@@ -110,6 +117,8 @@
   --ink-faint: #737870;
   --border: rgba(229, 227, 220, 0.09);
   --guide: rgba(229, 227, 220, 0.11);
+  --guide-active: rgba(229, 227, 220, 0.34);
+  --caret-color: #e5e3dc;
   --accent: #8ec79e;
   --accent-soft: #21402d;
   --accent-ink: #cbead3;
@@ -136,6 +145,8 @@
   --ink-faint: #898f86;
   --border: rgba(34, 37, 33, 0.09);
   --guide: rgba(34, 37, 33, 0.12);
+  --guide-active: rgba(34, 37, 33, 0.34);
+  --caret-color: #222521;
   --accent: #2a684b;
   --accent-soft: #cfe8d8;
   --accent-ink: #0d3321;

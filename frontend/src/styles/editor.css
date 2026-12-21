@@ -520,6 +520,10 @@
   display: inline-block;
   color: var(--ink);
   font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+  position: relative;
+  top: -0.13em;
   margin-right: 2px;
 }
 .note-content.live-preview .cm-lp-ordered-mark,
@@ -541,6 +545,21 @@
   white-space: pre;
   line-height: 1;
 }
+.note-content.live-preview .cm-list-indent,
+.note-content.live-preview .cm-list-guide::before {
+  font-size: calc((var(--font-size-body, 16px) * 0.6) / var(--mono-ch-ratio, 0.55));
+}
+.note-content.live-preview .cm-list-indent {
+  line-height: inherit;
+}
+.note-content.live-preview .cm-line.cm-list-item-start {
+  padding-top: 4px;
+}
+.note-content.live-preview .cm-line.cm-lp-task-typing .cm-matchingBracket,
+.note-content.live-preview .cm-line.cm-lp-task-typing .cm-nonmatchingBracket {
+  background-color: transparent !important;
+  outline: none !important;
+}
 .note-content .cm-list-guide {
   position: relative;
 }
@@ -550,20 +569,6 @@
 }
 .note-content .cm-content.cm-lineWrapping .cm-line.cm-list-item[style*='--list-wrap-indent'] > * {
   text-indent: 0;
-}
-/* CodeMirror measures the adjacent glyph or widget. Center a body-sized
-   stroke in that box so crossing a tab, bullet or task keeps the caret steady. */
-.note-content.live-preview .cm-scroller:has(.cm-activeLine.cm-list-item) .cm-cursor-primary {
-  border-left: 0;
-}
-.note-content.live-preview .cm-scroller:has(.cm-activeLine.cm-list-item) .cm-cursor-primary::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  height: calc(1.2 * var(--font-size-body, 16px));
-  width: 2px;
-  background: var(--accent);
 }
 .note-content .cm-list-guide::before {
   content: '';

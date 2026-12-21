@@ -667,16 +667,19 @@ const net = require('node:net');
       return data.map(row => row.width);
     };
     const liveWidths = await checkGuides(4);
-    // The visible stroke must stay body-sized across tabs, task markers and text.
+    // The cursor uses CodeMirror's border-left stroke consistently across tabs, task markers and text.
     await editorPanel.locator('.cm-line', { hasText: 'child' }).click();
-    const caretHeights = [];
+    const caretMetrics = [];
     for (const key of ['Home', 'Home', 'ArrowRight', 'End']) {
       await page.keyboard.press(key);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      caretHeights.push(await editorPanel.locator('.cm-cursor-primary').evaluate(cursor =>
-        parseFloat(getComputedStyle(cursor, '::after').height)));
+      caretMetrics.push(await editorPanel.locator('.cm-cursor-primary').evaluate(cursor => ({
+        borderLeftWidth: getComputedStyle(cursor).borderLeftWidth,
+        height: cursor.getBoundingClientRect().height,
+        afterContent: getComputedStyle(cursor, '::after').content,
+      })));
     }
-    assert.ok(caretHeights.every(height => height > 0 && height === caretHeights[0]));
+    assert.ok(caretMetrics.every(m => m.height > 0 && m.borderLeftWidth === caretMetrics[0].borderLeftWidth && m.afterContent === 'none'));
     await editorPanel.locator('.cm-line', { hasText: 'After lists' }).click();
     await editorPanel.locator('.cm-lp-checkbox').first().click();
     assert.deepEqual(await checkGuides(4), liveWidths);
@@ -688,8 +691,10 @@ const net = require('node:net');
     assert.equal(await completed.locator('.cm-lp-checkbox').count(), 1);
     await editorPanel.locator('.cm-line', { hasText: 'After lists' }).click();
     await editorPanel.getByRole('button', { name: 'Source', exact: true }).click();
-    assert.deepEqual(await checkGuides(4), liveWidths);
+    const sourceWidths = await checkGuides(4);
+    assert.ok(sourceWidths.every((w, i) => w > 0 && w <= liveWidths[i]));
     await editorPanel.getByRole('button', { name: 'Live', exact: true }).click();
+    assert.deepEqual(await checkGuides(4), liveWidths);
 
     // Change Tab size to 2 via stepper and verify Tab inserts 2 spaces
     await openSettings();

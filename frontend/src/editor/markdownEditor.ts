@@ -1,7 +1,8 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, foldNodeProp, syntaxTree } from '@codemirror/language'
-import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
-import { Decoration, EditorView, gutterLineClass, GutterMarker, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { countColumn, EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type Extension, type Range } from '@codemirror/state'
+import { Decoration, EditorView, gutterLineClass, GutterMarker, keymap, ViewPlugin, type DecorationSet, type KeyBinding, type ViewUpdate } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
 import { classHighlighter, highlightTree } from '@lezer/highlight'
 import {
   createBaseEditorExtensions,
@@ -148,6 +149,7 @@ const HEADING_NODE_LEVELS: Record<string, 1 | 2 | 3> = {
 
 const yamlLine = Decoration.line({ class: 'cm-yaml-line' })
 const listLine = Decoration.line({ class: 'cm-list-item' })
+const listItemStart = Decoration.line({ class: 'cm-list-item-start' })
 const listIndent = Decoration.mark({ class: 'cm-list-indent' })
 
 function buildMarkdownLineStyles(state: EditorState) {
@@ -167,10 +169,23 @@ function buildMarkdownLineStyles(state: EditorState) {
   }
   let lastLineFrom = -1
   const styledListLines = new Set<number>()
-  const addListIndentAndGuides = (line: { from: number; text: string }, wsEnd: number, startParent: typeof tree.topNode | null) => {
+  const listLineNumbers = new Set<number>()
+  const ancestorColsByLine = new Map<number, { cols: number[]; indent: number }>()
+  const activeLineNum = state.doc.lineAt(state.selection.main.head).number
+
+  const recordListLine = (
+    line: { from: number; number: number; text: string },
+    wsEnd: number,
+    startParent: SyntaxNode | null,
+    isMarkerLine: boolean,
+  ) => {
     if (styledListLines.has(line.from)) return
     styledListLines.add(line.from)
+    listLineNumbers.add(line.number)
     styleRanges.push(listLine.range(line.from))
+    if (isMarkerLine && listLineNumbers.has(line.number - 1)) {
+      styleRanges.push(listItemStart.range(line.from))
+    }
     const prefix = line.text.slice(0, wsEnd - line.from)
     if (!prefix || !/^[ \t]+$/.test(prefix)) return
     const indent = countColumn(prefix, state.tabSize)
@@ -184,16 +199,20 @@ function buildMarkdownLineStyles(state: EditorState) {
       if (column < indent) columns.add(column)
     }
     if (columns.size) {
-      const guides = [...columns].map(column =>
-        `linear-gradient(var(--guide), var(--guide)) ${column + 0.5}ch 0 / 1px 100% no-repeat`,
-      )
-      styleRanges.push(Decoration.line({
-        class: 'cm-list-guide',
-        attributes: { style: `--list-guides: ${guides.join(',')}` },
-      }).range(line.from))
+      const sorted = [...columns].sort((a, b) => a - b)
+      ancestorColsByLine.set(line.number, { cols: sorted, indent })
     }
     styleRanges.push(listIndent.range(line.from, wsEnd))
   }
+
+  const listEntries: Array<{
+    line: { from: number; to: number; number: number; text: string }
+    wsEnd: number
+    parent: SyntaxNode | null
+    isMarker: boolean
+    contentStart: number | null
+  }> = []
+
   tree.iterate({
     enter(node) {
       if (fm && node.to <= fm.blockTo) return false
@@ -201,15 +220,18 @@ function buildMarkdownLineStyles(state: EditorState) {
         const line = state.doc.lineAt(node.from)
         const prefix = line.text.slice(0, node.from - line.from)
         if (!/^[ \t]*$/.test(prefix)) return
-        addListIndentAndGuides(line, node.from, node.node.parent?.parent ?? null)
         const listItem = node.node.parent
         const taskMarker = listItem?.getChild('Task')?.getChild('TaskMarker')
         const markerEnd = taskMarker && taskMarker.to <= line.to ? taskMarker.to : node.to
         const afterWs = line.text.slice(markerEnd - line.from).match(/^[ \t]*/)?.[0].length ?? 0
         const contentStart = markerEnd + afterWs
-        if (contentStart > line.from && contentStart < line.to) {
-          listContentStarts.set(line.from, contentStart)
-        }
+        listEntries.push({
+          line,
+          wsEnd: node.from,
+          parent: listItem?.parent ?? null,
+          isMarker: true,
+          contentStart: contentStart > line.from && contentStart < line.to ? contentStart : null,
+        })
         return
       }
       if ((node.name === 'Paragraph' || node.name === 'Task') && node.node.parent?.name === 'ListItem') {
@@ -218,11 +240,15 @@ function buildMarkdownLineStyles(state: EditorState) {
         const lastLine = state.doc.lineAt(node.to).number
         for (let n = firstLine; n <= lastLine; n++) {
           const line = state.doc.line(n)
-          if (styledListLines.has(line.from)) continue
           const wsLen = line.text.match(/^[ \t]+/)?.[0].length ?? 0
           if (wsLen > 0 && wsLen < line.text.length) {
-            addListIndentAndGuides(line, line.from + wsLen, listItem.parent)
-            listContentStarts.set(line.from, line.from + wsLen)
+            listEntries.push({
+              line,
+              wsEnd: line.from + wsLen,
+              parent: listItem.parent,
+              isMarker: false,
+              contentStart: line.from + wsLen,
+            })
           }
         }
         return
@@ -240,6 +266,54 @@ function buildMarkdownLineStyles(state: EditorState) {
       return false
     },
   })
+
+  listEntries.sort((a, b) => a.line.from - b.line.from || (a.isMarker ? -1 : 1))
+  for (const entry of listEntries) {
+    if (styledListLines.has(entry.line.from)) continue
+    recordListLine(entry.line, entry.wsEnd, entry.parent, entry.isMarker)
+    if (entry.contentStart !== null && entry.contentStart > entry.line.from && entry.contentStart < entry.line.to) {
+      listContentStarts.set(entry.line.from, entry.contentStart)
+    }
+  }
+
+  const activeMeta = ancestorColsByLine.get(activeLineNum)
+  const activeGuideCol = activeMeta && activeMeta.cols.length > 0
+    ? activeMeta.cols[activeMeta.cols.length - 1]
+    : null
+
+  let activeGuideStartLine = -1
+  let activeGuideEndLine = -1
+  if (activeGuideCol !== null) {
+    activeGuideStartLine = activeLineNum
+    while (activeGuideStartLine > 1) {
+      const prev = ancestorColsByLine.get(activeGuideStartLine - 1)
+      if (!prev || !prev.cols.includes(activeGuideCol)) break
+      activeGuideStartLine--
+    }
+    activeGuideEndLine = activeLineNum
+    while (activeGuideEndLine < state.doc.lines) {
+      const next = ancestorColsByLine.get(activeGuideEndLine + 1)
+      if (!next || !next.cols.includes(activeGuideCol)) break
+      activeGuideEndLine++
+    }
+  }
+
+  for (const [lineNum, meta] of ancestorColsByLine) {
+    const line = state.doc.line(lineNum)
+    const guides = meta.cols.map((column) => {
+      const isActiveCol = activeGuideCol !== null
+        && column === activeGuideCol
+        && lineNum >= activeGuideStartLine
+        && lineNum <= activeGuideEndLine
+      const color = isActiveCol ? 'var(--guide-active)' : 'var(--guide)'
+      return `linear-gradient(${color}, ${color}) ${column}ch 0 / 1px 100% no-repeat`
+    })
+    styleRanges.push(Decoration.line({
+      class: 'cm-list-guide',
+      attributes: { style: `--list-guides: ${guides.join(',')}` },
+    }).range(line.from))
+  }
+
   return { gutter: builder.finish(), styles: Decoration.set(styleRanges, true), listContentStarts }
 }
 
@@ -287,6 +361,7 @@ const listHangingIndentPlugin = ViewPlugin.fromClass(class {
   lastMeasured = new Map<number, number>()
   scheduled = false
   pendingDispatch = false
+  forceDispatch = false
   destroyed = false
 
   constructor(view: EditorView) {
@@ -298,11 +373,16 @@ const listHangingIndentPlugin = ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
+    const reconfigured = update.transactions.some((tr) => tr.reconfigured)
+    if (reconfigured) {
+      this.forceDispatch = true
+    }
     if (
       update.docChanged
       || update.viewportChanged
       || update.geometryChanged
       || update.selectionSet
+      || reconfigured
       || update.startState.tabSize !== update.state.tabSize
       || syntaxTree(update.startState) !== syntaxTree(update.state)
     ) {
@@ -352,14 +432,19 @@ const listHangingIndentPlugin = ViewPlugin.fromClass(class {
         return measured
       },
       write: (measured, currentView) => {
-        if (this.destroyed || indentMapsEqual(measured, this.lastMeasured)) return
+        if (this.destroyed) return
+        if (!this.forceDispatch && indentMapsEqual(measured, this.lastMeasured)) return
+        this.forceDispatch = false
         this.lastMeasured = measured
         if (this.pendingDispatch) return
         this.pendingDispatch = true
         queueMicrotask(() => {
           this.pendingDispatch = false
           if (this.destroyed) return
-          currentView.dispatch({ effects: setListWrapIndents.of(this.lastMeasured) })
+          currentView.dispatch({
+            effects: setListWrapIndents.of(this.lastMeasured),
+            annotations: Transaction.addToHistory.of(false),
+          })
         })
       },
     })
@@ -369,7 +454,18 @@ const listHangingIndentPlugin = ViewPlugin.fromClass(class {
 const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({
   create: buildMarkdownLineStyles,
   update(value, tr) {
-    if (!tr.docChanged && tr.startState.tabSize === tr.state.tabSize && syntaxTree(tr.startState) === syntaxTree(tr.state)) return value
+    const lineChanged = tr.selection !== undefined
+      && tr.startState.doc.lineAt(tr.startState.selection.main.head).number
+        !== tr.state.doc.lineAt(tr.state.selection.main.head).number
+    if (
+      !tr.docChanged
+      && !lineChanged
+      && !tr.reconfigured
+      && tr.startState.tabSize === tr.state.tabSize
+      && syntaxTree(tr.startState) === syntaxTree(tr.state)
+    ) {
+      return value
+    }
     return buildMarkdownLineStyles(tr.state)
   },
   provide: (field) => [
@@ -378,11 +474,172 @@ const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLine
   ],
 })
 
+function createSmartListKeymap(): KeyBinding[] {
+  const getListLineInfo = (lineText: string) => {
+    const taskMatch = /^([ \t]*)([-+*])([ \t]+)(\[[ xX]\])([ \t]+)?(.*)$/.exec(lineText)
+    if (taskMatch) {
+      return {
+        kind: 'task' as const,
+        indent: taskMatch[1],
+        marker: taskMatch[2],
+        afterMarker: taskMatch[3],
+        checkbox: taskMatch[4],
+        afterCheckbox: taskMatch[5] ?? ' ',
+        content: taskMatch[6] ?? '',
+        prefixLen: taskMatch[1].length + taskMatch[2].length + taskMatch[3].length + taskMatch[4].length + (taskMatch[5]?.length ?? 0),
+      }
+    }
+    const bulletMatch = /^([ \t]*)([-+*])([ \t]+)(.*)$/.exec(lineText)
+    if (bulletMatch) {
+      return {
+        kind: 'bullet' as const,
+        indent: bulletMatch[1],
+        marker: bulletMatch[2],
+        afterMarker: bulletMatch[3],
+        content: bulletMatch[4] ?? '',
+        prefixLen: bulletMatch[1].length + bulletMatch[2].length + bulletMatch[3].length,
+      }
+    }
+    const ordMatch = /^([ \t]*)(\d+)([.)])([ \t]+)(.*)$/.exec(lineText)
+    if (ordMatch) {
+      return {
+        kind: 'ordered' as const,
+        indent: ordMatch[1],
+        num: Number(ordMatch[2]),
+        punct: ordMatch[3],
+        afterMarker: ordMatch[4],
+        content: ordMatch[5] ?? '',
+        prefixLen: ordMatch[1].length + ordMatch[2].length + ordMatch[3].length + ordMatch[4].length,
+      }
+    }
+    return null
+  }
+
+  const outdentOne = (indent: string, tabSize: number): string => {
+    if (indent.endsWith('\t')) return indent.slice(0, -1)
+    const take = Math.min(indent.length, tabSize)
+    return indent.slice(0, indent.length - take)
+  }
+
+  return [
+    {
+      key: 'Enter',
+      run(view) {
+        if (view.state.readOnly) return false
+        const { state } = view
+        const sel = state.selection.main
+        if (!sel.empty) return false
+        const line = state.doc.lineAt(sel.head)
+        const info = getListLineInfo(line.text)
+        if (!info) return false
+        if (sel.head - line.from < info.prefixLen) return false
+
+        if (info.content.trim() === '') {
+          if (info.indent.length > 0) {
+            const nextIndent = outdentOne(info.indent, state.tabSize)
+            const delta = info.indent.length - nextIndent.length
+            view.dispatch({
+              changes: { from: line.from, to: line.from + info.indent.length, insert: nextIndent },
+              selection: EditorSelection.cursor(sel.head - delta),
+              userEvent: 'input',
+            })
+            return true
+          }
+          view.dispatch({
+            changes: { from: line.from, to: line.to, insert: '' },
+            selection: EditorSelection.cursor(line.from),
+            userEvent: 'delete',
+          })
+          return true
+        }
+
+        let nextPrefix = ''
+        if (info.kind === 'task') {
+          nextPrefix = `${info.indent}${info.marker}${info.afterMarker}[ ] `
+        } else if (info.kind === 'bullet') {
+          nextPrefix = `${info.indent}${info.marker}${info.afterMarker}`
+        } else {
+          nextPrefix = `${info.indent}${info.num + 1}${info.punct}${info.afterMarker}`
+        }
+        view.dispatch({
+          changes: { from: sel.head, to: sel.head, insert: `\n${nextPrefix}` },
+          selection: EditorSelection.cursor(sel.head + 1 + nextPrefix.length),
+          scrollIntoView: true,
+          userEvent: 'input',
+        })
+        return true
+      },
+    },
+    {
+      key: 'Tab',
+      run(view) {
+        if (view.state.readOnly) return false
+        const { state } = view
+        const sel = state.selection.main
+        const line = state.doc.lineAt(sel.head)
+        const info = getListLineInfo(line.text)
+        if (!info) return false
+        const unit = ' '.repeat(state.tabSize)
+        view.dispatch({
+          changes: { from: line.from, to: line.from, insert: unit },
+          selection: EditorSelection.range(sel.anchor + unit.length, sel.head + unit.length),
+          userEvent: 'input.indent',
+        })
+        return true
+      },
+    },
+    {
+      key: 'Shift-Tab',
+      run(view) {
+        if (view.state.readOnly) return false
+        const { state } = view
+        const sel = state.selection.main
+        const line = state.doc.lineAt(sel.head)
+        const info = getListLineInfo(line.text)
+        if (!info || info.indent.length === 0) return false
+        const nextIndent = outdentOne(info.indent, state.tabSize)
+        const delta = info.indent.length - nextIndent.length
+        view.dispatch({
+          changes: { from: line.from, to: line.from + info.indent.length, insert: nextIndent },
+          selection: EditorSelection.range(
+            Math.max(line.from, sel.anchor - delta),
+            Math.max(line.from, sel.head - delta),
+          ),
+          userEvent: 'delete.dedent',
+        })
+        return true
+      },
+    },
+    {
+      key: 'Backspace',
+      run(view) {
+        if (view.state.readOnly) return false
+        const { state } = view
+        const sel = state.selection.main
+        if (!sel.empty) return false
+        const line = state.doc.lineAt(sel.head)
+        const info = getListLineInfo(line.text)
+        if (!info) return false
+        if (sel.head - line.from === info.prefixLen && info.content === '') {
+          view.dispatch({
+            changes: { from: line.from, to: line.to, insert: info.indent },
+            selection: EditorSelection.cursor(line.from + info.indent.length),
+            userEvent: 'delete',
+          })
+          return true
+        }
+        return false
+      },
+    },
+  ]
+}
+
 export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] {
   return createBaseEditorExtensions(
     [
       // Keep structural folding while treating ordinary multiline paragraphs as text.
       markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: { props: [foldNodeProp.add({ Paragraph: () => null })] } }),
+      Prec.highest(keymap.of(createSmartListKeymap())),
       markdownLineStyles,
       listWrapIndentField,
       listHangingIndentPlugin,

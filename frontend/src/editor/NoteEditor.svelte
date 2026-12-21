@@ -704,7 +704,7 @@
   }
 </script>
 
-<section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath}>
+<section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath} data-editor-kind="markdown">
   <div class="note-toolbar">
     <div class="note-nav-buttons">
       <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
@@ -721,6 +721,15 @@
         <details class="note-more-menu" bind:open={moreMenuOpen}>
           <summary aria-label="More note actions" title="More note actions"><Icon name="ellipsis" size={14} /></summary>
           <PopupMenu class="note-more-content">
+            <button class="popup-menu-item note-more-compact-only" disabled={!canGoBack || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateBack?.() }}>Back</button>
+            <button class="popup-menu-item note-more-compact-only" disabled={!canGoForward || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateForward?.() }}>Forward</button>
+            <div class="popup-menu-divider note-more-compact-only"></div>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'source'} onclick={() => { moreMenuOpen = false; mode = 'source'; lastEditMode = 'source' }}>Source{#if mode === 'source'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'live'} onclick={() => { moreMenuOpen = false; mode = 'live'; lastEditMode = 'live' }}>Live{#if mode === 'live'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'read'} onclick={() => { moreMenuOpen = false; mode = 'read' }}>Read{#if mode === 'read'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <div class="popup-menu-divider note-more-compact-only"></div>
+            <button class="popup-menu-item note-more-compact-only" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
+            <div class="popup-menu-divider note-more-compact-only"></div>
             <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
             <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
             <div class="popup-menu-divider"></div>

@@ -5,24 +5,34 @@
   min-width: 0;
   display: flex;
   align-items: stretch;
-  padding: 0 6px;
+  padding: 0;
   margin: 1px 1px 0;
   border-bottom: 1px solid var(--border);
   border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
   background: var(--bg-sidebar);
+  container-type: inline-size;
+  container-name: tab-bar;
   transition: background-color var(--dur-slow) var(--ease-standard), border-color var(--dur-slow) var(--ease-standard);
 }
-.document-tabs[data-active-kind='markdown'] { padding-left: 58px; padding-right: 144px; }
-.document-tabs[data-active-kind='text'] { padding-left: 58px; padding-right: 62px; }
-.document-tabs[data-active-kind='settings'] { padding-left: 6px; padding-right: 6px; }
+.document-tabs[data-active-kind='markdown'] > .document-tabs-list { margin-left: 58px; margin-right: 152px; }
+.document-tabs[data-active-kind='text'] > .document-tabs-list { margin-left: 58px; margin-right: 68px; }
+.document-tabs[data-active-kind='settings'] > .document-tabs-list { margin-left: 6px; margin-right: 6px; }
 .document-tabs.pane-left { grid-column: 1; }
 .document-tabs.pane-right { grid-column: 3; }
 .document-tabs.pane-unfocused .document-tab.active { color: var(--ink-muted); font-weight: 500; }
-.document-tabs-list { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px; overflow: auto hidden; padding: 0 6px; scrollbar-width: none; }
+.document-tabs-list { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px; overflow: auto hidden; padding: 0 6px; scrollbar-width: none; }
 .document-tabs-list::-webkit-scrollbar { display: none; }
+@container tab-bar (max-width: 319px) {
+  .document-tabs[data-active-kind='markdown'] > .document-tabs-list { margin-left: 6px; margin-right: 38px; }
+  .document-tabs[data-active-kind='markdown'] .document-tab { min-width: 64px; max-width: min(100%, 168px); }
+}
+@container tab-bar (max-width: 239px) {
+  .document-tabs[data-active-kind='text'] > .document-tabs-list { margin-left: 6px; margin-right: 38px; }
+  .document-tabs[data-active-kind='text'] .document-tab { min-width: 64px; max-width: min(100%, 168px); }
+}
 .document-tab {
   min-width: 76px;
-  max-width: 240px;
+  max-width: min(100%, 240px);
   height: 27px;
   display: flex;
   flex: 0 0 auto;
@@ -202,6 +212,38 @@
 .note-more-menu > summary::-webkit-details-marker { display: none; }
 .note-more-menu > summary:hover { background: var(--bg-hover); color: var(--ink); }
 .note-more-content { top: calc(100% + 4px); right: 0; min-width: 156px; }
+.note-more-compact-only { display: none; }
+@container editor-pane (max-width: 319px) {
+  .note-panel[data-editor-kind='markdown'] .note-nav-buttons,
+  .note-panel[data-editor-kind='markdown'] .note-mode-group,
+  .note-panel[data-editor-kind='markdown'] .note-toolbar-actions > button {
+    display: none;
+  }
+  .note-panel[data-editor-kind='markdown'] .note-toolbar {
+    justify-content: flex-end;
+  }
+  .note-panel[data-editor-kind='markdown'] .note-more-compact-only {
+    display: flex;
+  }
+  .note-panel[data-editor-kind='markdown'] .popup-menu-divider.note-more-compact-only {
+    display: block;
+  }
+}
+@container editor-pane (max-width: 239px) {
+  .note-panel[data-editor-kind='text'] .note-nav-buttons,
+  .note-panel[data-editor-kind='text'] .note-toolbar-actions > button {
+    display: none;
+  }
+  .note-panel[data-editor-kind='text'] .note-toolbar {
+    justify-content: flex-end;
+  }
+  .note-panel[data-editor-kind='text'] .note-more-compact-only {
+    display: flex;
+  }
+  .note-panel[data-editor-kind='text'] .popup-menu-divider.note-more-compact-only {
+    display: block;
+  }
+}
 
 .note-scroll:last-child,
 .text-editor-body:last-child,
@@ -1061,11 +1103,11 @@
 
 @media (max-width: 900px) {
   .note-sheet { padding: 25px 28px 36px; }
-  .document-tab { max-width: 205px; }
+  .document-tab { max-width: min(100%, 205px); }
 }
 
 @media (max-width: 720px) {
-  .document-tab { max-width: 160px; padding-left: 5px; }
+  .document-tab { max-width: min(100%, 160px); padding-left: 5px; }
   .document-tab-select { min-height: 27px; font-size: 0.7143rem; }
   .document-tab-close { width: 19px; height: 19px; }
   .note-scroll { flex: 1 1 auto; min-height: 0; padding: 10px; }

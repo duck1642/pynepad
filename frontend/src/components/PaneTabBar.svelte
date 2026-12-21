@@ -34,6 +34,49 @@
     onTabContextMenu: (event: MouseEvent, key: string, filePath?: string) => void
     onTabContextKeydown: (event: KeyboardEvent, key: string, filePath?: string) => void
   } = $props()
+
+  let listEl: HTMLDivElement | null = $state(null)
+
+  function revealActiveTab() {
+    if (!listEl) return
+    const active = listEl.querySelector('.document-tab.active') as HTMLElement | null
+    if (!active) return
+    const listWidth = listEl.clientWidth
+    if (listWidth <= 0) return
+    const listRect = listEl.getBoundingClientRect()
+    const tabRect = active.getBoundingClientRect()
+    const tabLeft = tabRect.left - listRect.left + listEl.scrollLeft
+    const tabRight = tabLeft + tabRect.width
+    if (tabRect.width >= listWidth || tabLeft < listEl.scrollLeft) {
+      listEl.scrollLeft = Math.max(0, tabLeft - 4)
+    } else if (tabRight > listEl.scrollLeft + listWidth) {
+      listEl.scrollLeft = Math.max(0, tabRight - listWidth + 4)
+    }
+  }
+
+  function handleListWheel(event: WheelEvent) {
+    if (!listEl) return
+    if (listEl.scrollWidth <= listEl.clientWidth) return
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      event.preventDefault()
+      listEl.scrollLeft += event.deltaY
+    }
+  }
+
+  $effect(() => {
+    void activeKey
+    void tabs.length
+    const frame = requestAnimationFrame(revealActiveTab)
+    return () => cancelAnimationFrame(frame)
+  })
+
+  $effect(() => {
+    const el = listEl
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => revealActiveTab())
+    observer.observe(el)
+    return () => observer.disconnect()
+  })
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -50,7 +93,7 @@
     }
   }}
 >
-  <div class="document-tabs-list" role="tablist" aria-label={splitOpen ? `Open tabs (${pane} pane)` : 'Open tabs'}>
+  <div class="document-tabs-list" role="tablist" aria-label={splitOpen ? `Open tabs (${pane} pane)` : 'Open tabs'} bind:this={listEl} onwheel={handleListWheel}>
     {#each tabs as tab (tab.key)}
       {@const dirty = Boolean(tab.status?.dirty || tab.status?.saving)}
       {@const conflict = Boolean(tab.status?.conflict)}

@@ -290,6 +290,11 @@
         <details class="note-more-menu" bind:open={moreMenuOpen}>
           <summary aria-label="More file actions" title="More file actions"><Icon name="ellipsis" size={14} /></summary>
           <PopupMenu class="note-more-content">
+            <button class="popup-menu-item note-more-compact-only" disabled={!canGoBack || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateBack?.() }}>Back</button>
+            <button class="popup-menu-item note-more-compact-only" disabled={!canGoForward || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateForward?.() }}>Forward</button>
+            <div class="popup-menu-divider note-more-compact-only"></div>
+            <button class="popup-menu-item note-more-compact-only" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
+            <div class="popup-menu-divider note-more-compact-only"></div>
             <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
             <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
           </PopupMenu>

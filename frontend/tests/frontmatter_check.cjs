@@ -220,8 +220,15 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     assert.ok(Math.abs((await fence.boundingBox()).height - activeFence.height) < 1);
     await page.keyboard.press('ArrowUp');
     await checkCaret(true);
-    await fmPanel.getByRole('button', { name: 'Source', exact: true }).click();
-    await fmPanel.getByRole('button', { name: 'Live', exact: true }).click();
+    for (const modeLabel of ['Source', 'Live']) {
+      const inlineBtn = fmPanel.locator(`.note-mode-group button[aria-label="${modeLabel}"]`);
+      if (await inlineBtn.isVisible()) {
+        await inlineBtn.click();
+      } else {
+        await fmPanel.locator('.note-more-menu > summary').click();
+        await fmPanel.locator('.note-more-content button.note-more-compact-only', { hasText: modeLabel }).click();
+      }
+    }
     assert.equal(await fmPanel.locator('.cm-activeLine.cm-lp-fm-bottom').count(), 1);
     await page.setViewportSize({ width: 1280, height: 820 });
 

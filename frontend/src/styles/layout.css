@@ -255,6 +255,8 @@
   margin: 1px 1px 1px;
   border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
   overflow: visible;
+  container-type: inline-size;
+  container-name: editor-pane;
 }
 .pane-editor-slot.pane-left { grid-column: 1; }
 .pane-editor-slot.pane-right { grid-column: 3; }

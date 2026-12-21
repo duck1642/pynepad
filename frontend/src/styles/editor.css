@@ -544,6 +544,13 @@
 .note-content .cm-list-guide {
   position: relative;
 }
+.note-content .cm-content.cm-lineWrapping .cm-line.cm-list-item[style*='--list-wrap-indent'] {
+  padding-left: calc(2px + var(--list-wrap-indent, 0px));
+  text-indent: calc(-1 * var(--list-wrap-indent, 0px));
+}
+.note-content .cm-content.cm-lineWrapping .cm-line.cm-list-item[style*='--list-wrap-indent'] > * {
+  text-indent: 0;
+}
 /* CodeMirror measures the adjacent glyph or widget. Center a body-sized
    stroke in that box so crossing a tab, bullet or task keeps the caret steady. */
 .note-content.live-preview .cm-scroller:has(.cm-activeLine.cm-list-item) .cm-cursor-primary {

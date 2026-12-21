@@ -1,7 +1,7 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, foldNodeProp, syntaxTree } from '@codemirror/language'
-import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateField, type Extension, type Range } from '@codemirror/state'
-import { Decoration, EditorView, gutterLineClass, GutterMarker } from '@codemirror/view'
+import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
+import { Decoration, EditorView, gutterLineClass, GutterMarker, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { classHighlighter, highlightTree } from '@lezer/highlight'
 import {
   createBaseEditorExtensions,
@@ -157,6 +157,7 @@ function buildMarkdownLineStyles(state: EditorState) {
   // mapping as a Setext heading. Scope the typography reset to bounded YAML.
   const fm = findFrontmatterBounds(state.doc.toString())
   const styleRanges: Range<Decoration>[] = []
+  const listContentStarts = new Map<number, number>()
   if (fm) {
     const last = state.doc.lineAt(fm.closeFrom).number
     for (let n = 1; n <= last; n++) {
@@ -201,6 +202,14 @@ function buildMarkdownLineStyles(state: EditorState) {
         const prefix = line.text.slice(0, node.from - line.from)
         if (!/^[ \t]*$/.test(prefix)) return
         addListIndentAndGuides(line, node.from, node.node.parent?.parent ?? null)
+        const listItem = node.node.parent
+        const taskMarker = listItem?.getChild('Task')?.getChild('TaskMarker')
+        const markerEnd = taskMarker && taskMarker.to <= line.to ? taskMarker.to : node.to
+        const afterWs = line.text.slice(markerEnd - line.from).match(/^[ \t]*/)?.[0].length ?? 0
+        const contentStart = markerEnd + afterWs
+        if (contentStart > line.from && contentStart < line.to) {
+          listContentStarts.set(line.from, contentStart)
+        }
         return
       }
       if ((node.name === 'Paragraph' || node.name === 'Task') && node.node.parent?.name === 'ListItem') {
@@ -213,6 +222,7 @@ function buildMarkdownLineStyles(state: EditorState) {
           const wsLen = line.text.match(/^[ \t]+/)?.[0].length ?? 0
           if (wsLen > 0 && wsLen < line.text.length) {
             addListIndentAndGuides(line, line.from + wsLen, listItem.parent)
+            listContentStarts.set(line.from, line.from + wsLen)
           }
         }
         return
@@ -230,8 +240,131 @@ function buildMarkdownLineStyles(state: EditorState) {
       return false
     },
   })
-  return { gutter: builder.finish(), styles: Decoration.set(styleRanges, true) }
+  return { gutter: builder.finish(), styles: Decoration.set(styleRanges, true), listContentStarts }
 }
+
+const setListWrapIndents = StateEffect.define<Map<number, number>>()
+
+const listWrapIndentField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setListWrapIndents)) {
+        const ranges: Range<Decoration>[] = []
+        for (const [lineFrom, px] of effect.value) {
+          if (px > 0 && lineFrom >= 0 && lineFrom <= tr.state.doc.length) {
+            ranges.push(Decoration.line({ attributes: { style: `--list-wrap-indent: ${px}px` } }).range(lineFrom))
+          }
+        }
+        return Decoration.set(ranges, true)
+      }
+    }
+    return tr.docChanged ? value.map(tr.changes) : value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+function indentMapsEqual(a: Map<number, number>, b: Map<number, number>): boolean {
+  if (a.size !== b.size) return false
+  for (const [k, v] of a) {
+    const other = b.get(k)
+    if (other === undefined || Math.abs(v - other) > 0.5) return false
+  }
+  return true
+}
+
+function findLineElement(view: EditorView, pos: number): HTMLElement | null {
+  try {
+    const dom = view.domAtPos(pos).node
+    const el = dom instanceof HTMLElement ? dom : dom.parentElement
+    return el?.closest('.cm-line') as HTMLElement | null
+  } catch {
+    return null
+  }
+}
+
+const listHangingIndentPlugin = ViewPlugin.fromClass(class {
+  lastMeasured = new Map<number, number>()
+  scheduled = false
+  pendingDispatch = false
+  destroyed = false
+
+  constructor(view: EditorView) {
+    this.schedule(view)
+  }
+
+  destroy() {
+    this.destroyed = true
+  }
+
+  update(update: ViewUpdate) {
+    if (
+      update.docChanged
+      || update.viewportChanged
+      || update.geometryChanged
+      || update.selectionSet
+      || update.startState.tabSize !== update.state.tabSize
+      || syntaxTree(update.startState) !== syntaxTree(update.state)
+    ) {
+      this.schedule(update.view)
+    }
+  }
+
+  schedule(view: EditorView) {
+    if (this.scheduled || this.destroyed) return
+    this.scheduled = true
+    view.requestMeasure({
+      key: 'list-hanging-indent',
+      read: (currentView) => {
+        this.scheduled = false
+        const measured = new Map<number, number>()
+        if (this.destroyed || !currentView.contentDOM.classList.contains('cm-lineWrapping')) return measured
+        const contentStarts = currentView.state.field(markdownLineStyles).listContentStarts
+        if (!contentStarts.size) return measured
+        const seen = new Set<number>()
+        for (const range of currentView.visibleRanges) {
+          let line = currentView.state.doc.lineAt(range.from)
+          while (line.from <= range.to) {
+            if (!seen.has(line.from)) {
+              seen.add(line.from)
+              const contentStart = contentStarts.get(line.from)
+              if (contentStart !== undefined) {
+                const lineEl = findLineElement(currentView, line.from)
+                const contentCoords = currentView.coordsAtPos(contentStart, 1)
+                if (lineEl && contentCoords) {
+                  const lineRect = lineEl.getBoundingClientRect()
+                  const rawIndent = contentCoords.left - (lineRect.left + 2)
+                  if (Number.isFinite(rawIndent) && rawIndent > 0.5) {
+                    const available = Math.max(0, lineEl.clientWidth - 4)
+                    const maxIndent = Math.max(0, Math.min(available - 120, available * 0.65))
+                    const capped = rawIndent > maxIndent
+                      ? (maxIndent >= 24 ? Math.floor(maxIndent) : 0)
+                      : Math.round(rawIndent * 10) / 10
+                    if (capped > 0.5) measured.set(line.from, capped)
+                  }
+                }
+              }
+            }
+            if (line.to >= range.to || line.to >= currentView.state.doc.length) break
+            line = currentView.state.doc.lineAt(line.to + 1)
+          }
+        }
+        return measured
+      },
+      write: (measured, currentView) => {
+        if (this.destroyed || indentMapsEqual(measured, this.lastMeasured)) return
+        this.lastMeasured = measured
+        if (this.pendingDispatch) return
+        this.pendingDispatch = true
+        queueMicrotask(() => {
+          this.pendingDispatch = false
+          if (this.destroyed) return
+          currentView.dispatch({ effects: setListWrapIndents.of(this.lastMeasured) })
+        })
+      },
+    })
+  }
+})
 
 const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({
   create: buildMarkdownLineStyles,
@@ -251,6 +384,8 @@ export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] 
       // Keep structural folding while treating ordinary multiline paragraphs as text.
       markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: { props: [foldNodeProp.add({ Paragraph: () => null })] } }),
       markdownLineStyles,
+      listWrapIndentField,
+      listHangingIndentPlugin,
       ...extra,
     ],
     markdownShortcuts,

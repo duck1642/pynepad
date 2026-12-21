@@ -162,6 +162,28 @@ async function maybeScreenshot(page, filename) {
             has_bom: false,
           },
         ],
+        [
+          'list_wrap.md',
+          {
+            content: [
+              '- ROOTWRAP bullet item with enough prose so it reliably wraps onto multiple visual lines inside the editor pane without manual line breaks.',
+              '    - SPACEWRAP nested bullet indented with four spaces that wraps onto at least two visual lines for hanging indent verification.',
+              '\t- TABWRAP nested bullet indented with a real tab character that wraps onto at least two visual lines inside the editor pane.',
+              '  \t- MIXEDWRAP nested bullet indented with two spaces plus a tab character that wraps onto multiple visual lines cleanly.',
+              '- [ ] OPENTASK parent task item with enough descriptive text to wrap across at least two visual lines right after the checkbox.',
+              '    - [x] DONETASK completed nested task item with a very long wrapping label that should span at least three visual lines while staying struck through only across the label text and never crossing the checkbox.',
+              '    CONTWRAP physical continuation line indented with four spaces that also wraps onto a second visual line and preserves its own column.',
+              '',
+              '9. NINEWRAP ordered item number nine with enough words to wrap onto a second visual line neatly aligned under its text.',
+              '10. TENWRAP ordered item number ten with enough words to wrap onto a second visual line neatly aligned under its text.',
+              '11. ELEVENWRAP ordered item number eleven with enough words to wrap onto a second visual line neatly aligned under its text.',
+              '',
+              'After wrap list.',
+            ].join('\n'),
+            version: '1',
+            has_bom: false,
+          },
+        ],
       ]);
 
       const treeSnapshot = {
@@ -178,6 +200,7 @@ async function maybeScreenshot(page, filename) {
             { name: 'extra_table.md', is_directory: false, modified_time: null },
             { name: 'table_delete.md', is_directory: false, modified_time: null },
             { name: 'list_cont.md', is_directory: false, modified_time: null },
+            { name: 'list_wrap.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -628,6 +651,150 @@ async function maybeScreenshot(page, filename) {
       assert.equal(liveList.blank.hasGuide, false, 'Blank line must not have .cm-list-guide');
       assert.equal(liveList.blank.hasIndent, false, 'Blank line must not have .cm-list-indent');
     }
+
+    // Regression (Task 05): wrapped list hanging indent in Live & Source, guides, line-through, row-2 click & undo, wrap toggle
+    await page.getByRole('button', { name: 'list_wrap.md', exact: true }).click();
+    const wrapPanel = page.locator('.note-panel[data-note-path="list_wrap.md"]');
+    await wrapPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    await page.setViewportSize({ width: 900, height: 900 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    await page.waitForTimeout(120);
+
+    const wrapTokens = ['ROOTWRAP', 'SPACEWRAP', 'TABWRAP', 'MIXEDWRAP', 'OPENTASK', 'DONETASK', 'CONTWRAP', 'NINEWRAP', 'TENWRAP', 'ELEVENWRAP'];
+    const readWrapMetrics = () => wrapPanel.evaluate((root, toks) => {
+      const scroller = root.querySelector('.cm-scroller');
+      const sr = scroller.getBoundingClientRect();
+      const lines = Array.from(root.querySelectorAll('.cm-line'));
+      const out = {};
+      for (const tok of toks) {
+        const line = lines.find((el) => (el.textContent || '').includes(tok));
+        if (!line) { out[tok] = null; continue; }
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let node; let started = false;
+        const range = document.createRange();
+        const rects = [];
+        while ((node = walker.nextNode())) {
+          const val = node.nodeValue || '';
+          if (!started) {
+            const idx = val.indexOf(tok);
+            if (idx < 0) continue;
+            started = true;
+            range.setStart(node, idx);
+            range.setEnd(node, val.length);
+          } else {
+            range.selectNodeContents(node);
+          }
+          for (const r of range.getClientRects()) {
+            if (r.width > 0.5 && r.height > 1) {
+              rects.push({ top: +(r.top - sr.top).toFixed(2), left: +(r.left - sr.left).toFixed(2) });
+            }
+          }
+        }
+        const rows = [];
+        for (const r of rects) {
+          let row = rows.find((x) => Math.abs(x.top - r.top) < 6);
+          if (!row) { row = { top: r.top, left: r.left }; rows.push(row); }
+          else row.left = Math.min(row.left, r.left);
+        }
+        rows.sort((a, b) => a.top - b.top);
+        const hasGuide = line.classList.contains('cm-list-guide');
+        const guideHeight = hasGuide ? +parseFloat(getComputedStyle(line, '::before').height).toFixed(2) : null;
+        const lineHeight = +line.getBoundingClientRect().height.toFixed(2);
+        const doneEls = Array.from(line.querySelectorAll('.cm-lp-task-done'));
+        const checkbox = line.querySelector('.cm-lp-checkbox');
+        const indent = line.querySelector('.cm-list-indent');
+        out[tok] = {
+          rows: rows.length,
+          row1Left: rows[0]?.left ?? null,
+          maxDeltaPx: rows.length >= 2 ? +Math.max(...rows.slice(1).map((r) => Math.abs(r.left - rows[0].left))).toFixed(2) : null,
+          hasGuide,
+          guideHeight,
+          lineHeight,
+          allDoneLineThrough: doneEls.length > 0 && doneEls.every((el) => getComputedStyle(el).textDecorationLine.includes('line-through')),
+          checkboxDecoration: checkbox ? getComputedStyle(checkbox).textDecorationLine : 'none',
+          indentDecoration: indent ? getComputedStyle(indent).textDecorationLine : 'none',
+        };
+      }
+      return out;
+    }, wrapTokens);
+
+    const checkWrapMode = async (modeLabel) => {
+      const m = await readWrapMetrics();
+      for (const tok of wrapTokens) {
+        const row = m[tok];
+        assert.ok(row, `${modeLabel}: missing line for ${tok}`);
+        const minRows = tok === 'DONETASK' ? 3 : 2;
+        assert.ok(row.rows >= minRows, `${modeLabel} ${tok}: expected >=${minRows} visual rows, got ${row.rows}`);
+        assert.ok(Number.isFinite(row.row1Left) && Number.isFinite(row.maxDeltaPx), `${modeLabel} ${tok}: non-finite coordinates`);
+        assert.ok(row.maxDeltaPx <= 2, `${modeLabel} ${tok}: hanging indent delta ${row.maxDeltaPx}px > 2px`);
+        if (row.hasGuide) {
+          assert.ok(Math.abs(row.guideHeight - row.lineHeight) <= 1.5, `${modeLabel} ${tok}: guide height ${row.guideHeight} != line height ${row.lineHeight}`);
+        }
+      }
+      if (modeLabel === 'Live') {
+        assert.equal(m.DONETASK.allDoneLineThrough, true, 'Live DONETASK must have computed line-through');
+        assert.equal(m.DONETASK.checkboxDecoration.includes('line-through'), false, 'Live DONETASK checkbox must not be struck');
+        assert.equal(m.DONETASK.indentDecoration.includes('line-through'), false, 'Live DONETASK indent must not be struck');
+      }
+    };
+
+    await checkWrapMode('Live');
+    await wrapPanel.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    await page.waitForTimeout(100);
+    await checkWrapMode('Source');
+    await wrapPanel.getByRole('button', { name: 'Live', exact: true }).click();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    await page.waitForTimeout(100);
+
+    // Click inside a word on visual row 2 of ROOTWRAP, type 'Q', verify CM6 doc & exact undo
+    const readWrapDoc = () => wrapPanel.evaluate((root) => {
+      const el = root.querySelector('.cm-content');
+      let t = el.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = (t && t.view) || (el.cmView && el.cmView.view);
+      return view.state.doc.toString();
+    });
+    const originalWrapDoc = await readWrapDoc();
+    const clickPt = await wrapPanel.evaluate((root) => {
+      const line = Array.from(root.querySelectorAll('.cm-line')).find((el) => (el.textContent || '').includes('ROOTWRAP'));
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        const val = n.nodeValue || '';
+        const idx = val.indexOf('multiple');
+        if (idx >= 0) {
+          const r = document.createRange();
+          r.setStart(n, idx + 3);
+          r.setEnd(n, idx + 4);
+          const rect = r.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        }
+      }
+      return null;
+    });
+    assert.ok(clickPt, 'Expected target word "multiple" on ROOTWRAP');
+    await page.mouse.click(clickPt.x, clickPt.y);
+    await page.keyboard.type('Q');
+    await page.waitForTimeout(60);
+    const editedWrapDoc = await readWrapDoc();
+    assert.ok(/mulQtiple|multQiple/.test(editedWrapDoc), `Expected Q inserted inside "multiple", got: ${editedWrapDoc.split('\n')[0]}`);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(60);
+    assert.equal(await readWrapDoc(), originalWrapDoc, 'Undo restored list_wrap.md exactly');
+
+    // Wrap OFF -> ON restores hanging indent cleanly without changing doc or dirty state
+    await page.locator('details.view-menu > summary').click();
+    await page.getByRole('button', { name: 'Word wrap', exact: true }).click();
+    await page.waitForTimeout(100);
+    assert.equal(await wrapPanel.locator('.cm-content.cm-lineWrapping').count(), 0, 'Word wrap toggled OFF');
+    assert.equal(await wrapPanel.locator('.cm-line[style*="--list-wrap-indent"]').count(), 0, 'No hanging indent when wrap OFF');
+    await page.locator('details.view-menu > summary').click();
+    await page.getByRole('button', { name: 'Word wrap', exact: true }).click();
+    await page.waitForTimeout(120);
+    await checkWrapMode('Live');
+    assert.equal(await readWrapDoc(), originalWrapDoc, 'Wrap toggle did not change document');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Wrap toggle did not mark tab dirty');
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

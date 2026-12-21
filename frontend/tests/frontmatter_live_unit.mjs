@@ -191,4 +191,25 @@ const sample = [
   assert.equal(res.doc.lineAt(punctDashes[0].from).number, 5)
 }
 
+// 10. Full-line YAML comments get cm-lp-fm-comment, multiline scalar lines do not
+{
+  const commented = [
+    '---',
+    '# Top comment',
+    'title: Test',
+    '  # Indented comment',
+    'notes: |',
+    '  # Not a comment inside block scalar',
+    '---',
+    'Body',
+  ].join('\n')
+  const res = collectDecos(commented, [[commented.indexOf('Body'), commented.indexOf('Body')]])
+  const comments = res.items.filter((d) => d.class === 'cm-lp-fm-comment')
+  assert.equal(comments.length, 2)
+  assert.deepEqual(
+    comments.map((d) => res.doc.lineAt(d.from).number),
+    [2, 4],
+  )
+}
+
 console.log('frontmatter live unit checks passed')

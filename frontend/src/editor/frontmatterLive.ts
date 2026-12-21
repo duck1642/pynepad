@@ -244,6 +244,14 @@ export function inspectLiveFrontmatter(doc: Text): LiveFrontmatterInfo {
 
   visitNode(yamlDoc.contents)
 
+  for (let n = startLine + 1; n < endLine; n++) {
+    if (multilineScalarLines.has(n)) continue
+    const line = doc.line(n)
+    if (/^[ \t]*#/.test(line.text)) {
+      marks.push({ from: line.from, to: line.to, cls: 'cm-lp-fm-comment' })
+    }
+  }
+
   return {
     kind: 'valid',
     blockFrom: bounds.blockFrom,

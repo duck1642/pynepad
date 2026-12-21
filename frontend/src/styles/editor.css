@@ -818,6 +818,11 @@
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-punct {
   color: var(--ink-faint) !important;
 }
+.note-content.live-preview .cm-lp-fm-line .cm-lp-fm-comment,
+.note-content.live-preview .cm-lp-fm-line .cm-lp-fm-comment span {
+  color: var(--ink-faint) !important;
+  font-style: italic !important;
+}
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-link {
   color: var(--link) !important;
   text-decoration: underline;

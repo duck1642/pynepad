@@ -87,6 +87,21 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
           version: '1',
           has_bom: false,
         }],
+        ['comments.md', {
+          content: [
+            '---',
+            '# Full-line comment',
+            'title: "Quoted Title"',
+            '  # Indented comment',
+            'notes: |',
+            '  # Not a comment inside block scalar',
+            '---',
+            '',
+            '# After Comments',
+          ].join('\n'),
+          version: '1',
+          has_bom: false,
+        }],
       ]);
 
       const treeSnapshot = {
@@ -101,6 +116,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
             { name: 'unicode.md', is_directory: false, modified_time: null },
             { name: 'invalid.md', is_directory: false, modified_time: null },
             { name: 'unclosed.md', is_directory: false, modified_time: null },
+            { name: 'comments.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -449,6 +465,88 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     assert.equal(await unclosedPanel.locator('.cm-lp-fm-invalid-banner').count(), 0);
     await unclosedPanel.getByRole('button', { name: 'Read', exact: true }).click();
     await unclosedPanel.locator('.note-read hr').waitFor();
+
+    // 14. Regression: YAML comment innermost span styling + stable font size on temporary invalid YAML (default & custom sizes)
+    await page.getByRole('button', { name: 'comments.md', exact: true }).click();
+    const commentsPanel = page.locator('.note-panel[data-note-path="comments.md"]');
+    await commentsPanel.locator('.cm-lp-fm-line').first().waitFor();
+    const inspectCommentStyles = () => commentsPanel.evaluate((root) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ink-faint)';
+      document.body.appendChild(probe);
+      const faintColor = getComputedStyle(probe).color;
+      probe.remove();
+      const lines = Array.from(root.querySelectorAll('.cm-lp-fm-line'));
+      const innermost = (line, needle) => {
+        if (!line) return null;
+        const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = w.nextNode())) {
+          if ((n.nodeValue || '').includes(needle) && n.parentElement) {
+            const st = getComputedStyle(n.parentElement);
+            return { color: st.color, fontStyle: st.fontStyle, fontSize: st.fontSize };
+          }
+        }
+        return null;
+      };
+      const fullLine = lines.find((el) => (el.textContent || '').includes('Full-line comment'));
+      const indentLine = lines.find((el) => (el.textContent || '').includes('Indented comment'));
+      const scalarLine = lines.find((el) => (el.textContent || '').includes('Not a comment inside block scalar'));
+      const titleLine = lines.find((el) => (el.textContent || '').includes('title:'));
+      return {
+        faintColor,
+        titleFontSize: titleLine ? getComputedStyle(titleLine).fontSize : null,
+        fullHash: innermost(fullLine, '#'),
+        fullText: innermost(fullLine, 'Full-line comment'),
+        indentHash: innermost(indentLine, '#'),
+        indentText: innermost(indentLine, 'Indented comment'),
+        scalarHash: innermost(scalarLine, '#'),
+        scalarText: innermost(scalarLine, 'Not a comment inside'),
+        bannerCount: root.querySelectorAll('.cm-lp-fm-invalid-banner').length,
+      };
+    });
+    const commentCheck = await inspectCommentStyles();
+    assert.equal(commentCheck.fullHash.fontStyle, 'italic', 'Full-line comment # must be italic');
+    assert.equal(commentCheck.fullHash.color, commentCheck.faintColor, 'Full-line comment # must use --ink-faint');
+    assert.equal(commentCheck.fullText.fontStyle, 'italic', 'Full-line comment text must be italic');
+    assert.equal(commentCheck.fullText.color, commentCheck.faintColor, 'Full-line comment text must use --ink-faint');
+    assert.equal(commentCheck.indentHash.fontStyle, 'italic', 'Indented comment # must be italic');
+    assert.equal(commentCheck.indentHash.color, commentCheck.faintColor, 'Indented comment # must use --ink-faint');
+    assert.equal(commentCheck.indentText.fontStyle, 'italic', 'Indented comment text must be italic');
+    assert.equal(commentCheck.indentText.color, commentCheck.faintColor, 'Indented comment text must use --ink-faint');
+    assert.equal(commentCheck.scalarHash.fontStyle, 'normal', 'Block scalar # must NOT be italic comment');
+    assert.equal(commentCheck.scalarText.fontStyle, 'normal', 'Block scalar text must NOT be italic comment');
+    assert.equal(commentCheck.titleFontSize, '16px', 'Valid Live YAML must follow body font size (16px)');
+
+    // Break YAML temporarily, verify Live font size stays 16px, then undo
+    await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(': broken: value');
+    await page.waitForTimeout(100);
+    const invalidCheck = await inspectCommentStyles();
+    assert.equal(invalidCheck.bannerCount, 1, 'Expected Invalid YAML banner while broken');
+    assert.equal(invalidCheck.titleFontSize, '16px', 'Invalid Live YAML must stay at body font size (16px)');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(100);
+    const undoCheck = await inspectCommentStyles();
+    assert.equal(undoCheck.bannerCount, 0, 'Expected Invalid YAML banner cleared after undo');
+    assert.equal(undoCheck.titleFontSize, '16px', 'Valid Live YAML after undo must stay at body font size (16px)');
+
+    // Verify custom body/mono sizes (body=18px, mono=13px) keep Live invalid YAML at 18px
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--font-size-body', '18px');
+      document.documentElement.style.setProperty('--font-size-mono', '13px');
+    });
+    const customValid = await inspectCommentStyles();
+    assert.equal(customValid.titleFontSize, '18px', 'Valid Live YAML must follow custom body size (18px)');
+    await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(': broken: value');
+    await page.waitForTimeout(100);
+    const customInvalid = await inspectCommentStyles();
+    assert.equal(customInvalid.bannerCount, 1);
+    assert.equal(customInvalid.titleFontSize, '18px', 'Invalid Live YAML must follow custom body size (18px), not mono (13px)');
+    await page.keyboard.press('Control+z');
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Frontmatter Live YAML Playwright checks passed');

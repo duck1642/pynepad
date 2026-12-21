@@ -1,6 +1,6 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, foldNodeProp, syntaxTree } from '@codemirror/language'
-import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateField, type Extension } from '@codemirror/state'
+import { countColumn, EditorSelection, EditorState, RangeSetBuilder, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, gutterLineClass, GutterMarker } from '@codemirror/view'
 import { classHighlighter, highlightTree } from '@lezer/highlight'
 import {
@@ -156,15 +156,43 @@ function buildMarkdownLineStyles(state: EditorState) {
   // A closing YAML fence can make the Markdown highlighter style the entire
   // mapping as a Setext heading. Scope the typography reset to bounded YAML.
   const fm = findFrontmatterBounds(state.doc.toString())
-  const styles = new RangeSetBuilder<Decoration>()
+  const styleRanges: Range<Decoration>[] = []
   if (fm) {
     const last = state.doc.lineAt(fm.closeFrom).number
     for (let n = 1; n <= last; n++) {
       const { from } = state.doc.line(n)
-      styles.add(from, from, yamlLine)
+      styleRanges.push(yamlLine.range(from))
     }
   }
   let lastLineFrom = -1
+  const styledListLines = new Set<number>()
+  const addListIndentAndGuides = (line: { from: number; text: string }, wsEnd: number, startParent: typeof tree.topNode | null) => {
+    if (styledListLines.has(line.from)) return
+    styledListLines.add(line.from)
+    styleRanges.push(listLine.range(line.from))
+    const prefix = line.text.slice(0, wsEnd - line.from)
+    if (!prefix || !/^[ \t]+$/.test(prefix)) return
+    const indent = countColumn(prefix, state.tabSize)
+    const columns = new Set<number>()
+    for (let parent = startParent; parent; parent = parent.parent) {
+      if (parent.name !== 'ListItem') continue
+      const marker = parent.getChild('ListMark')
+      if (!marker) continue
+      const start = state.doc.lineAt(marker.from)
+      const column = countColumn(start.text, state.tabSize, marker.from - start.from)
+      if (column < indent) columns.add(column)
+    }
+    if (columns.size) {
+      const guides = [...columns].map(column =>
+        `linear-gradient(var(--guide), var(--guide)) ${column + 0.5}ch 0 / 1px 100% no-repeat`,
+      )
+      styleRanges.push(Decoration.line({
+        class: 'cm-list-guide',
+        attributes: { style: `--list-guides: ${guides.join(',')}` },
+      }).range(line.from))
+    }
+    styleRanges.push(listIndent.range(line.from, wsEnd))
+  }
   tree.iterate({
     enter(node) {
       if (fm && node.to <= fm.blockTo) return false
@@ -172,29 +200,21 @@ function buildMarkdownLineStyles(state: EditorState) {
         const line = state.doc.lineAt(node.from)
         const prefix = line.text.slice(0, node.from - line.from)
         if (!/^[ \t]*$/.test(prefix)) return
-        styles.add(line.from, line.from, listLine)
-        if (!prefix) return
-        const indent = countColumn(prefix, state.tabSize)
-        const columns = new Set<number>()
-        // Only draw actual ancestor list levels, including ordered and task items.
-        for (let parent = node.node.parent?.parent; parent; parent = parent.parent) {
-          if (parent.name !== 'ListItem') continue
-          const marker = parent.getChild('ListMark')
-          if (!marker) continue
-          const start = state.doc.lineAt(marker.from)
-          const column = countColumn(start.text, state.tabSize, marker.from - start.from)
-          if (column < indent) columns.add(column)
+        addListIndentAndGuides(line, node.from, node.node.parent?.parent ?? null)
+        return
+      }
+      if ((node.name === 'Paragraph' || node.name === 'Task') && node.node.parent?.name === 'ListItem') {
+        const listItem = node.node.parent
+        const firstLine = state.doc.lineAt(node.from).number
+        const lastLine = state.doc.lineAt(node.to).number
+        for (let n = firstLine; n <= lastLine; n++) {
+          const line = state.doc.line(n)
+          if (styledListLines.has(line.from)) continue
+          const wsLen = line.text.match(/^[ \t]+/)?.[0].length ?? 0
+          if (wsLen > 0 && wsLen < line.text.length) {
+            addListIndentAndGuides(line, line.from + wsLen, listItem.parent)
+          }
         }
-        if (columns.size) {
-          const guides = [...columns].map(column =>
-            `linear-gradient(var(--guide), var(--guide)) ${column + 0.5}ch 0 / 1px 100% no-repeat`,
-          )
-          styles.add(line.from, line.from, Decoration.line({
-            class: 'cm-list-guide',
-            attributes: { style: `--list-guides: ${guides.join(',')}` },
-          }))
-        }
-        styles.add(line.from, node.from, listIndent)
         return
       }
       const level = HEADING_NODE_LEVELS[node.name]
@@ -210,7 +230,7 @@ function buildMarkdownLineStyles(state: EditorState) {
       return false
     },
   })
-  return { gutter: builder.finish(), styles: styles.finish() }
+  return { gutter: builder.finish(), styles: Decoration.set(styleRanges, true) }
 }
 
 const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({

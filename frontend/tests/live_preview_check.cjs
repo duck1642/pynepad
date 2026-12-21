@@ -144,6 +144,24 @@ async function maybeScreenshot(page, filename) {
             has_bom: false,
           },
         ],
+        [
+          'list_cont.md',
+          {
+            content: [
+              '- Root',
+              '    - child',
+              '      continuation',
+              '    - [x] Task',
+              '      task continuation',
+              '    - [ ] Next',
+              '      next continuation',
+              '',
+              'Paragraph after list.',
+            ].join('\n'),
+            version: '1',
+            has_bom: false,
+          },
+        ],
       ]);
 
       const treeSnapshot = {
@@ -159,6 +177,7 @@ async function maybeScreenshot(page, filename) {
             { name: 'edge.md', is_directory: false, modified_time: null },
             { name: 'extra_table.md', is_directory: false, modified_time: null },
             { name: 'table_delete.md', is_directory: false, modified_time: null },
+            { name: 'list_cont.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -533,9 +552,82 @@ async function maybeScreenshot(page, filename) {
     // Clicking outside also dismisses the menu
     await delPanel.locator('.cm-lp-table tbody td').first().click({ button: 'right' });
     await tableMenu.waitFor();
-    await page.mouse.click(20, 20);
+    await page.locator('.status-bar').click();
     await page.waitForTimeout(50);
     assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // Regression: normal AND GFM task continuation lines keep monospace indent & ancestor guides in Live and Source
+    await page.getByRole('button', { name: 'list_cont.md', exact: true }).click();
+    const listPanel = page.locator('.note-panel[data-note-path="list_cont.md"]');
+    await listPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    await page.waitForTimeout(100);
+    const readListMetrics = () => listPanel.evaluate((root) => {
+      const scroller = root.querySelector('.cm-scroller');
+      const sr = scroller.getBoundingClientRect();
+      const lines = Array.from(root.querySelectorAll('.cm-line'));
+      const firstTextX = (line) => {
+        const range = document.createRange();
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const val = node.nodeValue || '';
+          const i = val.search(/\S/);
+          if (i >= 0) {
+            range.setStart(node, i);
+            range.setEnd(node, Math.min(val.length, i + 1));
+            const r = range.getBoundingClientRect();
+            if (r.width > 0) return +(r.left - sr.left).toFixed(2);
+          }
+        }
+        return null;
+      };
+      const pick = (needle, exact = false) => {
+        const line = lines.find((el) => {
+          const t = el.textContent || '';
+          return exact ? t.trim() === needle : t.includes(needle);
+        });
+        if (!line) return null;
+        const indentEl = line.querySelector('.cm-list-indent');
+        return {
+          indentWidth: indentEl ? +indentEl.getBoundingClientRect().width.toFixed(2) : 0,
+          indentStruck: indentEl ? getComputedStyle(indentEl).textDecorationLine : null,
+          textX: firstTextX(line),
+          hasGuide: line.classList.contains('cm-list-guide'),
+          guideVar: getComputedStyle(line).getPropertyValue('--list-guides').trim(),
+          struckCount: line.querySelectorAll('.cm-lp-task-done').length,
+        };
+      };
+      return {
+        cont: pick('continuation', true),
+        taskCont: pick('task continuation'),
+        nextCont: pick('next continuation'),
+        blank: (() => {
+          const line = lines.find((el) => (el.textContent || '').trim() === '');
+          return line ? { hasGuide: line.classList.contains('cm-list-guide'), hasIndent: Boolean(line.querySelector('.cm-list-indent')) } : null;
+        })(),
+        afterPara: pick('Paragraph after list.'),
+      };
+    });
+    const liveList = await readListMetrics();
+    await listPanel.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.waitForTimeout(80);
+    const sourceList = await readListMetrics();
+    for (const key of ['cont', 'taskCont', 'nextCont']) {
+      assert.ok(liveList[key] && sourceList[key], `Missing metrics for ${key}`);
+      assert.ok(liveList[key].indentWidth > 0, `Expected .cm-list-indent on Live ${key}`);
+      assert.ok(Math.abs(liveList[key].indentWidth - sourceList[key].indentWidth) <= 1, `Indent width mismatch for ${key}: live=${liveList[key].indentWidth} source=${sourceList[key].indentWidth}`);
+      assert.ok(Math.abs(liveList[key].textX - sourceList[key].textX) <= 1, `Text X mismatch for ${key}: live=${liveList[key].textX} source=${sourceList[key].textX}`);
+      assert.equal(liveList[key].hasGuide, true, `Expected .cm-list-guide on Live ${key}`);
+      assert.equal(sourceList[key].hasGuide, true, `Expected .cm-list-guide on Source ${key}`);
+      assert.ok(liveList[key].guideVar.includes('linear-gradient'), `Expected --list-guides on Live ${key}`);
+      assert.equal(liveList[key].struckCount, 0, `Expected no strikethrough on ${key}`);
+    }
+    assert.equal(liveList.afterPara.hasGuide, false, 'Post-list paragraph must not have .cm-list-guide');
+    assert.equal(liveList.afterPara.indentWidth, 0, 'Post-list paragraph must not have .cm-list-indent');
+    if (liveList.blank) {
+      assert.equal(liveList.blank.hasGuide, false, 'Blank line must not have .cm-list-guide');
+      assert.equal(liveList.blank.hasIndent, false, 'Blank line must not have .cm-list-indent');
+    }
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

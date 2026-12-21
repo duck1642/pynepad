@@ -796,6 +796,205 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await readWrapDoc(), originalWrapDoc, 'Wrap toggle did not change document');
     assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Wrap toggle did not mark tab dirty');
 
+    // Regression: Live Preview TODO checkbox click focuses its editor without losing selection/scroll, enabling immediate Ctrl+Z / Ctrl+Y
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.getByRole('button', { name: 'list_cont.md', exact: true }).click();
+    const cbPanel = page.locator('.note-panel[data-note-path="list_cont.md"]');
+    await cbPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    await page.waitForTimeout(80);
+
+    const readEditorSnapshot = (panelLoc) => panelLoc.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let t = content?.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = (t && t.view) || (content?.cmView && content.cmView.view);
+      const scrollEl = root.querySelector('.note-scroll');
+      const ae = document.activeElement;
+      return {
+        doc: view.state.doc.toString(),
+        anchor: view.state.selection.main.anchor,
+        head: view.state.selection.main.head,
+        hasFocus: view.hasFocus,
+        activeIsContent: ae === content,
+        activeTag: ae ? ae.tagName : null,
+        activeClass: ae ? ae.className : null,
+        noteScrollTop: scrollEl ? scrollEl.scrollTop : 0,
+        cmScrollTop: view.scrollDOM.scrollTop,
+      };
+    });
+
+    const setSelection = (panelLoc, anchor, head) => panelLoc.evaluate((root, range) => {
+      const content = root.querySelector('.cm-content');
+      let t = content?.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = (t && t.view) || (content?.cmView && content.cmView.view);
+      view.dispatch({ selection: { anchor: range.anchor, head: range.head }, scrollIntoView: false });
+      view.focus();
+    }, { anchor, head });
+
+    const initialCbSnap = await readEditorSnapshot(cbPanel);
+    const originalCbDoc = initialCbSnap.doc;
+    const expectedCheckedDoc = originalCbDoc.replace('- [ ] Next', '- [x] Next');
+    assert.notEqual(expectedCheckedDoc, originalCbDoc, 'Fixture must contain an unchecked task');
+    const selStart = originalCbDoc.indexOf('Paragraph');
+    const selEnd = selStart + 'Paragraph'.length;
+    assert.ok(selStart >= 0, 'Fixture must contain "Paragraph" for selection preservation check');
+
+    // Case A: Editor initially focused with a non-empty selection on another line
+    await setSelection(cbPanel, selStart, selEnd);
+    const beforeFocused = await readEditorSnapshot(cbPanel);
+    assert.equal(beforeFocused.hasFocus, true, 'Case A: editor should start focused');
+    const cbInCont = cbPanel.locator('.cm-lp-checkbox').nth(1);
+    assert.equal(await cbInCont.isChecked(), false, 'Case A: target checkbox starts unchecked');
+    await cbInCont.click();
+    await page.waitForTimeout(80);
+    const afterFocused = await readEditorSnapshot(cbPanel);
+    assert.equal(afterFocused.doc, expectedCheckedDoc, 'Case A: checkbox toggled to [x]');
+    assert.equal(await cbInCont.isChecked(), true, 'Case A: checkbox DOM is checked');
+    assert.equal(afterFocused.activeIsContent, true, 'Case A: editor content remains activeElement');
+    assert.equal(afterFocused.hasFocus, true, 'Case A: CodeMirror hasFocus remains true');
+    assert.equal(afterFocused.anchor, selStart, 'Case A: selection anchor preserved');
+    assert.equal(afterFocused.head, selEnd, 'Case A: selection head preserved');
+    assert.equal(afterFocused.noteScrollTop, beforeFocused.noteScrollTop, 'Case A: outer scroll preserved');
+    assert.equal(afterFocused.cmScrollTop, beforeFocused.cmScrollTop, 'Case A: CM scroll preserved');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 1, 'Case A: tab marked dirty');
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Case A: single Ctrl+Z reverts checkbox');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Case A: Ctrl+Z clears dirty state');
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, expectedCheckedDoc, 'Case A: single Ctrl+Y reapplies checkbox');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 1, 'Case A: Ctrl+Y marks tab dirty');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Case A: second Ctrl+Z restores original');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Case A: second Ctrl+Z clears dirty state');
+
+    // Case B: Sidebar toggle button initially focused (no click on editor text before toggling checkbox)
+    const sidebarToggle = page.locator('button.menu-sidebar-toggle').first();
+    await sidebarToggle.click();
+    await page.waitForTimeout(60);
+    const beforeBlurred = await readEditorSnapshot(cbPanel);
+    assert.equal(beforeBlurred.activeTag, 'BUTTON', 'Case B: focus starts on sidebar toggle button');
+    assert.ok(String(beforeBlurred.activeClass || '').includes('menu-sidebar-toggle'), 'Case B: activeElement is .menu-sidebar-toggle');
+    assert.equal(beforeBlurred.hasFocus, false, 'Case B: editor starts unfocused');
+    await cbInCont.click();
+    await page.waitForTimeout(80);
+    const afterBlurred = await readEditorSnapshot(cbPanel);
+    assert.equal(afterBlurred.doc, expectedCheckedDoc, 'Case B: checkbox toggled to [x]');
+    assert.equal(await cbInCont.isChecked(), true, 'Case B: checkbox DOM is checked');
+    assert.equal(afterBlurred.activeIsContent, true, 'Case B: focus moved to editor content');
+    assert.equal(afterBlurred.hasFocus, true, 'Case B: CodeMirror hasFocus is true');
+    assert.equal(afterBlurred.anchor, selStart, 'Case B: selection anchor preserved');
+    assert.equal(afterBlurred.head, selEnd, 'Case B: selection head preserved');
+    assert.equal(afterBlurred.noteScrollTop, beforeBlurred.noteScrollTop, 'Case B: outer scroll preserved');
+    assert.equal(afterBlurred.cmScrollTop, beforeBlurred.cmScrollTop, 'Case B: CM scroll preserved');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 1, 'Case B: tab marked dirty');
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Case B: single Ctrl+Z reverts checkbox immediately');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Case B: Ctrl+Z clears dirty state');
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, expectedCheckedDoc, 'Case B: single Ctrl+Y reapplies checkbox immediately');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Case B: restored original doc');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Case B: restored clean state');
+
+    // Rapid double-toggle (< newGroupDelay: 500ms) must keep each checkbox toggle as its own undo/redo step
+    await cbInCont.click();
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, expectedCheckedDoc, 'Rapid toggle 1: checked');
+    assert.equal(await cbInCont.isChecked(), true, 'Rapid toggle 1: checkbox DOM checked');
+    await cbInCont.click();
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Rapid toggle 2: unchecked');
+    assert.equal(await cbInCont.isChecked(), false, 'Rapid toggle 2: checkbox DOM unchecked');
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, expectedCheckedDoc, 'Rapid undo 1: returns to [x]');
+    assert.equal(await cbInCont.isChecked(), true, 'Rapid undo 1: checkbox DOM checked');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Rapid undo 2: returns to [ ]');
+    assert.equal(await cbInCont.isChecked(), false, 'Rapid undo 2: checkbox DOM unchecked');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Rapid undo 2: clean state');
+
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, expectedCheckedDoc, 'Rapid redo 1: returns to [x]');
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Rapid redo 2: returns to [ ]');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(40);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Rapid toggle restored to original');
+    assert.equal(await page.locator('.document-tab.active.dirty').count(), 0, 'Rapid toggle restored clean state');
+
+    // Normal rapid typing still groups into a single undo step
+    await setSelection(cbPanel, originalCbDoc.length, originalCbDoc.length);
+    await page.keyboard.type('a');
+    await page.waitForTimeout(50);
+    await page.keyboard.type('b');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, `${originalCbDoc}ab`, 'Normal typing inserted ab');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(cbPanel)).doc, originalCbDoc, 'Normal rapid typing undoes together in one step');
+
+    // Re-open the sidebar panel for Case C
+    await sidebarToggle.click();
+    await page.waitForTimeout(60);
+
+    // Case C: Split view — clicking right pane's checkbox focuses right pane and enables undo/redo there
+    await page.getByRole('button', { name: 'list_wrap.md', exact: true }).click({ button: 'right' });
+    await page.locator('.context-menu').getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
+    const rightSlot = page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="list_wrap.md"]');
+    await rightSlot.locator('.cm-lp-checkbox').first().waitFor();
+    await page.waitForTimeout(80);
+    const leftSlot = page.locator('.pane-editor-slot[data-pane="left"] .note-panel[data-note-path="list_cont.md"]');
+    const leftDocBefore = (await readEditorSnapshot(leftSlot)).doc;
+    const rightBefore = await readEditorSnapshot(rightSlot);
+    const rightExpectedDoc = rightBefore.doc.replace('- [ ] OPENTASK', '- [x] OPENTASK');
+    assert.notEqual(rightExpectedDoc, rightBefore.doc, 'Case C: right pane must contain unchecked OPENTASK');
+
+    // Focus left pane first
+    await leftSlot.locator('.cm-content').click();
+    await page.waitForTimeout(60);
+    assert.equal((await readEditorSnapshot(leftSlot)).hasFocus, true, 'Case C: left pane starts focused');
+    assert.equal((await readEditorSnapshot(rightSlot)).hasFocus, false, 'Case C: right pane starts unfocused');
+
+    // Click right pane's unchecked checkbox without clicking its text
+    const rightCheckbox = rightSlot.locator('.cm-lp-checkbox').first();
+    assert.equal(await rightCheckbox.isChecked(), false, 'Case C: right checkbox starts unchecked');
+    await rightCheckbox.click();
+    await page.waitForTimeout(80);
+    const rightAfter = await readEditorSnapshot(rightSlot);
+    const leftAfter = await readEditorSnapshot(leftSlot);
+    assert.equal(rightAfter.doc, rightExpectedDoc, 'Case C: right pane checkbox toggled');
+    assert.equal(leftAfter.doc, leftDocBefore, 'Case C: left pane doc unchanged');
+    assert.equal(rightAfter.activeIsContent, true, 'Case C: right pane content is activeElement');
+    assert.equal(rightAfter.hasFocus, true, 'Case C: right pane hasFocus is true');
+    assert.equal(leftAfter.hasFocus, false, 'Case C: left pane lost focus');
+    assert.equal(await page.locator('.document-tabs[data-pane="right"].pane-unfocused').count(), 0, 'Case C: right pane tab bar is focused');
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(rightSlot)).doc, rightBefore.doc, 'Case C: Ctrl+Z reverts right pane');
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(rightSlot)).doc, rightExpectedDoc, 'Case C: Ctrl+Y reapplies right pane');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await readEditorSnapshot(rightSlot)).doc, rightBefore.doc, 'Case C: right pane restored');
+
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');
   } finally {

@@ -1,3 +1,4 @@
+import { isolateHistory } from '@codemirror/commands'
 import { StateEffect } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { icons } from '../components/icons'
@@ -65,7 +66,11 @@ export class TaskCheckboxWidget extends WidgetType {
       const docSlice = view.state.sliceDoc(pos, pos + 3)
       if (!/^\[[ xX]\]$/.test(docSlice)) return
       const next = docSlice[1] === ' ' ? '[x]' : '[ ]'
-      view.dispatch({ changes: { from: pos, to: pos + 3, insert: next } })
+      view.dispatch({
+        changes: { from: pos, to: pos + 3, insert: next },
+        annotations: isolateHistory.of('full'),
+      })
+      view.focus()
     })
     this.dom = input
     return input

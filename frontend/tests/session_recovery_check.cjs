@@ -32,7 +32,10 @@ const net = require('node:net');
 
     await page.addInitScript(() => {
       const state = new EventTarget();
-      const notes = new Map([
+      const savedNotes = sessionStorage.getItem('__sr_notes');
+      const savedSessions = sessionStorage.getItem('__sr_sessions');
+      const savedDrafts = sessionStorage.getItem('__sr_drafts');
+      const notes = new Map(savedNotes ? JSON.parse(savedNotes) : [
         ['alpha.md', { content: '# Alpha\n', version: '1', has_bom: false }],
         ['beta.md', { content: '# Beta\n', version: '1', has_bom: false }],
         ['gamma.md', { content: '# Gamma\n', version: '1', has_bom: false }],
@@ -40,7 +43,7 @@ const net = require('node:net');
       const textFiles = new Map([
         ['helper.py', { ok: true, content: 'print("helper")\n', version: '1', has_bom: false, size_bytes: 16 }],
       ]);
-      const sessions = new Map([
+      const sessions = new Map(savedSessions ? JSON.parse(savedSessions) : [
         ['w-test', {
           panes: {
             left: { paths: ['alpha.md', 'helper.py', 'missing.md', 'beta.md'], activePath: 'beta.md' },
@@ -51,9 +54,19 @@ const net = require('node:net');
           splitRatio: 0.67,
         }],
       ]);
-      const drafts = new Map([
+      const drafts = new Map(savedDrafts ? JSON.parse(savedDrafts) : [
         ['orphan.md', { path: 'orphan.md', text: 'unsaved orphan', version: '1' }],
       ]);
+      window.persistStateForReload = () => {
+        sessionStorage.setItem('__sr_notes', JSON.stringify([...notes.entries()]));
+        sessionStorage.setItem('__sr_sessions', JSON.stringify([...sessions.entries()]));
+        sessionStorage.setItem('__sr_drafts', JSON.stringify([...drafts.entries()]));
+      };
+      window.clearPersistedReloadState = () => {
+        sessionStorage.removeItem('__sr_notes');
+        sessionStorage.removeItem('__sr_sessions');
+        sessionStorage.removeItem('__sr_drafts');
+      };
       const directories = [
         { name: 'alpha.md', is_directory: false, modified_time: null },
         { name: 'beta.md', is_directory: false, modified_time: null },
@@ -67,6 +80,12 @@ const net = require('node:net');
       window.didFinishClose = false;
       window.failDraftDiscard = false;
       window.draftWrites = [];
+      window.draftTexts = {};
+      window.saveNoteCalls = [];
+      window.setMockDiskNote = (notePath, content, version) => {
+        notes.set(notePath, { content, version, has_bom: false });
+      };
+      window.getMockDiskNote = (notePath) => notes.get(notePath) ?? null;
       const snap = (id) => ({
         workspace_id: id,
         revision: ++revision,
@@ -120,6 +139,7 @@ const net = require('node:net');
           save_draft: async (_id, notePath, text, version) => {
             drafts.set(notePath, { path: notePath, text, version });
             window.draftWrites.push(notePath);
+            window.draftTexts[notePath] = text;
           },
           discard_draft: async (_id, notePath) => {
             if (window.failDraftDiscard && notePath === 'alpha.md') throw Error('Draft could not be removed');
@@ -137,6 +157,7 @@ const net = require('node:net');
             return { path: notePath, ...textFiles.get(notePath) };
           },
           save_note: async (_id, notePath, content) => {
+            window.saveNoteCalls.push({ notePath, content });
             const nextVersion = String(Number(notes.get(notePath)?.version ?? '1') + 1);
             notes.set(notePath, { content, version: nextVersion, has_bom: false });
             return { path: notePath, content, version: nextVersion, has_bom: false };
@@ -183,6 +204,8 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'Review drafts (1)' }).click();
     const recoveryDialog = page.locator('.recovery-dialog');
     await recoveryDialog.getByRole('button', { name: 'orphan.md' }).click();
+    assert.equal(await recoveryDialog.locator('#recovery-text').inputValue(), 'unsaved orphan', 'Orphan draft text must be readable without recreating the file.');
+    assert.equal(await page.evaluate(() => window.getMockDiskNote('orphan.md')), null, 'Orphan note must stay absent on disk.');
     page.once('dialog', (dialog) => dialog.accept());
     await recoveryDialog.getByRole('button', { name: 'Discard draft' }).click();
     await recoveryDialog.waitFor({ state: 'hidden' });
@@ -254,6 +277,56 @@ const net = require('node:net');
     const beforeTeardown = await page.evaluate(() => window.sessionSaveCalls.filter((call) => call.id === 'w-test').at(-1));
     assert.deepEqual(beforeTeardown.session.panes.left.paths, ['alpha.md', 'helper.py', 'beta.md']);
     assert.deepEqual(beforeTeardown.session.panes.right.paths, ['gamma.md']);
+
+    // Reopen fresh page (simulating restart after unexpected exit) for pane-transfer & version-mismatch draft recovery
+    await page.evaluate(() => window.clearPersistedReloadState());
+    await page.goto(baseUrl);
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await leftTabs.filter({ hasText: 'beta.md' }).waitFor();
+    await leftTabs.filter({ hasText: 'beta.md' }).click();
+    const betaLeftEditor = page.locator('.pane-editor-slot[data-pane="left"] .note-panel[data-note-path="beta.md"] .cm-content');
+    await betaLeftEditor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('moved-draft');
+    await page.waitForFunction(() => (window.draftTexts['beta.md'] || '').includes('moved-draft'));
+    const persistedBeta = await page.evaluate(() => window.pywebview.api.get_draft('w-test', 'beta.md'));
+    assert.match(persistedBeta?.text ?? '', /moved-draft/);
+
+    await leftTabs.filter({ hasText: 'beta.md' }).click({ button: 'right' });
+    await page.locator('.context-menu').getByRole('menuitem', { name: 'Move to right pane', exact: true }).click();
+    await rightTabs.filter({ hasText: 'beta.md' }).waitFor();
+    await page.waitForFunction(() => window.sessionSaveCalls.some((call) => call.id === 'w-test' && call.session.panes.right.paths.includes('beta.md')));
+
+    // Persist mock backend state and hard-reload (simulating unexpected exit without clean close/save)
+    await page.evaluate(() => window.persistStateForReload());
+    await page.reload();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await rightTabs.filter({ hasText: 'beta.md' }).waitFor();
+    const betaRightPanel = page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="beta.md"]');
+    await betaRightPanel.locator('.cm-content').waitFor();
+    assert.equal((await betaRightPanel.locator('.cm-content').innerText()).trim(), persistedBeta.text.trim(), 'Recovered draft must match last persisted text in target pane.');
+    assert.equal(await page.evaluate(() => window.saveNoteCalls.length), 0, 'Recovering a matching draft must never write to disk automatically.');
+    assert.equal(await page.evaluate(() => window.getMockDiskNote('beta.md')?.content), '# Beta\n', 'Original disk file must stay unchanged.');
+
+    // Version-mismatched draft recovery stays behind explicit Open draft prompt and keeps disk untouched
+    await page.evaluate(() => {
+      window.setMockDiskNote('beta.md', '# Beta on disk\n', '2');
+      window.persistStateForReload();
+    });
+    await page.reload();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await rightTabs.filter({ hasText: 'beta.md' }).waitFor();
+    await betaRightPanel.getByText('A recovery draft is available. The note on disk has changed.').waitFor();
+    assert.equal((await betaRightPanel.locator('.cm-content').innerText()).trim(), '# Beta on disk', 'Disk version shows before user opens mismatched draft.');
+    await betaRightPanel.getByRole('button', { name: 'Open draft', exact: true }).click();
+    assert.equal((await betaRightPanel.locator('.cm-content').innerText()).trim(), persistedBeta.text.trim(), 'Opening mismatched draft restores draft text.');
+    await betaRightPanel.getByRole('button', { name: 'Overwrite with editor version', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.saveNoteCalls.length), 0, 'Opening mismatched draft must not save to disk automatically.');
+    assert.equal(await page.evaluate(() => window.getMockDiskNote('beta.md')?.content), '# Beta on disk\n', 'Disk file must remain unchanged until explicit save.');
+    await page.evaluate(() => window.clearPersistedReloadState());
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((error) => error.message).join('; ')}`);
     console.log('headless session recovery checks passed');

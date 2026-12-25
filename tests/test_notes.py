@@ -151,6 +151,18 @@ class NoteTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_same_size_external_change_is_rejected_and_temp_cleaned(self) -> None:
+        original_bytes = b"first\r\n"
+        same_size_external = b"other\r\n"
+        self.assertEqual(len(original_bytes), len(same_size_external))
+        version = read_note(self.root, "note.md")["version"]
+        self.path.write_bytes(same_size_external)
+        with self.assertRaises(NoteConflictError):
+            save_note(self.root, "note.md", "local\r\n", version)
+        self.assertEqual(self.path.read_bytes(), same_size_external)
+        leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".acornwiki-")]
+        self.assertEqual(leftovers, [])
+
     def test_replace_failure_leaves_original_and_cleans_temporary_file(self) -> None:
         version = read_note(self.root, "note.md")["version"]
         with patch("backend.modules.notes.os.replace", side_effect=OSError("failure")):

@@ -8,15 +8,14 @@ import subprocess
 import sys
 import threading
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Literal, Protocol, Sequence, TypedDict
+from typing import Literal, Protocol, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app import recovery
 from backend.app.local_history import (
     HistoryEntry,
-    HistoryMoveFailure,
     HistoryUsage,
     LocalHistoryStore,
 )
@@ -26,15 +25,12 @@ from backend.app.settings import (
     SHORTCUT_ACTION_IDS,
     TAB_SIZE_MAX,
     TAB_SIZE_MIN,
-    ZOOM_DEFAULT,
-    ZOOM_MAX,
-    ZOOM_MIN,
-    ZOOM_STEP,
     load_settings,
     save_settings,
     validate_highlight_colors,
     validate_palette_prefixes,
 )
+from backend.app.webview_zoom import ZoomController
 from backend.app.workspace import (
     DEFAULT_ATTACHMENT_FOLDER,
     load_workspace_settings,
@@ -42,13 +38,12 @@ from backend.app.workspace import (
     update_workspace_appearance,
     validate_template_date_format,
 )
-from backend.modules.link_paths import path_after_move, resolve_moved_targets
+from backend.modules.link_paths import resolve_moved_targets
 from backend.modules.notes import (
     TEXT_FILE_MAX_BYTES,
     UTF8_BOM,
     UTF16_UTF32_BOMS,
     NoteBatch,
-    NoteConflictError,
     NoteSnapshot,
     NoteVersion,
     TextFileReadResult,
@@ -89,12 +84,24 @@ from backend.services.content_search import (
 )
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
-from backend.services.indexing import (
+from backend.services.index_schema import (
     IndexStatus,
     LinkResult,
     MetadataFacetsResult,
     MetadataQueryResult,
-    WorkspaceIndex,
+)
+from backend.services.indexing import WorkspaceIndex
+from backend.services.templates import (
+    list_workspace_templates,
+    read_workspace_template,
+    validate_template_folder,
+)
+from backend.services.workspace_ops import (
+    DeleteResult,
+    MoveResult,
+    commit_workspace_move,
+    delete_workspace_entry,
+    search_workspace_names,
 )
 
 
@@ -130,25 +137,6 @@ class LocalHistorySnapshot(TypedDict):
     has_bom: bool
 
 
-class MoveFailure(TypedDict):
-    path: str
-    error: str
-
-
-class MoveResult(TypedDict):
-    destination: str
-    updated: list[str]
-    failures: list[MoveFailure]
-    history_failures: list[HistoryMoveFailure]
-
-
-class DeleteResult(TypedDict):
-    path: str
-    is_directory: bool
-    mode: str
-    warning: str | None
-
-
 class ImageAttachmentResult(TypedDict):
     path: str
     relative_href: str
@@ -175,19 +163,13 @@ class Bridge:
         self._tree_pending = False
         self._note_pending = False
         self._index_pending = False
-        self._zoom_lock = threading.Lock()
-        self._zoom_save_timer: threading.Timer | None = None
         self._zoom_pending = False
-        self._zoom_applying = False
-        self._zoom_generation = 0
-        self._zoom_handler: object | None = None
-        self._zoom_percent = ZOOM_DEFAULT
-        try:
-            initial_zoom = load_settings(SETTINGS_PATH).get("zoom", ZOOM_DEFAULT)
-            if type(initial_zoom) is int and ZOOM_MIN <= initial_zoom <= ZOOM_MAX:
-                self._zoom_percent = initial_zoom
-        except Exception:
-            pass
+        self._zoom = ZoomController(
+            get_window=lambda: self._window,
+            on_zoom_changed=self._zoom_changed,
+            load_zoom=self._load_zoom_setting,
+            save_zoom=self._save_zoom_setting,
+        )
         self._open_notes: set[str] = set()
         self._open_notes_registered = False
         self._active_note: str | None = None
@@ -204,140 +186,43 @@ class Bridge:
         self._notifier = threading.Thread(target=self._notify_loop, daemon=True)
         self._notifier.start()
 
-    def _invoke_webview(self, fn: Callable[[object], None]) -> bool:
-        """Run a callback against the native WebView2 control on its UI thread."""
-        form = getattr(self._window, "native", None)
-        wv = getattr(form, "webview", None)
-        if form is None or wv is None:
-            return False
-        if getattr(form, "IsDisposed", False) or not getattr(form, "IsHandleCreated", True):
-            return False
-        from System import Action
+    def _load_zoom_setting(self) -> object:
+        return load_settings(SETTINGS_PATH).get("zoom")
 
-        if getattr(form, "InvokeRequired", False):
-            form.Invoke(Action(lambda: fn(wv)))
-        else:
-            fn(wv)
-        return True
+    def _save_zoom_setting(self, percent: int) -> None:
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["zoom"] = percent
+            save_settings(SETTINGS_PATH, settings)
 
-    def _schedule_zoom_save(self, percent: int) -> None:
-        with self._zoom_lock:
-            old_timer = self._zoom_save_timer
-            if old_timer is not None:
-                old_timer.cancel()
-
-            def persist() -> None:
-                try:
-                    with self._lock:
-                        settings = load_settings(SETTINGS_PATH)
-                        settings["zoom"] = percent
-                        save_settings(SETTINGS_PATH, settings)
-                except Exception:
-                    pass
-
-            timer = threading.Timer(0.25, persist)
-            timer.daemon = True
-            self._zoom_save_timer = timer
-            timer.start()
+    def _zoom_changed(self) -> None:
+        with self._signal_lock:
+            self._zoom_pending = True
+            self._signal_event.set()
 
     def _on_window_loaded(self) -> None:
         """Apply persisted WebView2 zoom and subscribe to native zoom changes."""
-        def setup(wv: object) -> None:
-            def on_zoom_changed(_sender: object, _args: object) -> None:
-                if self._zoom_applying:
-                    return
-                raw = getattr(wv, "ZoomFactor", None)
-                if raw is None:
-                    return
-                rounded = round(float(raw) * 100)
-                actual = max(ZOOM_MIN, min(ZOOM_MAX, rounded))
-                if rounded != actual:
-                    self._zoom_applying = True
-                    try:
-                        wv.ZoomFactor = actual / 100.0  # type: ignore[attr-defined]
-                    finally:
-                        self._zoom_applying = False
-                with self._zoom_lock:
-                    if actual == self._zoom_percent:
-                        return
-                    self._zoom_percent = actual
-                self._schedule_zoom_save(actual)
-                with self._signal_lock:
-                    self._zoom_pending = True
-                    self._signal_event.set()
-
-            if self._zoom_handler is None:
-                self._zoom_handler = on_zoom_changed
-                wv.ZoomFactorChanged += on_zoom_changed  # type: ignore[attr-defined]
-            with self._zoom_lock:
-                initial = self._zoom_percent
-            self._zoom_applying = True
-            try:
-                wv.ZoomFactor = initial / 100.0  # type: ignore[attr-defined]
-            finally:
-                self._zoom_applying = False
-
-        try:
-            self._invoke_webview(setup)
-        except Exception:
-            pass
-
-    def _apply_zoom_to_webview(self, percent: int, generation: int) -> None:
-        def apply(wv: object) -> None:
-            with self._zoom_lock:
-                if generation != self._zoom_generation:
-                    return
-            self._zoom_applying = True
-            try:
-                wv.ZoomFactor = percent / 100.0  # type: ignore[attr-defined]
-            finally:
-                self._zoom_applying = False
-
-        try:
-            self._invoke_webview(apply)
-        except Exception:
-            pass
+        self._zoom.on_window_loaded()
 
     def get_zoom(self) -> int:
         """Return the current application zoom percentage."""
-        with self._zoom_lock:
-            return self._zoom_percent
+        return self._zoom.get_zoom()
 
     def set_zoom(self, percent: int) -> int:
         """Clamp, persist, and apply application zoom percentage."""
-        if type(percent) is not int:
-            raise TypeError("zoom must be an integer percentage")
-        clamped = max(ZOOM_MIN, min(ZOOM_MAX, percent))
-        with self._zoom_lock:
-            self._zoom_percent = clamped
-            self._zoom_generation += 1
-            generation = self._zoom_generation
-            old_timer = self._zoom_save_timer
-            self._zoom_save_timer = None
-        if old_timer is not None:
-            old_timer.cancel()
-        with self._lock:
-            settings = load_settings(SETTINGS_PATH)
-            settings["zoom"] = clamped
-            save_settings(SETTINGS_PATH, settings)
-        self._apply_zoom_to_webview(clamped, generation)
-        return clamped
+        return self._zoom.set_zoom(percent)
 
     def zoom_in(self) -> int:
         """Increase zoom to the next step."""
-        with self._zoom_lock:
-            target = min(ZOOM_MAX, ((self._zoom_percent // ZOOM_STEP) + 1) * ZOOM_STEP)
-        return self.set_zoom(target)
+        return self._zoom.zoom_in()
 
     def zoom_out(self) -> int:
         """Decrease zoom to the previous step."""
-        with self._zoom_lock:
-            target = max(ZOOM_MIN, ((self._zoom_percent - 1) // ZOOM_STEP) * ZOOM_STEP)
-        return self.set_zoom(target)
+        return self._zoom.zoom_out()
 
     def reset_zoom(self) -> int:
         """Reset application zoom to 100%."""
-        return self.set_zoom(ZOOM_DEFAULT)
+        return self._zoom.reset_zoom()
 
     def set_tab_size(self, tab_size: int) -> int:
         """Validate and persist editor tab indentation width in spaces."""
@@ -685,23 +570,14 @@ class Bridge:
         validate_template_date_format(time_format)
         with self._lock:
             tree = self._require_tree(workspace_id)
-            root = tree.root.resolve(strict=True)
             settings = load_workspace_settings(tree.root)
-            if folder is not None:
-                if not isinstance(folder, str) or not folder.strip():
-                    raise ValueError("Template folder must be a workspace-relative path or null")
-                folder = folder.strip()
-                candidate = root / folder
-                resolved = candidate.resolve(strict=True)
-                if not resolved.is_relative_to(root) or not resolved.is_dir():
-                    raise ValueError("Template folder must be an existing folder inside the workspace")
-                folder = resolved.relative_to(root).as_posix() or "."
-            settings["templates_folder"] = folder
+            normalized_folder = validate_template_folder(tree.root, folder)
+            settings["templates_folder"] = normalized_folder
             settings["template_date_format"] = date_format
             settings["template_time_format"] = time_format
             save_workspace_settings(tree.root, settings)
             return {
-                "templates_folder": folder,
+                "templates_folder": normalized_folder,
                 "template_date_format": str(settings["template_date_format"]),
                 "template_time_format": str(settings["template_time_format"]),
             }
@@ -711,108 +587,16 @@ class Bridge:
         with self._lock:
             tree = self._require_tree(workspace_id)
             settings = load_workspace_settings(tree.root)
-            configured = settings["templates_folder"]
-            if configured is None:
-                return []
-            if not isinstance(configured, str):
-                raise ValueError("Workspace template folder setting is invalid")
-            root = tree.root.resolve(strict=True)
-            folder = (root / configured).resolve(strict=True)
-            if not folder.is_relative_to(root) or not folder.is_dir():
-                raise ValueError("Template folder must stay inside the workspace")
-
-            templates: list[str] = []
-            for directory, subdirectories, filenames in os.walk(
-                folder, topdown=True, followlinks=False
-            ):
-                current = Path(directory)
-                subdirectories[:] = [
-                    name
-                    for name in subdirectories
-                    if not (current / name).is_symlink() and not (current / name).is_junction()
-                ]
-                for filename in filenames:
-                    candidate = current / filename
-                    if (
-                        candidate.suffix.lower() != ".md"
-                        or candidate.is_symlink()
-                        or candidate.is_junction()
-                    ):
-                        continue
-                    try:
-                        resolved = candidate.resolve(strict=True)
-                    except OSError:
-                        continue
-                    if resolved.is_file() and resolved.is_relative_to(folder):
-                        templates.append(resolved.relative_to(root).as_posix())
-            return sorted(templates, key=str.casefold)
+            return list_workspace_templates(tree.root, settings["templates_folder"])
 
     def read_template(self, workspace_id: str, path: str) -> NoteSnapshot:
         """Read one Markdown template while checking its configured-folder boundary."""
         with self._lock:
             tree = self._require_tree(workspace_id)
             settings = load_workspace_settings(tree.root)
-            configured = settings["templates_folder"]
-            if not isinstance(configured, str):
-                raise ValueError("No template folder is configured")
-            if not isinstance(path, str) or not path:
-                raise ValueError("Template path must be a workspace-relative Markdown file")
-            relative = Path(path)
-            if (
-                relative.anchor
-                or not relative.parts
-                or ".." in relative.parts
-                or ":" in path
-                or relative.suffix.lower() != ".md"
-            ):
-                raise ValueError("Template path must be a workspace-relative Markdown file")
-
-            root = tree.root.resolve(strict=True)
-            folder = (root / configured).resolve(strict=True)
-            candidate = root / relative
-            resolved = candidate.resolve(strict=True)
-            if not folder.is_dir() or not resolved.is_file() or not resolved.is_relative_to(folder):
-                raise ValueError("Template must stay inside the configured template folder")
-
-            current = root
-            for part in relative.parts:
-                current = current / part
-                if current.is_symlink() or current.is_junction():
-                    raise ValueError("Template path cannot pass through a symlink or junction")
-
-            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(candidate, flags)
-            try:
-                with os.fdopen(descriptor, "rb", closefd=False) as source:
-                    opened = os.fstat(source.fileno())
-                    if not stat.S_ISREG(opened.st_mode):
-                        raise ValueError("Template must be a regular file")
-                    data = source.read()
-                    after_read = os.fstat(source.fileno())
-                    current_path = candidate.stat()
-                    after_resolve = candidate.resolve(strict=True)
-                    if (
-                        (opened.st_dev, opened.st_ino) != (after_read.st_dev, after_read.st_ino)
-                        or (opened.st_dev, opened.st_ino) != (current_path.st_dev, current_path.st_ino)
-                        or not after_resolve.is_relative_to(folder)
-                    ):
-                        raise ValueError("Template changed while it was being read")
-                    current = root
-                    for part in relative.parts:
-                        current = current / part
-                        if current.is_symlink() or current.is_junction():
-                            raise ValueError("Template path cannot pass through a symlink or junction")
-            finally:
-                os.close(descriptor)
-
-            has_bom = data.startswith(UTF8_BOM)
-            content = data[len(UTF8_BOM):] if has_bom else data
-            return {
-                "path": relative.as_posix(),
-                "content": content.decode("utf-8"),
-                "version": hashlib.sha256(data).hexdigest(),
-                "has_bom": has_bom,
-            }
+            return read_workspace_template(
+                tree.root, settings["templates_folder"], path
+            )
 
     def set_default_note_mode(self, workspace_id: str, mode: str) -> None:
         """Save the initial Markdown editor mode for the active workspace."""
@@ -854,70 +638,20 @@ class Bridge:
         self, workspace_id: str, path: str, expected_mode: str
     ) -> DeleteResult:
         """Delete a workspace file or folder using the confirmed deletion mode."""
-        if expected_mode not in ("recycle_bin", "permanent"):
-            raise ValueError("Unsupported deletion mode")
         with self._lock:
             tree = self._require_tree(workspace_id)
-            settings = load_workspace_settings(tree.root)
-            mode = settings["deletion_mode"]
-            if mode not in ("recycle_bin", "permanent"):
-                raise ValueError(
-                    "Unsupported deletion mode. Choose System recycle bin or Permanently delete in Settings."
-                )
-            if mode != expected_mode:
-                raise ValueError(
-                    "Deletion mode changed before deleting. Review Settings and try again."
-                )
-
-            is_directory = tree.delete_entry(path, mode)
-            self._recheck_index(path, is_directory=is_directory)
-
-            def matches_deleted(candidate: str) -> bool:
-                norm_candidate = os.path.normcase(candidate).replace("\\", "/")
-                norm_deleted = os.path.normcase(path).replace("\\", "/")
-                if norm_candidate == norm_deleted:
-                    return True
-                return is_directory and norm_candidate.startswith(norm_deleted + "/")
-
-            if self._active_note is not None:
-                try:
-                    active_rel = Path(self._active_note).relative_to(tree.root).as_posix()
-                except ValueError:
-                    active_rel = ""
-                if active_rel and matches_deleted(active_rel):
-                    self._active_note = None
-
-            if self._open_notes_registered:
-                remaining_open: set[str] = set()
-                for watched in self._open_notes:
-                    try:
-                        watched_rel = Path(watched).relative_to(tree.root).as_posix()
-                    except ValueError:
-                        remaining_open.add(watched)
-                        continue
-                    if not matches_deleted(watched_rel):
-                        remaining_open.add(watched)
-                self._open_notes = remaining_open
-
-            warning: str | None = None
-            raw_new_notes = settings.get("new_notes_folder")
-            if isinstance(raw_new_notes, str):
-                normalized_new_notes = Path(raw_new_notes.strip()).as_posix()
-                if normalized_new_notes != "." and matches_deleted(normalized_new_notes):
-                    try:
-                        settings["new_notes_folder"] = "."
-                        save_workspace_settings(tree.root, settings)
-                    except Exception:
-                        warning = (
-                            "Deleted, but the default new notes folder setting could not be updated."
-                        )
-
-            return {
-                "path": path,
-                "is_directory": is_directory,
-                "mode": mode,
-                "warning": warning,
-            }
+            result, self._active_note, self._open_notes = delete_workspace_entry(
+                tree,
+                path,
+                expected_mode,
+                active_note=self._active_note,
+                open_notes=self._open_notes,
+                open_notes_registered=self._open_notes_registered,
+                recheck_index=lambda target, is_dir: self._recheck_index(
+                    target, is_directory=is_dir
+                ),
+            )
+            return result
 
     def search_workspace(self, workspace_id: str, query: str) -> dict[str, object]:
         """Search names without blocking other bridge calls; stop older searches."""
@@ -928,12 +662,6 @@ class Bridge:
             self._search_generation += 1
             generation = self._search_generation
             ignore_revision = tree.ignore.revision
-        needle = query.casefold()
-        results: list[dict[str, object]] = []
-        errors: list[str] = []
-
-        def on_error(error: OSError) -> None:
-            errors.append(str(error))
 
         def is_current() -> bool:
             return (
@@ -942,43 +670,7 @@ class Bridge:
                 and tree.ignore.revision == ignore_revision
             )
 
-        def response(*, truncated: bool = False) -> dict[str, object]:
-            if not is_current():
-                return {"items": [], "truncated": False, "error": None}
-            return {
-                "items": results,
-                "truncated": truncated,
-                "error": errors[0] if errors else None,
-            }
-
-        for directory, folders, files in os.walk(
-            tree.root, followlinks=False, onerror=on_error
-        ):
-            if not is_current():
-                return response()
-            parent = Path(directory)
-            subfolders: list[str] = []
-            for entries, is_folder in ((folders, True), (files, False)):
-                for name in entries:
-                    if not is_folder and needle not in name.casefold():
-                        continue
-                    item = parent / name
-                    is_directory = is_folder and not item.is_symlink()
-                    path = item.relative_to(tree.root).as_posix()
-                    if tree.ignore.is_excluded(path, is_directory=is_directory):
-                        continue
-                    if is_directory and not item.is_junction():
-                        subfolders.append(name)
-                    if needle not in name.casefold():
-                        continue
-                    results.append({
-                        "path": path,
-                        "is_directory": is_directory,
-                    })
-                    if len(results) == 500:
-                        return response(truncated=True)
-            folders[:] = subfolders
-        return response()
+        return search_workspace_names(tree, query, is_current=is_current)
 
     def search_workspace_content(
         self,
@@ -1470,50 +1162,6 @@ class Bridge:
             )
             validate_note_rewrites(tree.root, rewrites, versions)
 
-    @staticmethod
-    def _editable_regular_files_under_move(
-        root: Path,
-        source_path: Path,
-        destination: str,
-        is_directory: bool,
-    ) -> list[tuple[str, str]]:
-        """List moved text files without following symlinks or junctions."""
-        candidates: list[Path] = []
-        if not is_directory:
-            mode = source_path.lstat().st_mode
-            if stat.S_ISREG(mode) and file_open_kind(source_path.name) != "external":
-                candidates.append(source_path)
-        else:
-            pending = [source_path]
-            while pending:
-                directory = pending.pop()
-                with os.scandir(directory) as entries:
-                    for entry in sorted(entries, key=lambda item: item.name):
-                        path = Path(entry.path)
-                        try:
-                            mode = entry.stat(follow_symlinks=False).st_mode
-                        except FileNotFoundError:
-                            continue
-                        is_junction = getattr(path, "is_junction", lambda: False)()
-                        if stat.S_ISLNK(mode) or is_junction:
-                            continue
-                        if stat.S_ISDIR(mode):
-                            pending.append(path)
-                        elif (
-                            stat.S_ISREG(mode)
-                            and file_open_kind(path.name) != "external"
-                        ):
-                            candidates.append(path)
-
-        paths: list[tuple[str, str]] = []
-        source_relative = source_path.relative_to(root).as_posix()
-        for path in candidates:
-            relative = path.relative_to(root).as_posix()
-            paths.append(
-                (relative, path_after_move(relative, source_relative, destination))
-            )
-        return paths
-
     def commit_move(
         self,
         workspace_id: str,
@@ -1525,101 +1173,32 @@ class Bridge:
         """Move one entry, then save the planned rewrites at their new paths."""
         with self._lock:
             tree = self._require_tree(workspace_id)
-            source_path, destination_path, is_directory = tree.validate_move_entry(
-                source, destination
+
+            def apply_moved_state(
+                next_active: str | None, next_open: set[str]
+            ) -> None:
+                self._active_note = next_active
+                self._open_notes = next_open
+
+            return commit_workspace_move(
+                tree,
+                self._history,
+                source,
+                destination,
+                snapshots,
+                rewrites,
+                active_note=self._active_note,
+                open_notes=self._open_notes,
+                open_notes_registered=self._open_notes_registered,
+                validate_link_plan=lambda s, r: self.validate_link_plan(
+                    workspace_id, s, r
+                ),
+                on_paths_moved=apply_moved_state,
+                recheck_index=lambda target, is_dir: self._recheck_index(
+                    target, is_directory=is_dir
+                ),
+                note_changed=self._note_changed,
             )
-            if source == destination:
-                raise ValueError("Choose a different destination")
-            if not is_directory:
-                source_kind = file_open_kind(source_path.name)
-                dest_kind = file_open_kind(destination_path.name)
-                if source_kind != dest_kind:
-                    if source_kind == "markdown":
-                        raise ValueError("A Markdown note must keep its .md extension")
-                    if dest_kind == "markdown":
-                        raise ValueError("A non-Markdown file cannot be renamed to .md")
-                    raise ValueError(
-                        "Cannot change between text and external file types"
-                    )
-            if snapshots is None:
-                if rewrites != []:
-                    raise ValueError("Note rewrites require a complete scan")
-            else:
-                self.validate_link_plan(workspace_id, snapshots, rewrites)
-
-            history_paths = self._editable_regular_files_under_move(
-                tree.root, source_path, destination, is_directory
-            )
-            history_plan = self._history.plan_path_moves(tree.root, history_paths)
-
-            moved_rewrites = [
-                (path_after_move(note["path"], source, destination), note)
-                for note in rewrites
-            ]
-            moved_active_note = None
-            if self._active_note is not None:
-                active = Path(self._active_note).relative_to(tree.root).as_posix()
-                moved_active = path_after_move(active, source, destination)
-                if moved_active != active:
-                    moved_active_note = tree.root / moved_active
-            moved_open_files: list[Path] = []
-            rebased_open_files: set[str] = set()
-            for watched in self._open_notes:
-                try:
-                    watched_rel = Path(watched).relative_to(tree.root).as_posix()
-                except ValueError:
-                    rebased_open_files.add(watched)
-                    continue
-                moved_rel = path_after_move(watched_rel, source, destination)
-                if moved_rel != watched_rel:
-                    moved_path = tree.root / moved_rel
-                    rebased_open_files.add(os.path.normcase(os.path.abspath(moved_path)))
-                    moved_open_files.append(moved_path)
-                else:
-                    rebased_open_files.add(watched)
-
-            # The bridge lock serializes app operations. External writers can still
-            # change files between checks, the rename, and individual note saves.
-            tree.move_entry(source, destination)
-            history_failures = self._history.apply_path_moves(history_plan)
-            if moved_active_note is not None:
-                self._active_note = os.path.normcase(os.path.abspath(moved_active_note))
-            if self._open_notes_registered:
-                self._open_notes = rebased_open_files
-
-            result: MoveResult = {
-                "destination": destination,
-                "updated": [],
-                "failures": [],
-                "history_failures": history_failures,
-            }
-            for path, note in moved_rewrites:
-                try:
-                    if note_path(tree.root, path) != tree.root / path:
-                        raise NoteConflictError(
-                            "Note path changed to a link or junction"
-                        )
-                    save_note(
-                        tree.root,
-                        path,
-                        note["content"],
-                        note["version"],
-                        note.get("has_bom", False),
-                        history=self._history,
-                        history_reason="link-rewrite",
-                    )
-                except (OSError, NoteConflictError, ValueError) as error:
-                    result["failures"].append({"path": path, "error": str(error)})
-                else:
-                    result["updated"].append(path)
-                    self._recheck_index(path)
-            self._recheck_index(source, is_directory=is_directory)
-            self._recheck_index(destination, is_directory=is_directory)
-            if moved_active_note is not None:
-                self._note_changed(moved_active_note)
-            for moved_path in moved_open_files:
-                self._note_changed(moved_path)
-            return result
 
     def resolve_note_link(
         self, workspace_id: str, note: str, href: str

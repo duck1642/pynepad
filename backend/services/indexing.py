@@ -12,105 +12,43 @@ import threading
 import time
 from bisect import bisect_right
 from contextlib import closing
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Callable, Literal, TypedDict
+from typing import Literal
 
 from backend.modules.frontmatter import (
-    MetadataValueType,
     extract_frontmatter_metadata,
     extract_frontmatter_string_scalars,
-    extract_markdown_tags,
-    parse_metadata_query,
     split_frontmatter,
 )
+from backend.modules.markdown_tags import extract_markdown_tags
 from backend.modules.notes import resolve_note_link
+from backend.services.index_queries import (
+    query_backlinks,
+    query_metadata,
+    query_metadata_facets,
+    query_outgoing,
+    query_unresolved,
+)
+from backend.services.index_schema import (
+    INDEX_SCHEMA_VERSION,
+    IndexStatus,
+    LinkResult,
+    MetadataFacetsResult,
+    MetadataQueryResult,
+    build_link_excerpt,
+    create_schema,
+    empty_metadata_query,
+)
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
-INDEX_SCHEMA_VERSION = 6
 LINK_EXTRACTOR_VERSION = 2
 _LEADING_WS_RE = re.compile(r"^[ \t]+")
 _YAML_PROPERTY_PREFIX_RE = re.compile(
     r"\A(?:(?:&[^\s,\[\]{}]+|!<[^>]*>|![^\s,\[\]{}]*)[ \t\r\n]+)+"
 )
-_INLINE_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_REF_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\[[^\]]*\]")
-_LEADING_BLOCK_PREFIX_RE = re.compile(r"^(?:(?:>+\s*)|(?:#{1,6}\s+)|(?:[-*+]\s+))+")
-_WS_RUN_RE = re.compile(r"[ \t]+")
-_EXCERPT_BEFORE_CHARS = 44
-_EXCERPT_AFTER_CHARS = 54
-
-
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-class IndexStatus(TypedDict):
-    state: Literal["scanning", "ready", "error"]
-    processed: int
-    total: int | None
-    error: str | None
-
-
-class LinkResult(TypedDict):
-    """Offsets are BOM-free UTF-8 bytes [start, end); line and columns are one-based."""
-
-    source: str
-    target: str
-    fragment: str
-    destination: str
-    line: int
-    column: int
-    byte_start: int
-    byte_end: int
-    resolved: bool
-    excerpt: str
-    highlight_start: int
-    highlight_end: int
-
-
-class MetadataPropertyItem(TypedDict):
-    key: str
-    value: str
-    type: MetadataValueType
-
-
-class MetadataNoteMatch(TypedDict):
-    path: str
-    properties: list[MetadataPropertyItem]
-    tags: list[str]
-
-
-class MetadataMalformedNote(TypedDict):
-    path: str
-    error: str
-
-
-class MetadataPropertyKeyFacet(TypedDict):
-    key: str
-    count: int
-
-
-class MetadataTagFacet(TypedDict):
-    tag: str
-    count: int
-
-
-class MetadataQueryResult(TypedDict):
-    ready: bool
-    results: list[MetadataNoteMatch]
-    total: int
-    truncated: bool
-    error: str | None
-    malformed_notes: list[MetadataMalformedNote]
-
-
-class MetadataFacetsResult(TypedDict):
-    ready: bool
-    property_keys: list[MetadataPropertyKeyFacet]
-    tags: list[MetadataTagFacet]
-    malformed_notes: list[MetadataMalformedNote]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,102 +110,13 @@ class WorkspaceIndex:
                     connection.execute("DROP TABLE IF EXISTS note_properties")
                     connection.execute("DROP TABLE IF EXISTS note_tags")
                     connection.execute("DROP TABLE IF EXISTS notes")
-                self._create_schema(connection)
+                create_schema(connection)
                 if schema_version != INDEX_SCHEMA_VERSION:
                     connection.execute(f"PRAGMA user_version = {INDEX_SCHEMA_VERSION}")
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
-
-    @staticmethod
-    def _create_schema(connection: sqlite3.Connection) -> None:
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS notes (
-                path_key TEXT PRIMARY KEY,
-                path TEXT NOT NULL,
-                version TEXT NOT NULL,
-                size_bytes INTEGER NOT NULL,
-                modified_ns INTEGER NOT NULL,
-                frontmatter_error TEXT
-            )
-            """
-        )
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS links (
-                source_key TEXT NOT NULL,
-                source TEXT NOT NULL,
-                target_key TEXT NOT NULL,
-                target TEXT NOT NULL,
-                fragment TEXT NOT NULL,
-                destination TEXT NOT NULL,
-                line INTEGER NOT NULL,
-                column_number INTEGER NOT NULL,
-                byte_start INTEGER NOT NULL,
-                byte_end INTEGER NOT NULL,
-                excerpt TEXT NOT NULL DEFAULT '',
-                highlight_start INTEGER NOT NULL DEFAULT 0,
-                highlight_end INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (source_key, byte_start)
-            )
-            """
-        )
-        connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS links_by_target
-                ON links (target_key, source_key, line, column_number)
-            """
-        )
-        connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS links_by_source
-                ON links (source_key, line, column_number)
-            """
-        )
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS note_properties (
-                source_key TEXT NOT NULL,
-                source TEXT NOT NULL,
-                prop_key TEXT NOT NULL,
-                prop_key_lower TEXT NOT NULL,
-                value_text TEXT NOT NULL,
-                value_lower TEXT NOT NULL,
-                value_type TEXT NOT NULL
-            )
-            """
-        )
-        connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS note_properties_by_key_value
-                ON note_properties (prop_key_lower, value_lower, source_key)
-            """
-        )
-        connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS note_properties_by_source
-                ON note_properties (source_key)
-            """
-        )
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS note_tags (
-                source_key TEXT NOT NULL,
-                source TEXT NOT NULL,
-                tag TEXT NOT NULL,
-                tag_lower TEXT NOT NULL,
-                PRIMARY KEY (source_key, tag_lower)
-            )
-            """
-        )
-        connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS note_tags_by_tag
-                ON note_tags (tag_lower, source_key)
-            """
-        )
 
     def start(self) -> None:
         """Start background reconciliation of the persisted index and workspace."""
@@ -346,31 +195,21 @@ class WorkspaceIndex:
     def outgoing(self, source: str) -> list[LinkResult]:
         """Return visible Markdown note links from one saved note."""
         source_path = self._validated_relative_path(source)
-        if not self._ready() or self._hidden(source_path, is_directory=False):
+        if (
+            not self._ready()
+            or self._hidden(source_path, is_directory=False)
+            or not self._note_exists(source_path)
+        ):
             return []
-        if not self._note_exists(source_path):
-            return []
-        source_key = self._path_key(source_path)
         with closing(self._connect()) as connection:
-            rows = connection.execute(
-                """
-                SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end,
-                       excerpt, highlight_start, highlight_end
-                FROM links
-                WHERE source_key = ?
-                ORDER BY line, column_number, byte_start
-                """,
-                (source_key,),
-            ).fetchall()
-        if not self._ready():
-            return []
-        results = [
-            self._result_from_row(row, resolved=self._note_exists(row["target"]))
-            for row in rows
-            if not self._hidden(row["target"], is_directory=False)
-        ]
-        return results if self._ready() else []
+            return query_outgoing(
+                connection,
+                source_path,
+                path_key=self._path_key,
+                is_ready=self._ready,
+                is_hidden=self._is_hidden_callback,
+                note_exists=self._note_exists,
+            )
 
     def backlinks(self, target: str) -> list[LinkResult]:
         """Return visible incoming links for an existing note."""
@@ -381,88 +220,35 @@ class WorkspaceIndex:
             or not self._note_exists(target_path)
         ):
             return []
-        target_key = self._path_key(target_path)
         with closing(self._connect()) as connection:
-            rows = connection.execute(
-                """
-                SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end,
-                       excerpt, highlight_start, highlight_end
-                FROM links
-                WHERE target_key = ?
-                ORDER BY source COLLATE NOCASE, line, column_number, byte_start
-                """,
-                (target_key,),
-            ).fetchall()
-        if (
-            not self._ready()
-            or self._hidden(target_path, is_directory=False)
-            or not self._note_exists(target_path)
-        ):
-            return []
-        visible_sources = {
-            row["source"]
-            for row in rows
-            if not self._hidden(row["source"], is_directory=False)
-        }
-        existing_sources = self._existing_note_sources(visible_sources)
-        results = [
-            self._result_from_row(row, resolved=True)
-            for row in rows
-            if row["source"] in existing_sources
-        ]
-        return results if self._ready() else []
+            return query_backlinks(
+                connection,
+                target_path,
+                path_key=self._path_key,
+                is_ready=self._ready,
+                is_hidden=self._is_hidden_callback,
+                note_exists=self._note_exists,
+                existing_note_sources=self._existing_note_sources,
+            )
 
     def unresolved(self, source: str | None = None) -> list[LinkResult]:
         """Return visible links whose Markdown note targets are currently missing."""
         if not self._ready():
             return []
-        if source is None:
-            sql = """
-                SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end,
-                       excerpt, highlight_start, highlight_end
-                FROM links ORDER BY source COLLATE NOCASE, line, column_number,
-                    byte_start
-            """
-            parameters: tuple[str, ...] = ()
-        else:
+        source_path: str | None = None
+        if source is not None:
             source_path = self._validated_relative_path(source)
             if self._hidden(source_path, is_directory=False):
                 return []
-            sql = """
-                SELECT source, target, fragment, destination, line,
-                       column_number, byte_start, byte_end,
-                       excerpt, highlight_start, highlight_end
-                FROM links WHERE source_key = ?
-                ORDER BY line, column_number, byte_start
-            """
-            parameters = (self._path_key(source_path),)
         with closing(self._connect()) as connection:
-            rows = connection.execute(sql, parameters).fetchall()
-        if not self._ready():
-            return []
-        unresolved_rows: list[LinkResult] = []
-        visible_paths: dict[str, bool] = {}
-        existing_paths: dict[str, bool] = {}
-
-        def is_visible(path: str) -> bool:
-            if path not in visible_paths:
-                visible_paths[path] = not self._hidden(path, is_directory=False)
-            return visible_paths[path]
-
-        def exists(path: str) -> bool:
-            if path not in existing_paths:
-                existing_paths[path] = self._note_exists(path)
-            return existing_paths[path]
-
-        for row in rows:
-            target_path = row["target"]
-            source_path = row["source"]
-            if is_visible(source_path) and is_visible(target_path):
-                if exists(source_path) and not exists(target_path):
-                    unresolved_rows.append(self._result_from_row(row, resolved=False))
-        return unresolved_rows if self._ready() else []
+            return query_unresolved(
+                connection,
+                source_path,
+                path_key=self._path_key,
+                is_ready=self._ready,
+                is_hidden=self._is_hidden_callback,
+                note_exists=self._note_exists,
+            )
 
     def query_metadata(
         self, query: str, *, limit: int = 200
@@ -473,166 +259,16 @@ class WorkspaceIndex:
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
             raise ValueError("limit must be a non-negative integer")
         if not self._ready():
-            return self._empty_metadata_query(ready=False)
-
-        parsed = parse_metadata_query(query)
-        if parsed.error is not None:
-            ready = self._ready()
-            return {
-                "ready": ready,
-                "results": [],
-                "total": 0,
-                "truncated": False,
-                "error": parsed.error if ready else None,
-                "malformed_notes": [],
-            }
-
-        clauses: list[str] = []
-        parameters: list[str] = []
-        for condition in parsed.conditions:
-            key_lower = condition.key.casefold()
-            if condition.operator == "exists":
-                clauses.append(
-                    "EXISTS (SELECT 1 FROM note_properties p "
-                    "WHERE p.source_key = n.path_key AND p.prop_key_lower = ?)"
-                )
-                parameters.append(key_lower)
-            elif condition.operator == "eq":
-                clauses.append(
-                    "EXISTS (SELECT 1 FROM note_properties p "
-                    "WHERE p.source_key = n.path_key "
-                    "AND p.prop_key_lower = ? AND p.value_lower = ?)"
-                )
-                parameters.extend((key_lower, condition.value.casefold()))
-            elif condition.operator == "contains":
-                pattern = f"%{_escape_like(condition.value.casefold())}%"
-                clauses.append(
-                    "EXISTS (SELECT 1 FROM note_properties p "
-                    "WHERE p.source_key = n.path_key "
-                    "AND p.prop_key_lower = ? "
-                    "AND p.value_lower LIKE ? ESCAPE '\\')"
-                )
-                parameters.extend((key_lower, pattern))
-
-        for tag in parsed.tags:
-            tag_lower = tag.casefold()
-            prefix_pattern = f"{_escape_like(tag_lower)}/%"
-            clauses.append(
-                "EXISTS (SELECT 1 FROM note_tags t "
-                "WHERE t.source_key = n.path_key "
-                "AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))"
-            )
-            parameters.extend((tag_lower, prefix_pattern))
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            return empty_metadata_query(ready=False)
         with closing(self._connect()) as connection:
-            connection.execute("BEGIN")
-            candidate_rows = connection.execute(
-                f"""
-                SELECT n.path_key, n.path
-                FROM notes n
-                {where_sql}
-                ORDER BY n.path COLLATE NOCASE, n.path
-                """,
-                parameters,
-            ).fetchall()
-            malformed_rows = connection.execute(
-                """
-                SELECT path, frontmatter_error
-                FROM notes
-                WHERE frontmatter_error IS NOT NULL
-                ORDER BY path COLLATE NOCASE, path
-                """
-            ).fetchall()
-
-            if not self._ready():
-                return self._empty_metadata_query(ready=False)
-
-            visible_paths: dict[str, bool] = {}
-            existing_paths: dict[str, bool] = {}
-
-            def is_visible_existing(path: str) -> bool:
-                if path not in visible_paths:
-                    visible_paths[path] = not self._hidden(path, is_directory=False)
-                if not visible_paths[path]:
-                    return False
-                if path not in existing_paths:
-                    existing_paths[path] = self._note_exists(path)
-                return existing_paths[path]
-
-            visible_matches = [
-                (row["path_key"], row["path"])
-                for row in candidate_rows
-                if is_visible_existing(row["path"])
-            ]
-            malformed_notes: list[MetadataMalformedNote] = [
-                {"path": row["path"], "error": row["frontmatter_error"]}
-                for row in malformed_rows
-                if is_visible_existing(row["path"])
-            ]
-
-            total = len(visible_matches)
-            truncated = total > limit
-            page = visible_matches[:limit]
-            properties_by_source: dict[str, list[MetadataPropertyItem]] = {}
-            tags_by_source: dict[str, list[str]] = {}
-
-            if page:
-                page_keys = [source_key for source_key, _ in page]
-                for start in range(0, len(page_keys), 500):
-                    chunk = page_keys[start : start + 500]
-                    placeholders = ",".join("?" for _ in chunk)
-                    prop_rows = connection.execute(
-                        f"""
-                        SELECT source_key, prop_key, value_text, value_type
-                        FROM note_properties
-                        WHERE source_key IN ({placeholders})
-                        ORDER BY rowid
-                        """,
-                        chunk,
-                    ).fetchall()
-                    for row in prop_rows:
-                        properties_by_source.setdefault(row["source_key"], []).append(
-                            {
-                                "key": row["prop_key"],
-                                "value": row["value_text"],
-                                "type": row["value_type"],
-                            }
-                        )
-                    tag_rows = connection.execute(
-                        f"""
-                        SELECT source_key, tag
-                        FROM note_tags
-                        WHERE source_key IN ({placeholders})
-                        ORDER BY tag COLLATE NOCASE, tag
-                        """,
-                        chunk,
-                    ).fetchall()
-                    for row in tag_rows:
-                        tags_by_source.setdefault(row["source_key"], []).append(
-                            row["tag"]
-                        )
-            connection.rollback()
-
-        if not self._ready():
-            return self._empty_metadata_query(ready=False)
-
-        results: list[MetadataNoteMatch] = [
-            {
-                "path": path,
-                "properties": properties_by_source.get(source_key, []),
-                "tags": tags_by_source.get(source_key, []),
-            }
-            for source_key, path in page
-        ]
-        return {
-            "ready": True,
-            "results": results,
-            "total": total,
-            "truncated": truncated,
-            "error": None,
-            "malformed_notes": malformed_notes,
-        }
+            return query_metadata(
+                connection,
+                query,
+                limit=limit,
+                is_ready=self._ready,
+                is_hidden=self._is_hidden_callback,
+                note_exists=self._note_exists,
+            )
 
     def metadata_facets(self) -> MetadataFacetsResult:
         """Return distinct visible property key and tag counts across indexed notes."""
@@ -643,111 +279,13 @@ class WorkspaceIndex:
                 "tags": [],
                 "malformed_notes": [],
             }
-
         with closing(self._connect()) as connection:
-            prop_rows = connection.execute(
-                """
-                SELECT source_key, source, prop_key, prop_key_lower
-                FROM note_properties
-                ORDER BY prop_key COLLATE NOCASE, prop_key
-                """
-            ).fetchall()
-            tag_rows = connection.execute(
-                """
-                SELECT source_key, source, tag, tag_lower
-                FROM note_tags
-                ORDER BY tag COLLATE NOCASE, tag
-                """
-            ).fetchall()
-            malformed_rows = connection.execute(
-                """
-                SELECT path, frontmatter_error
-                FROM notes
-                WHERE frontmatter_error IS NOT NULL
-                ORDER BY path COLLATE NOCASE, path
-                """
-            ).fetchall()
-
-        if not self._ready():
-            return {
-                "ready": False,
-                "property_keys": [],
-                "tags": [],
-                "malformed_notes": [],
-            }
-
-        visible_paths: dict[str, bool] = {}
-        existing_paths: dict[str, bool] = {}
-
-        def is_visible_existing(path: str) -> bool:
-            if path not in visible_paths:
-                visible_paths[path] = not self._hidden(path, is_directory=False)
-            if not visible_paths[path]:
-                return False
-            if path not in existing_paths:
-                existing_paths[path] = self._note_exists(path)
-            return existing_paths[path]
-
-        key_sources: dict[str, set[str]] = {}
-        key_labels: dict[str, str] = {}
-        for row in prop_rows:
-            if not is_visible_existing(row["source"]):
-                continue
-            key_lower = row["prop_key_lower"]
-            key_labels.setdefault(key_lower, row["prop_key"])
-            key_sources.setdefault(key_lower, set()).add(row["source_key"])
-
-        tag_sources: dict[str, set[str]] = {}
-        tag_labels: dict[str, str] = {}
-        for row in tag_rows:
-            if not is_visible_existing(row["source"]):
-                continue
-            tag_lower = row["tag_lower"]
-            tag_labels.setdefault(tag_lower, row["tag"])
-            tag_sources.setdefault(tag_lower, set()).add(row["source_key"])
-
-        malformed_notes: list[MetadataMalformedNote] = [
-            {"path": row["path"], "error": row["frontmatter_error"]}
-            for row in malformed_rows
-            if is_visible_existing(row["path"])
-        ]
-
-        if not self._ready():
-            return {
-                "ready": False,
-                "property_keys": [],
-                "tags": [],
-                "malformed_notes": [],
-            }
-
-        property_keys: list[MetadataPropertyKeyFacet] = [
-            {"key": key_labels[key_lower], "count": len(sources)}
-            for key_lower, sources in sorted(
-                key_sources.items(),
-                key=lambda item: (
-                    -len(item[1]),
-                    key_labels[item[0]].casefold(),
-                    key_labels[item[0]],
-                ),
+            return query_metadata_facets(
+                connection,
+                is_ready=self._ready,
+                is_hidden=self._is_hidden_callback,
+                note_exists=self._note_exists,
             )
-        ]
-        tags: list[MetadataTagFacet] = [
-            {"tag": tag_labels[tag_lower], "count": len(sources)}
-            for tag_lower, sources in sorted(
-                tag_sources.items(),
-                key=lambda item: (
-                    -len(item[1]),
-                    tag_labels[item[0]].casefold(),
-                    tag_labels[item[0]],
-                ),
-            )
-        ]
-        return {
-            "ready": True,
-            "property_keys": property_keys,
-            "tags": tags,
-            "malformed_notes": malformed_notes,
-        }
 
     def _enqueue(self, task: _Task) -> None:
         with self._condition:
@@ -1125,7 +663,7 @@ class WorkspaceIndex:
             if not self._is_markdown(target_path):
                 continue
             line, column = self._line_column(content_bytes, line_starts, start)
-            excerpt, highlight_start, highlight_end = self._build_link_excerpt(
+            excerpt, highlight_start, highlight_end = build_link_excerpt(
                 content_bytes, line_starts, start, end, destination
             )
             connection.execute(
@@ -1234,7 +772,6 @@ class WorkspaceIndex:
             )
         ]
         return frontmatter_links + body_links
-
 
     @staticmethod
     def _line_starts(source: bytes) -> list[int]:
@@ -1400,137 +937,6 @@ class WorkspaceIndex:
     def _is_closed(self) -> bool:
         with self._condition:
             return self._closed
-
-    @staticmethod
-    def _empty_metadata_query(*, ready: bool) -> MetadataQueryResult:
-        return {
-            "ready": ready,
-            "results": [],
-            "total": 0,
-            "truncated": False,
-            "error": None,
-            "malformed_notes": [],
-        }
-
-    @staticmethod
-    def _build_link_excerpt(
-        content_bytes: bytes,
-        line_starts: list[int],
-        byte_start: int,
-        byte_end: int,
-        destination: str,
-    ) -> tuple[str, int, int]:
-        """Build a bounded UI-ready context excerpt and UTF-16 highlight offsets."""
-        if not line_starts:
-            return "", 0, 0
-        line_index = max(0, bisect_right(line_starts, byte_start) - 1)
-        line_start = line_starts[line_index]
-        if line_index + 1 < len(line_starts):
-            line_end = line_starts[line_index + 1]
-        else:
-            line_end = len(content_bytes)
-        while line_end > line_start and content_bytes[line_end - 1 : line_end] in (b"\n", b"\r"):
-            line_end -= 1
-
-        safe_start = max(line_start, min(byte_start, line_end))
-        safe_end = max(safe_start, min(byte_end, line_end))
-
-        before_raw = content_bytes[line_start:safe_start].decode("utf-8", errors="replace")
-        link_raw = content_bytes[safe_start:safe_end].decode("utf-8", errors="replace")
-        after_raw = content_bytes[safe_end:line_end].decode("utf-8", errors="replace")
-
-        def flatten_links(text: str) -> str:
-            """Flatten inline Markdown links while respecting balanced parens, escapes, images, and YAML brackets."""
-            out: list[str] = []
-            i = 0
-            n = len(text)
-            while i < n:
-                ch = text[i]
-                if ch == "[" and (i == 0 or text[i - 1] != "!") and (i == 0 or text[i - 1] != "\\"):
-                    j = i + 1
-                    depth = 1
-                    while j < n and depth > 0:
-                        if text[j] == "\\" and j + 1 < n:
-                            j += 2
-                            continue
-                        if text[j] == "[":
-                            depth += 1
-                        elif text[j] == "]":
-                            depth -= 1
-                            if depth == 0:
-                                break
-                        j += 1
-                    if j < n and text[j] == "]" and j + 1 < n and text[j + 1] == "(":
-                        label_candidate = text[i + 1 : j]
-                        k = j + 2
-                        pdepth = 1
-                        while k < n and pdepth > 0:
-                            if text[k] == "\\" and k + 1 < n:
-                                k += 2
-                                continue
-                            if text[k] == "(":
-                                pdepth += 1
-                            elif text[k] == ")":
-                                pdepth -= 1
-                                if pdepth == 0:
-                                    break
-                            k += 1
-                        if k < n and text[k] == ")" and not label_candidate.startswith('"') and not label_candidate.startswith("'"):
-                            out.append(label_candidate)
-                            i = k + 1
-                            continue
-                out.append(ch)
-                i += 1
-            return _REF_MD_LINK_RE.sub(lambda m: m.group(1), "".join(out))
-
-        flattened_link_raw = flatten_links(link_raw)
-        ref_match = _REF_MD_LINK_RE.fullmatch(link_raw)
-        if flattened_link_raw != link_raw and ref_match is None:
-            label = flattened_link_raw.strip() or destination
-        elif ref_match is not None:
-            label = ref_match.group(1).strip() or destination
-        else:
-            lead_ws = link_raw[: len(link_raw) - len(link_raw.lstrip())]
-            trail_ws = link_raw[len(link_raw.rstrip()) :]
-            stripped = link_raw.strip()
-            if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ('"', "'"):
-                stripped = stripped[1:-1]
-            before_raw = before_raw + lead_ws
-            after_raw = trail_ws + after_raw
-            label = stripped or destination
-
-        before = _WS_RUN_RE.sub(" ", flatten_links(before_raw))
-        after = _WS_RUN_RE.sub(" ", flatten_links(after_raw))
-        before = _LEADING_BLOCK_PREFIX_RE.sub("", before.lstrip())
-        after = after.rstrip()
-
-        if len(before) > _EXCERPT_BEFORE_CHARS:
-            before = "…" + before[-_EXCERPT_BEFORE_CHARS:].lstrip()
-        if len(after) > _EXCERPT_AFTER_CHARS:
-            after = after[:_EXCERPT_AFTER_CHARS].rstrip() + "…"
-
-        excerpt = f"{before}{label}{after}"
-        highlight_start = len(before.encode("utf-16-le")) // 2
-        highlight_end = highlight_start + len(label.encode("utf-16-le")) // 2
-        return excerpt, highlight_start, highlight_end
-
-    @staticmethod
-    def _result_from_row(row: sqlite3.Row, *, resolved: bool) -> LinkResult:
-        target = row["target"]
-        return {
-            "source": row["source"],
-            "target": target,
-            "fragment": row["fragment"],
-            "destination": row["destination"],
-            "line": int(row["line"]),
-            "column": int(row["column_number"]),
-            "byte_start": int(row["byte_start"]),
-            "byte_end": int(row["byte_end"]),
-            "resolved": resolved,
-            "excerpt": str(row["excerpt"]),
-            "highlight_start": int(row["highlight_start"]),
-            "highlight_end": int(row["highlight_end"]),
-        }
 
 
 def _load_link_extractor() -> Callable[[str], list[tuple[str, int, int]]]:

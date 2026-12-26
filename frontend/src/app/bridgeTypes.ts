@@ -61,6 +61,12 @@ export type LocalHistorySnapshot = Omit<LocalHistoryEntry, 'size_bytes'> & {
   has_bom: boolean
 }
 
+export type LocalHistoryCopyResult = {
+  path: string
+  version: string
+  size_bytes: number
+}
+
 export type DocumentTab = {
   key: string
   path: string
@@ -231,6 +237,12 @@ export type TreeApi = {
     snapshotId: string,
     expectedVersion: string,
   ) => Promise<LoadedFileSnapshot>
+  copy_local_history_snapshot?: (
+    id: string,
+    path: string,
+    snapshotId: string,
+    targetPath: string,
+  ) => Promise<LocalHistoryCopyResult>
   get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
   list_draft_paths?: (id: string) => Promise<string[]>
   save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>

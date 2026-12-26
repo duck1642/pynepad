@@ -74,6 +74,8 @@ const net = require('node:net');
         historyEntry,
         otherEntry,
         restoreCalls: [],
+        copyCalls: [],
+        treeRefreshCalls: [],
         preservedContent: null,
         holdNextRestore: false,
         restorePending: false,
@@ -105,7 +107,10 @@ const net = require('node:net');
           }),
           open_workspace: async () => treeSnapshot,
           get_tree: async () => treeSnapshot,
-          refresh_tree: async () => treeSnapshot,
+          refresh_tree: async (_id, requestedPath) => {
+            window.historyTest.treeRefreshCalls.push(requestedPath);
+            return treeSnapshot;
+          },
           set_directory_visible: async () => treeSnapshot,
           set_tree_sort: async () => treeSnapshot,
           set_open_notes: async () => {},
@@ -149,6 +154,17 @@ const net = require('node:net');
             selectedNote.content = filePath === note.path ? oldText : otherOldText;
             selectedNote.version = filePath === note.path ? 'history-v5' : 'other-v3';
             return { ...selectedNote };
+          },
+          copy_local_history_snapshot: async (_id, filePath, snapshotId, targetPath) => {
+            if (filePath !== note.path || snapshotId !== historyEntry.id) {
+              throw Error('History version was not found.');
+            }
+            if (targetPath.includes('..') || targetPath.includes('\\')) {
+              throw Error('File must stay inside the workspace.');
+            }
+            if (targetPath === 'existing.md') throw Error('A file or folder already exists at existing.md');
+            window.historyTest.copyCalls.push({ filePath, snapshotId, targetPath });
+            return { path: targetPath, version: 'copy-v1', size_bytes: new TextEncoder().encode(oldText).length };
           },
           search_workspace: async () => ({ items: [], truncated: false, error: null }),
           search_workspace_content: async () => ({ results: [], truncated: false, cancelled: false, error: null }),
@@ -254,6 +270,44 @@ const net = require('node:net');
       'Unsaved editor changes must block a Local History restore.');
     assert.equal(await dirtyDialog.getByRole('button', { name: 'Compare with current edits' }).isDisabled(), false,
       'Compare must stay available when restore is blocked.');
+    const dirtyTextBeforeCopy = await editor.evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return tile.view.state.doc.toString();
+    });
+    const fileBeforeCopy = await page.evaluate(() => window.historyTest.note.content);
+    const restoreCallsBeforeCopy = await page.evaluate(() => window.historyTest.restoreCalls.length);
+    await dirtyDialog.getByRole('button', { name: 'Restore as copy' }).click();
+    const copyInput = dirtyDialog.getByLabel('Copy target path inside this workspace');
+    await copyInput.waitFor();
+    assert.match(await copyInput.inputValue(), /^history \(restored .+\)\.md$/,
+      'The copy form should suggest a same-folder path with the original extension.');
+    await copyInput.fill('existing.md');
+    await dirtyDialog.getByRole('button', { name: 'Create copy' }).click();
+    await dirtyDialog.getByRole('alert').getByText(/already exists/).waitFor();
+    assert.equal(await page.evaluate(() => window.historyTest.copyCalls.length), 0,
+      'A collision must be reported without recording a copy operation.');
+    await copyInput.fill('history-restored.md');
+    await dirtyDialog.getByRole('button', { name: 'Create copy' }).click();
+    await dirtyDialog.getByRole('alert').getByText(/current file and edits were not changed/).waitFor();
+    const selectedHistoryId = await page.evaluate(() => window.historyTest.historyEntry.id);
+    assert.deepEqual(await page.evaluate(() => window.historyTest.copyCalls), [{
+      filePath: 'history.md',
+      snapshotId: selectedHistoryId,
+      targetPath: 'history-restored.md',
+    }]);
+    assert.equal(await page.evaluate(() => window.historyTest.note.content), fileBeforeCopy,
+      'Restore as copy must not replace the currently saved file.');
+    assert.equal(await editor.evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return tile.view.state.doc.toString();
+    }), dirtyTextBeforeCopy, 'Restore as copy must leave the editor document and draft unchanged.');
+    assert.equal(await page.evaluate(() => window.historyTest.restoreCalls.length), restoreCallsBeforeCopy,
+      'Restore as copy must not invoke the in-place restore operation.');
+    assert.deepEqual(await page.evaluate(() => window.historyTest.treeRefreshCalls), [null],
+      'The file tree should refresh after the copy is created.');
+    assert.equal(await dirtyDialog.isVisible(), true, 'Creating a copy should leave the original history dialog open.');
     await dirtyDialog.getByRole('button', { name: 'Close Local History' }).click();
 
     assert.deepEqual(pageErrors, [], 'The page should not report runtime errors.');

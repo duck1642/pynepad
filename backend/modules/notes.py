@@ -1,10 +1,13 @@
 """Coordinate workspace Markdown note and UTF-8 text file I/O."""
 
+import errno
 import hashlib
 import ntpath
 import os
+import secrets
 import stat
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -54,6 +57,12 @@ class TextFileReadFailure(TypedDict):
 
 
 type TextFileReadResult = TextFileReadSuccess | TextFileReadFailure
+
+
+class WorkspaceFileCopy(TypedDict):
+    path: str
+    version: str
+    size_bytes: int
 
 
 class NoteBatch(TypedDict):
@@ -255,6 +264,108 @@ def workspace_file_path(root: Path, relative: str) -> Path:
     return resolved
 
 
+def create_workspace_file_copy(
+    root: Path,
+    target_relative: str,
+    data: bytes,
+    *,
+    source_relative: str,
+) -> WorkspaceFileCopy:
+    """Create an exact-byte copy without replacing any existing workspace entry."""
+    if not isinstance(target_relative, str) or not target_relative:
+        raise ValueError("Copy target must be a non-empty workspace-relative path")
+    if not isinstance(data, bytes):
+        raise TypeError("Copy data must be bytes")
+    if "\\" in target_relative or Path(target_relative).as_posix() != target_relative:
+        raise ValueError("Copy target must be a canonical workspace-relative path")
+    source = workspace_file_path(root, source_relative)
+    target = workspace_file_path(root, target_relative)
+    if source == target:
+        raise ValueError("Choose a different path for the restored copy")
+    if source.suffix.casefold() != target.suffix.casefold():
+        raise ValueError(f"The copy must keep the {source.suffix or 'file'} extension")
+    if not target.parent.is_dir():
+        raise FileNotFoundError(f"Copy destination folder does not exist: {target.parent}")
+    if target.exists():
+        raise FileExistsError(f"A file or folder already exists at {target_relative}")
+
+    temporary: str | None = None
+    try:
+        for _attempt in range(10):
+            candidate = target.parent / f".acornwiki-history-copy-{secrets.token_hex(8)}.tmp"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            try:
+                descriptor = os.open(candidate, flags, 0o666)
+                temporary = str(candidate)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError("Could not allocate a temporary copy file")
+
+        with os.fdopen(descriptor, "wb") as staged:
+            staged.write(data)
+            staged.flush()
+            os.fsync(staged.fileno())
+
+        try:
+            # A hard link is an atomic create-if-absent operation on the same
+            # filesystem. Unlike os.replace, it never replaces an existing path.
+            os.link(temporary, target)
+        except FileExistsError as error:
+            raise FileExistsError(
+                f"A file or folder already exists at {target_relative}"
+            ) from error
+        except OSError as link_error:
+            if os.name == "nt":
+                # Windows MoveFile/rename fails when the destination exists,
+                # giving us an atomic no-replace fallback where hard links are
+                # denied by a filesystem or application-container policy.
+                try:
+                    os.rename(temporary, target)
+                except FileExistsError as error:
+                    raise FileExistsError(
+                        f"A file or folder already exists at {target_relative}"
+                    ) from error
+                except OSError as error:
+                    raise OSError(
+                        f"Could not safely create a no-overwrite copy at {target_relative}: {error.strerror or error}"
+                    ) from error
+                else:
+                    temporary = None
+            elif link_error.errno in (
+                errno.EXDEV,
+                errno.EPERM,
+                errno.EOPNOTSUPP,
+                errno.ENOTSUP,
+            ):
+                raise OSError(
+                    f"This file system cannot safely create a no-overwrite copy at {target_relative}"
+                ) from link_error
+            else:
+                raise
+
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                # The destination is already committed; cleanup is retried below.
+                pass
+            else:
+                temporary = None
+        return {
+            "path": target_relative,
+            "version": hashlib.sha256(data).hexdigest(),
+            "size_bytes": len(data),
+        }
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
 def note_path(root: Path, relative: str) -> Path:
     """Resolve a Markdown file inside the active workspace."""
     resolved = workspace_file_path(root, relative)
@@ -353,7 +464,19 @@ def _save_workspace_bytes(
             raise NoteConflictError(f"{label} changed on disk")
         os.chmod(temporary, mode)
         # Another process can still write between the version check and replacement.
-        os.replace(temporary, path)
+        # On Windows, a short-lived index read can also deny replacement because
+        # ordinary Python read handles do not always share delete access.
+        for attempt in range(6):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError as error:
+                if os.name != "nt" or getattr(error, "winerror", None) != 5 or attempt == 5:
+                    raise
+                time.sleep(0.01)
+                current_version, _current_mode = _file_version_and_mode(path, label)
+                if current_version != expected_version:
+                    raise NoteConflictError(f"{label} changed on disk") from error
         temporary = None
         if (
             history is not None

@@ -18,6 +18,7 @@
     onCompare,
     onRestored,
     onRestoreError,
+    onCopyCreated,
     onClose,
   }: {
     open?: boolean
@@ -29,6 +30,7 @@
     onCompare: (snapshot: LocalHistorySnapshot) => void
     onRestored: (snapshot: LoadedFileSnapshot) => void | Promise<void>
     onRestoreError?: () => void | Promise<void>
+    onCopyCreated?: (path: string) => void | Promise<void>
     onClose: () => void
   } = $props()
 
@@ -38,6 +40,9 @@
   let selected = $state<LocalHistorySnapshot | null>(null)
   let currentVersion = $state('')
   let busy = $state(false)
+  let copyOpen = $state(false)
+  let copyTargetPath = $state('')
+  let copying = $state(false)
   let loading = $state(false)
   let message = $state('')
   let generation = 0
@@ -72,6 +77,8 @@
   async function selectEntry(entry: LocalHistoryEntry, token = generation) {
     selectedId = entry.id
     selected = null
+    copyOpen = false
+    copyTargetPath = ''
     message = ''
     const api = window.pywebview?.api
     if (!api?.get_local_history_snapshot) {
@@ -127,6 +134,55 @@
   function compareSelected() {
     if (!selected) return
     onCompare(selected)
+  }
+
+  function defaultCopyPath(entry: LocalHistorySnapshot): string {
+    const parts = path.split('/')
+    const filename = parts.pop() || path
+    const dot = filename.lastIndexOf('.')
+    const stem = dot > 0 ? filename.slice(0, dot) : filename
+    const extension = dot > 0 ? filename.slice(dot) : ''
+    const date = new Date(Math.trunc(entry.created_ns / 1_000_000))
+    const stamp = Number.isFinite(date.getTime())
+      ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}-${String(date.getMinutes()).padStart(2, '0')}-${String(date.getSeconds()).padStart(2, '0')}`
+      : 'saved-version'
+    const target = `${stem} (restored ${stamp})${extension}`
+    return [...parts, target].filter(Boolean).join('/')
+  }
+
+  function openCopyForm() {
+    if (!selected || busy || copying) return
+    copyTargetPath = defaultCopyPath(selected)
+    copyOpen = true
+    message = ''
+  }
+
+  async function copySelected() {
+    if (!selected || !copyTargetPath.trim() || busy || copying) return
+    const api = window.pywebview?.api
+    if (!api?.copy_local_history_snapshot) {
+      message = 'Restore as copy is unavailable in this app session.'
+      return
+    }
+    copying = true
+    message = ''
+    try {
+      const result = await api.copy_local_history_snapshot(
+        workspaceId,
+        path,
+        selected.id,
+        copyTargetPath.trim(),
+      )
+      message = `Copy created at ${result.path}. Your current file and edits were not changed.`
+      copyOpen = false
+      await onCopyCreated?.(result.path)
+      await tick()
+      dialogEl?.focus()
+    } catch (error) {
+      message = error instanceof Error ? error.message : 'Could not create the copy.'
+    } finally {
+      copying = false
+    }
   }
 
   async function restoreSelected() {
@@ -251,10 +307,22 @@
       </div>
 
       {#if message}<p class="history-message" role="alert">{message}</p>{/if}
+      {#if copyOpen}
+        <form class="history-copy-form" onsubmit={(event) => { event.preventDefault(); void copySelected() }}>
+          <label for="history-copy-target">Copy target path inside this workspace</label>
+          <input id="history-copy-target" bind:value={copyTargetPath} spellcheck="false" autocomplete="off" />
+          <p>Creates the exact saved bytes. Existing files are never replaced, and your current edits stay open.</p>
+          <div>
+            <button type="button" class="history-secondary" disabled={copying} onclick={() => { copyOpen = false }}>Cancel</button>
+            <button type="submit" class="history-primary" disabled={!copyTargetPath.trim() || copying}>{copying ? 'Creating copy…' : 'Create copy'}</button>
+          </div>
+        </form>
+      {/if}
       <footer class="history-actions">
-        <span>Current saved version is kept before a restore.</span>
+        <span>Restore replaces the open file. Restore as copy leaves it unchanged.</span>
         <div>
-          <button type="button" class="history-secondary" disabled={!selected || busy} onclick={compareSelected}>Compare with current edits</button>
+          <button type="button" class="history-secondary" disabled={!selected || busy || copying} onclick={openCopyForm}>Restore as copy</button>
+          <button type="button" class="history-secondary" disabled={!selected || busy || copying} onclick={compareSelected}>Compare with current edits</button>
           <button
             type="button"
             class="history-primary"
@@ -280,7 +348,8 @@
   .history-list{display:flex;flex-direction:column;gap:4px;overflow:auto}.history-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.history-entry:hover{background:var(--bg-elevated)}.history-entry.selected{border-color:var(--border);background:var(--bg-elevated)}.history-entry strong{font-size:.82rem;font-weight:550}.history-entry span,.history-muted,.history-version-meta{font-size:.75rem;color:var(--ink-muted)}
   .history-version-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.history-version-meta span+span::before{content:'·';margin-right:8px;color:var(--ink-faint)}
   .history-preview{flex:1;min-height:120px;margin:0;padding:12px;overflow:auto;border:1px solid var(--border);border-radius:7px;background:var(--bg-app);color:var(--ink);font:12px/1.5 var(--font-mono);white-space:pre;tab-size:4}
+  .history-copy-form{display:grid;grid-template-columns:minmax(180px,auto) minmax(0,1fr);align-items:center;gap:8px 12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-app)}.history-copy-form label{font-size:.8rem;color:var(--ink-muted)}.history-copy-form input{min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-sheet);color:var(--ink);font:inherit;font-size:.82rem}.history-copy-form p{grid-column:1/-1;margin:0;color:var(--ink-muted);font-size:.76rem}.history-copy-form>div{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}.history-copy-form button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-copy-form button:disabled{opacity:.45;cursor:default}.history-copy-form .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}
   .history-warning{margin:10px 0 0;padding:9px 10px;border:1px solid color-mix(in srgb,var(--warning) 38%,var(--border));border-radius:6px;color:var(--ink-muted);font-size:.78rem}.history-message{margin:0;padding:9px 16px;color:var(--error);font-size:.82rem}
   .history-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-sidebar)}.history-actions>span{color:var(--ink-muted);font-size:.76rem}.history-actions>div{display:flex;gap:8px}.history-actions button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-actions button:disabled{opacity:.45;cursor:default}.history-actions .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}
-  @media(max-width:680px){.history-backdrop{padding:0}.history-dialog{width:100vw;height:100vh;border-radius:0}.history-content{grid-template-columns:1fr;grid-template-rows:minmax(120px,30%) minmax(0,1fr)}.history-list-column{border-right:0;border-bottom:1px solid var(--border)}.history-list{flex-direction:row;overflow:auto}.history-entry{min-width:190px}.history-actions{align-items:stretch;flex-direction:column}.history-actions>div{justify-content:flex-end}}
+  @media(max-width:680px){.history-backdrop{padding:0}.history-dialog{width:100vw;height:100vh;border-radius:0}.history-content{grid-template-columns:1fr;grid-template-rows:minmax(120px,30%) minmax(0,1fr)}.history-list-column{border-right:0;border-bottom:1px solid var(--border)}.history-list{flex-direction:row;overflow:auto}.history-entry{min-width:190px}.history-copy-form{grid-template-columns:1fr}.history-copy-form input,.history-copy-form p,.history-copy-form>div{grid-column:1}.history-actions{align-items:stretch;flex-direction:column}.history-actions>div{justify-content:flex-end;flex-wrap:wrap}}
 </style>

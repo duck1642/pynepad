@@ -1,5 +1,6 @@
 """Exercise local-history snapshots through isolated app-data directories."""
 
+import errno
 import hashlib
 import ntpath
 import os
@@ -384,6 +385,70 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             "link-rewrite",
         )
 
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_save_retries_transient_windows_replace_access_denied(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        actual_replace = os.replace
+        target_attempts = 0
+
+        def normalized(value: object) -> str:
+            return os.path.normcase(
+                os.path.normpath(str(Path(value).resolve(strict=False)))
+            )
+
+        def deny_once(source: object, destination: object) -> None:
+            nonlocal target_attempts
+            if normalized(destination) == normalized(path):
+                target_attempts += 1
+                if target_attempts == 1:
+                    raise PermissionError(
+                        errno.EACCES, "simulated reader lock", str(destination), 5
+                    )
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=deny_once):
+            saved = self.bridge.save_note(
+                self.workspace, "note.md", "after", initial["version"]
+            )
+
+        self.assertEqual(target_attempts, 2)
+        self.assertEqual(path.read_bytes(), b"after")
+        self.assertEqual(saved["version"], hashlib.sha256(b"after").hexdigest())
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_save_does_not_overwrite_external_change_after_retryable_replace_error(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        actual_replace = os.replace
+        blocked = False
+
+        def normalized(value: object) -> str:
+            return os.path.normcase(
+                os.path.normpath(str(Path(value).resolve(strict=False)))
+            )
+
+        def change_then_deny(source: object, destination: object) -> None:
+            nonlocal blocked
+            if normalized(destination) == normalized(path) and not blocked:
+                blocked = True
+                path.write_bytes(b"external change")
+                raise PermissionError(
+                    errno.EACCES, "simulated reader lock", str(destination), 5
+                )
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=change_then_deny):
+            with self.assertRaisesRegex(NoteConflictError, "changed on disk"):
+                self.bridge.save_note(
+                    self.workspace, "note.md", "local save", initial["version"]
+                )
+
+        self.assertTrue(blocked)
+        self.assertEqual(path.read_bytes(), b"external change")
+
     def test_restore_keeps_exact_bytes_and_previous_current_version(self) -> None:
         path = self.root / "note.md"
         original = UTF8_BOM + b"# Before\r\nsecond\r\n"
@@ -461,6 +526,135 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             [original, current],
         )
 
+    def test_restore_as_copy_preserves_opaque_bytes_and_leaves_source_unchanged(self) -> None:
+        source_path = self.root / "source.txt"
+        historical = UTF8_BOM + b"first\r\n\x00opaque bytes\r\n"
+        current = b"current file bytes\n"
+        source_path.write_bytes(historical)
+        self.bridge._history.record_current_file(
+            self.root,
+            "source.txt",
+            source_path,
+            hashlib.sha256(historical).hexdigest(),
+        )
+        entry = self.bridge._history.list_entries(self.root, "source.txt")[0]
+        source_path.write_bytes(current)
+
+        result = self.bridge.copy_local_history_snapshot(
+            self.workspace,
+            "source.txt",
+            entry["id"],
+            "source-restored.txt",
+        )
+
+        copy_path = self.root / "source-restored.txt"
+        self.assertEqual(result["path"], "source-restored.txt")
+        self.assertEqual(result["size_bytes"], len(historical))
+        self.assertEqual(result["version"], hashlib.sha256(historical).hexdigest())
+        self.assertEqual(copy_path.read_bytes(), historical)
+        self.assertEqual(source_path.read_bytes(), current)
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "source.txt")],
+            [historical],
+        )
+
+    def test_restore_as_copy_rejects_collisions_and_traversal_without_overwrite(self) -> None:
+        source_path = self.root / "source.txt"
+        historical = b"saved bytes\r\n"
+        source_path.write_bytes(historical)
+        self.bridge._history.record_current_file(
+            self.root,
+            "source.txt",
+            source_path,
+            hashlib.sha256(historical).hexdigest(),
+        )
+        entry = self.bridge._history.list_entries(self.root, "source.txt")[0]
+        collision = self.root / "copy.txt"
+        collision.write_bytes(b"keep this existing file")
+
+        with self.assertRaises(FileExistsError):
+            self.bridge.copy_local_history_snapshot(
+                self.workspace, "source.txt", entry["id"], "copy.txt"
+            )
+        self.assertEqual(collision.read_bytes(), b"keep this existing file")
+
+        for target in ("../outside.txt", "folder/../../outside.txt", r"folder\outside.txt"):
+            with self.subTest(target=target):
+                with self.assertRaises(ValueError):
+                    self.bridge.copy_local_history_snapshot(
+                        self.workspace, "source.txt", entry["id"], target
+                    )
+        with self.assertRaisesRegex(ValueError, r"keep the \.txt extension"):
+            self.bridge.copy_local_history_snapshot(
+                self.workspace, "source.txt", entry["id"], "copy.md"
+            )
+        self.assertFalse((self.base / "outside.txt").exists())
+
+    def test_restore_as_copy_publish_race_does_not_overwrite_collision(self) -> None:
+        source_path = self.root / "source.txt"
+        historical = b"saved bytes"
+        source_path.write_bytes(historical)
+        self.bridge._history.record_current_file(
+            self.root,
+            "source.txt",
+            source_path,
+            hashlib.sha256(historical).hexdigest(),
+        )
+        entry = self.bridge._history.list_entries(self.root, "source.txt")[0]
+        target = self.root / "raced.txt"
+
+        def create_collision_before_link(_source: str, _destination: Path) -> None:
+            target.write_bytes(b"created concurrently")
+            if os.name == "nt":
+                raise PermissionError(errno.EACCES, "hard links unavailable")
+            raise FileExistsError(errno.EEXIST, "destination already exists")
+
+        with patch("backend.modules.notes.os.link", side_effect=create_collision_before_link):
+            with self.assertRaises(FileExistsError):
+                self.bridge.copy_local_history_snapshot(
+                    self.workspace, "source.txt", entry["id"], "raced.txt"
+                )
+
+        self.assertEqual(target.read_bytes(), b"created concurrently")
+        self.assertEqual(
+            list(self.root.glob(".acornwiki-history-copy-*.tmp")),
+            [],
+            "A failed atomic publish must remove its temporary file.",
+        )
+
+    def test_restore_as_copy_cleans_temporary_file_when_hard_links_are_unavailable(self) -> None:
+        source_path = self.root / "source.txt"
+        historical = b"saved bytes"
+        source_path.write_bytes(historical)
+        self.bridge._history.record_current_file(
+            self.root,
+            "source.txt",
+            source_path,
+            hashlib.sha256(historical).hexdigest(),
+        )
+        entry = self.bridge._history.list_entries(self.root, "source.txt")[0]
+
+        with patch(
+            "backend.modules.notes.os.link",
+            side_effect=OSError(errno.EOPNOTSUPP, "hard links unavailable"),
+        ):
+            if os.name == "nt":
+                result = self.bridge.copy_local_history_snapshot(
+                    self.workspace, "source.txt", entry["id"], "copy.txt"
+                )
+                self.assertEqual(result["path"], "copy.txt")
+                self.assertEqual((self.root / "copy.txt").read_bytes(), historical)
+            else:
+                with self.assertRaisesRegex(OSError, "cannot safely create a no-overwrite copy"):
+                    self.bridge.copy_local_history_snapshot(
+                        self.workspace, "source.txt", entry["id"], "copy.txt"
+                    )
+                self.assertFalse((self.root / "copy.txt").exists())
+        self.assertEqual(
+            list(self.root.glob(".acornwiki-history-copy-*.tmp")),
+            [],
+        )
+
     def test_failed_restore_keeps_selected_snapshot_until_commit_then_prunes(self) -> None:
         path = self.root / "source.py"
         path.write_bytes(b"old version")
@@ -475,9 +669,15 @@ class BridgeLocalHistoryTests(unittest.TestCase):
         selected = self.bridge.list_local_history(self.workspace, "source.py")["entries"][0]
         self.bridge._history.keep = 2
         actual_replace = os.replace
+        normalized_path = os.path.normcase(
+            os.path.normpath(str(path.resolve(strict=False)))
+        )
 
         def fail_workspace_replace(source: object, destination: object) -> None:
-            if Path(destination) == path:
+            destination_path = os.path.normcase(
+                os.path.normpath(str(Path(destination).resolve(strict=False)))
+            )
+            if destination_path == normalized_path:
                 raise PermissionError("restore destination is locked")
             actual_replace(source, destination)
 

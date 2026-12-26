@@ -3259,6 +3259,7 @@
       onCompare={(snapshot) => compareHistorySnapshot(history.token, snapshot)}
       onRestored={(snapshot) => handleHistoryRestored(history.token, history.editor, snapshot)}
       onRestoreError={() => handleHistoryRestoreError(history.token, history.editor)}
+      onCopyCreated={() => refreshTree(null)}
       onClose={() => closeLocalHistory(history.token)}
     />
   {/if}

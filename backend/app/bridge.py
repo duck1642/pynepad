@@ -45,6 +45,8 @@ from backend.modules.notes import (
     NoteVersion,
     TextFileReadResult,
     TextFileSnapshot,
+    WorkspaceFileCopy,
+    create_workspace_file_copy,
     list_markdown_notes,
     markdown_name,
     note_path,
@@ -1223,6 +1225,35 @@ class Bridge:
                 )
             self._recheck_index(path)
             return restored
+
+    def copy_local_history_snapshot(
+        self,
+        workspace_id: str,
+        path: str,
+        snapshot_id: str,
+        target_path: str,
+    ) -> WorkspaceFileCopy:
+        """Create an exact-byte workspace copy of a saved history version."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            kind = file_open_kind(Path(path).name)
+            if kind == "external":
+                raise ValueError("Local history is only available for editable text files")
+            if kind == "markdown":
+                note_path(tree.root, path)
+            else:
+                workspace_file_path(tree.root, path)
+            snapshot = self._history.read_snapshot(tree.root, path, snapshot_id)
+            result = create_workspace_file_copy(
+                tree.root,
+                target_path,
+                snapshot["data"],
+                source_relative=path,
+            )
+            parent = Path(target_path).parent.as_posix()
+            tree.refresh(None if parent in ("", ".") else parent)
+            self._recheck_index(result["path"])
+            return result
 
     def get_draft(self, workspace_id: str, path: str) -> recovery.RecoveryDraft | None:
         with self._lock:

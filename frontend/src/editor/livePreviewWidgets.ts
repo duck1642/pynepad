@@ -37,8 +37,6 @@ export class BulletWidget extends WidgetType {
 }
 
 export class TaskCheckboxWidget extends WidgetType {
-  private dom?: HTMLInputElement
-
   constructor(readonly checked: boolean, readonly fallbackPos: number) {
     super()
   }
@@ -76,7 +74,6 @@ export class TaskCheckboxWidget extends WidgetType {
       })
       view.focus()
     })
-    this.dom = input
     return input
   }
 

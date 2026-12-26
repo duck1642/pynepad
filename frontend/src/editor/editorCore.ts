@@ -533,14 +533,3 @@ export function createBaseEditorExtensions(
     ...extra,
   ]
 }
-
-export function buildBreadcrumb(filePath: string | null, rootName: string): { prefix: string; file: string } {
-  if (!filePath) return { prefix: '', file: '' }
-  const parts = filePath.replace(/\\/g, '/').split('/').filter(Boolean)
-  const file = parts.pop() ?? filePath
-  const dirs = rootName ? [rootName, ...parts] : parts
-  return {
-    prefix: dirs.length ? `${dirs.join(' / ')} / ` : '',
-    file,
-  }
-}

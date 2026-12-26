@@ -213,18 +213,6 @@ def validate_settings(settings: dict[str, object]) -> None:
     validate_highlight_colors(settings["highlight_colors"])
 
 
-def create_settings(path: Path) -> None:
-    """Create default settings if the file does not already exist."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Exclusive creation preserves an existing settings file, even if it appears between creating the parent directory and opening the file.
-    try:
-        with path.open("x", encoding="utf-8") as file:
-            json.dump(default_settings(), file, indent=4)
-            file.write("\n")
-    except FileExistsError:
-        return
-
-
 def save_settings(path: Path, settings: dict[str, object]) -> None:
     """Save application settings as JSON."""
     validate_settings(settings)

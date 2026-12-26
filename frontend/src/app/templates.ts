@@ -81,7 +81,7 @@ export type TemplateValues = {
 
 export function interpolateTemplate(source: string, values: TemplateValues): string {
   const now = values.now ?? new Date()
-  return source.replace(/\{\{(title|date|time)(?::([^{}]*))?\}\}/g, (placeholder, name: string, customFormat?: string) => {
+  return source.replace(/\{\{(title|date|time)(?::([^{}]*))?\}\}/g, (_placeholder, name: string, customFormat?: string) => {
     if (name === 'title') return values.title
     const format = customFormat ?? (name === 'date' ? values.dateFormat : values.timeFormat)
     return formatTemplateDate(now, format)

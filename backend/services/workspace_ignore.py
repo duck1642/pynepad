@@ -242,7 +242,3 @@ class WorkspaceIgnore:
             if candidate_is_directory:
                 layers.append((candidate, self._rules_for_directory(candidate)))
         return False
-
-    def should_prune(self, relative: str) -> bool:
-        """Return whether a directory must be omitted and not traversed."""
-        return self.is_hidden(relative, is_directory=True)

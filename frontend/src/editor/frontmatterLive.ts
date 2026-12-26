@@ -2,7 +2,6 @@ import { commonmarkLanguage } from '@codemirror/lang-markdown'
 import {
   EditorSelection,
   StateField,
-  type Extension,
   type Range,
   type Text,
   type Transaction,
@@ -480,7 +479,3 @@ export const liveFrontmatterField = StateField.define<LiveFrontmatterState>({
   },
   provide: (field) => EditorView.decorations.from(field, (v) => v.decos),
 })
-
-export function createLiveFrontmatterField(): Extension {
-  return liveFrontmatterField
-}

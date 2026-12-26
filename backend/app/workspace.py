@@ -153,10 +153,6 @@ def workspace_settings_path(workspace_root: Path) -> Path:
     return settings_file
 
 
-def show_root(workspace_root: Path) -> None:
-    print(workspace_root.absolute())
-
-
 def validate_workspace_settings(settings: dict[str, object]) -> None:
     """Check settings before accepting them from or writing them to a file."""
     if settings.keys() != default_workspace_settings().keys():

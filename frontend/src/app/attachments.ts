@@ -1,12 +1,6 @@
 import { isolateHistory } from '@codemirror/commands'
 import type { EditorState, Transaction } from '@codemirror/state'
 
-export type SavedImageAttachment = {
-  path: string
-  relative_href: string
-  name: string
-}
-
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 export const MAX_TEXT_ATTACHMENT_BYTES = 2 * 1024 * 1024
 

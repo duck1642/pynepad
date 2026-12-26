@@ -343,5 +343,9 @@
 @media (max-width: 720px) {
   .note-outline { flex: 0 0 auto; max-height: 190px; }
   .outline-nav { padding: 0 8px 8px; }
-  .outline-nav ul { columns: 2; }
+  .outline-nav > ul { columns: 2; }
+}
+
+@media (max-width: 520px) {
+  .outline-nav > ul { columns: 1; }
 }

@@ -37,6 +37,7 @@ const net = require('node:net');
       const templates = new Map([
         ['templates/daily.md', '\n\n## Template for {{title}}\nDate: {{date}}\nTime: {{time}}\nExact: {{date:YYYYMMDDHHmmss}}'],
         ['templates/empty.md', ''],
+        ['templates/yaml-value.md', '{{date}}'],
         ['templates/unsupported-format.md', '\n\nDate: {{date:Do MMM}}'],
         ['note.md', '# Current note'],
       ]);
@@ -96,6 +97,31 @@ const net = require('node:net');
       await page.getByRole('option', {name: new RegExp(label, 'i')}).click();
     };
     const originalTemplateDoc = await editorFor('note.md').innerText();
+    if (process.env.ACORN_TEMPLATE_YAML_ONLY) {
+      // Insertion inside YAML targets the real document and undoes as one edit.
+      for (const mode of ['Source', 'Live']) {
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Source'}).click();
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.insertText('---\ntitle: \n---\n\n# Initial');
+      if (mode === 'Live') await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Live'}).click();
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+Home');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('End');
+      await runPaletteCommand('Insert template');
+      await page.getByRole('option', {name: /yaml-value\.md/}).click();
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Source'}).click();
+      assert.match(await editorFor('note.md').innerText(), /^---\ntitle: \d{4}-\d{2}-\d{2}\n---/);
+      await editorFor('note.md').press('Control+z');
+      assert.match(await editorFor('note.md').innerText(), /^---\ntitle: ?\n---/, `${mode} insertion undoes independently`);
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.insertText(originalTemplateDoc);
+      }
+      console.log('headless YAML template insertion checks passed');
+      return;
+    }
     await editorFor('note.md').focus();
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' typed just before template');

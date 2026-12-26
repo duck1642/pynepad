@@ -450,7 +450,7 @@ export class FileSession {
       clearTimeout(this.saveTimer)
       this.conflict = true
       this.missing = true
-      this.message = 'File cannot be read; it may have been moved or deleted. Your editor content was kept.'
+      this.message = 'File cannot be read. Your edits are safe in the editor. Once the file is accessible, choose Check again before saving.'
       console.error(reason)
     }
   }

@@ -258,7 +258,7 @@ const net = require('node:net');
     assert.equal(await page.evaluate(() => window.disk()), '# Missed event');
     assert.equal(await editorFor('note.md').innerText(), '# Notify local');
     await page.evaluate(() => window.external(null));
-    await page.getByText('File cannot be read; it may have been moved or deleted. Your editor content was kept.').waitFor();
+    await page.getByText('File cannot be read. Your edits are safe in the editor. Once the file is accessible, choose Check again before saving.').waitFor();
     assert.equal(await editorFor('note.md').innerText(), '# Notify local');
     await page.reload();
     await page.locator('.workspace-picker > summary').click();

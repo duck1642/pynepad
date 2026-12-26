@@ -415,7 +415,6 @@ def _save_workspace_bytes(
     workspace_root: Path | None = None,
     relative_path: str | None = None,
     history_reason: HistoryReason = "save",
-    history_defer_prune: bool = False,
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
@@ -437,23 +436,14 @@ def _save_workspace_bytes(
                 raise ValueError("Local history needs a workspace and relative path")
             if hashlib.sha256(data).hexdigest() != expected_version:
                 try:
-                    if not history_defer_prune:
-                        history.record_current_file(
-                            workspace_root,
-                            relative_path,
-                            path,
-                            expected_version,
-                            reason=history_reason,
-                        )
-                    else:
-                        history.record_current_file(
-                            workspace_root,
-                            relative_path,
-                            path,
-                            expected_version,
-                            reason=history_reason,
-                            defer_prune=True,
-                        )
+                    history.record_current_file(
+                        workspace_root,
+                        relative_path,
+                        path,
+                        expected_version,
+                        reason=history_reason,
+                        defer_prune=True,
+                    )
                 except HistoryVersionConflict as error:
                     raise NoteConflictError(f"{label} changed on disk") from error
 
@@ -482,10 +472,9 @@ def _save_workspace_bytes(
             history is not None
             and workspace_root is not None
             and relative_path is not None
-            and history_defer_prune
         ):
-            # A failed restore leaves all prior versions intact. Once the restore
-            # commits, return to the normal retention count best-effort.
+            # Preserve all prior versions until the workspace write commits.
+            # Once committed, enforce retention best-effort.
             try:
                 history.prune_path(workspace_root, relative_path)
             except OSError:
@@ -694,7 +683,6 @@ def restore_note_bytes(
         workspace_root=root,
         relative_path=relative,
         history_reason="restore",
-        history_defer_prune=True,
     )
     return {
         "path": relative,
@@ -729,7 +717,6 @@ def restore_text_file_bytes(
         workspace_root=root,
         relative_path=relative,
         history_reason="restore",
-        history_defer_prune=True,
     )
     return {
         "path": relative,

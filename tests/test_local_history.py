@@ -159,6 +159,7 @@ class LocalHistoryStoreTests(unittest.TestCase):
             expected_version: str,
             *,
             reason: HistoryReason = "save",
+            defer_prune: bool = False,
         ) -> None:
             record(
                 workspace_root,
@@ -166,6 +167,7 @@ class LocalHistoryStoreTests(unittest.TestCase):
                 source_path,
                 expected_version,
                 reason=reason,
+                defer_prune=defer_prune,
             )
             path.write_bytes(external)
 
@@ -410,7 +412,7 @@ class LocalHistoryStoreTests(unittest.TestCase):
             _path_identity("folder/ss.md", windows=True),
         )
 
-    def test_prune_failure_propagates_without_falling_back_with_missing_temp(self) -> None:
+    def test_prune_failure_after_commit_keeps_saved_file_and_history(self) -> None:
         path = self.root / "note.md"
         retained = LocalHistoryStore(self.data / "prune-failure", keep=2)
         for content in (b"one", b"two"):
@@ -433,16 +435,15 @@ class LocalHistoryStoreTests(unittest.TestCase):
             original_unlink(candidate, *args, **kwargs)
 
         with patch.object(Path, "unlink", fail_oldest_unlink):
-            with self.assertRaisesRegex(OSError, "prune blocked"):
-                save_note(
-                    self.root,
-                    "note.md",
-                    "three",
-                    hashlib.sha256(b"two").hexdigest(),
-                    history=retained,
-                )
+            save_note(
+                self.root,
+                "note.md",
+                "three",
+                hashlib.sha256(b"two").hexdigest(),
+                history=retained,
+            )
 
-        self.assertEqual(path.read_bytes(), b"two")
+        self.assertEqual(path.read_bytes(), b"three")
         self.assertEqual(
             [item["data"] for item in retained.list_snapshots(self.root, "note.md")],
             [b"one", b"two"],
@@ -1231,6 +1232,37 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             list(self.root.glob(".acornwiki-history-copy-*.tmp")),
             [],
         )
+
+    def test_failed_save_keeps_existing_history_until_successful_commit(self) -> None:
+        path = self.root / "source.py"
+        path.write_bytes(b"old version")
+        self.bridge._history.keep = 1
+        old = self.bridge.read_text_file(self.workspace, "source.py")
+        current = self.bridge.save_text_file(
+            self.workspace, "source.py", "current version", old["version"]
+        )
+        actual_replace = os.replace
+
+        def fail_workspace_replace(source: object, destination: object) -> None:
+            if os.path.normcase(str(Path(destination).resolve())) == os.path.normcase(str(path.resolve())):
+                raise PermissionError("save destination is locked")
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=fail_workspace_replace):
+            with self.assertRaisesRegex(PermissionError, "destination is locked"):
+                self.bridge.save_text_file(
+                    self.workspace, "source.py", "new version", current["version"]
+                )
+
+        self.assertEqual(path.read_bytes(), b"current version")
+        retained = self.bridge._history.list_snapshots(self.root, "source.py")
+        self.assertEqual([entry["data"] for entry in retained], [b"old version", b"current version"])
+
+        self.bridge.save_text_file(
+            self.workspace, "source.py", "new version", current["version"]
+        )
+        retained = self.bridge._history.list_snapshots(self.root, "source.py")
+        self.assertEqual([entry["data"] for entry in retained], [b"current version"])
 
     def test_failed_restore_keeps_selected_snapshot_until_commit_then_prunes(self) -> None:
         path = self.root / "source.py"

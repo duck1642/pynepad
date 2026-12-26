@@ -400,11 +400,16 @@ class WorkspaceIndex:
             or not self._note_exists(target_path)
         ):
             return []
+        visible_sources = {
+            row["source"]
+            for row in rows
+            if not self._hidden(row["source"], is_directory=False)
+        }
+        existing_sources = self._existing_note_sources(visible_sources)
         results = [
             self._result_from_row(row, resolved=True)
             for row in rows
-            if not self._hidden(row["source"], is_directory=False)
-            and self._note_exists(row["source"])
+            if row["source"] in existing_sources
         ]
         return results if self._ready() else []
 
@@ -1281,6 +1286,69 @@ class WorkspaceIndex:
             return self._absolute_path(relative).is_file()
         except (OSError, RuntimeError, ValueError):
             return False
+
+    def _existing_note_sources(self, relatives: set[str]) -> set[str]:
+        """Check indexed source files with one safe parent validation per folder."""
+        by_parent: dict[str, dict[str, set[str]]] = {}
+        for relative in relatives:
+            parent, _, name = relative.rpartition("/")
+            if not name:
+                continue
+            safe_parent = parent or "."
+            names = by_parent.setdefault(safe_parent, {})
+            names.setdefault(os.path.normcase(name), set()).add(relative)
+
+        existing: set[str] = set()
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+        def add_directly(names: dict[str, set[str]]) -> None:
+            for relatives_for_name in names.values():
+                for relative in relatives_for_name:
+                    if self._note_exists(relative):
+                        existing.add(relative)
+
+        for parent, expected_names in by_parent.items():
+            if len(expected_names) < 8:
+                add_directly(expected_names)
+                continue
+
+            parent_existing: set[str] = set()
+            remaining_names = set(expected_names)
+            try:
+                directory = self._absolute_path(parent)
+                scan_limit = max(128, min(2_048, len(remaining_names) * 8))
+                scanned = 0
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        scanned += 1
+                        relatives = expected_names.get(os.path.normcase(entry.name))
+                        if relatives:
+                            try:
+                                info = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                pass
+                            else:
+                                remaining_names.discard(os.path.normcase(entry.name))
+                                attributes = getattr(info, "st_file_attributes", 0)
+                                if stat.S_ISREG(info.st_mode) and not attributes & reparse_flag:
+                                    parent_existing.update(relatives)
+                        if not remaining_names or scanned >= scan_limit:
+                            break
+                if (
+                    directory.is_symlink()
+                    or directory.is_junction()
+                    or not directory.resolve(strict=True).is_relative_to(self.root)
+                ):
+                    add_directly(expected_names)
+                    continue
+                existing.update(parent_existing)
+                for name in remaining_names:
+                    for relative in expected_names[name]:
+                        if self._note_exists(relative):
+                            existing.add(relative)
+            except (OSError, RuntimeError, ValueError):
+                add_directly(expected_names)
+        return existing
 
     def _hidden(self, relative: str, *, is_directory: bool) -> bool:
         return self._is_hidden_callback(relative, is_directory)

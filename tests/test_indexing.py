@@ -1,13 +1,16 @@
 """Exercise saved Markdown link indexing and workspace reconciliation."""
 
 import hashlib
+import os
 import sqlite3
+import stat
 import sys
 import tempfile
 import threading
 import types
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.app.bridge import Bridge
@@ -234,6 +237,178 @@ class WorkspaceIndexTests(unittest.TestCase):
             self.index.outgoing("Archive/source.md")[0]["target"], "visible.md"
         )
         self.assertEqual(len(self.index.backlinks("visible.md")), 1)
+
+    def test_backlinks_batch_source_checks_and_skip_deleted_sources(self) -> None:
+        (self.root / "target.md").write_text("Target", encoding="utf-8")
+        source_directory = self.root / "notes"
+        source_directory.mkdir()
+        source_paths: list[Path] = []
+        for number in range(20):
+            source = source_directory / f"source-{number:02d}.md"
+            source.write_text("[target](../target.md)\n", encoding="utf-8")
+            source_paths.append(source)
+        self._start()
+
+        checked_paths: list[str] = []
+        original_absolute_path = self.index._absolute_path
+
+        def count_absolute_path(relative: str) -> Path:
+            checked_paths.append(relative)
+            return original_absolute_path(relative)
+
+        with patch.object(self.index, "_absolute_path", count_absolute_path):
+            backlinks = self.index.backlinks("target.md")
+
+        self.assertEqual(len(backlinks), len(source_paths))
+        self.assertEqual(checked_paths.count("notes"), 1)
+        self.assertEqual(checked_paths.count("target.md"), 2)
+
+        source_paths[0].unlink()
+        backlinks = self.index.backlinks("target.md")
+        self.assertEqual(len(backlinks), len(source_paths) - 1)
+        self.assertNotIn("notes/source-00.md", {link["source"] for link in backlinks})
+
+    def test_backlinks_skip_sources_replaced_with_symlinks(self) -> None:
+        (self.root / "target.md").write_text("Target", encoding="utf-8")
+        source = self.root / "source.md"
+        source.write_text("[target](target.md)\n", encoding="utf-8")
+        self._start()
+        source.unlink()
+        try:
+            source.symlink_to(self.root / "target.md")
+        except OSError as error:
+            self.skipTest(f"Symlink creation is unavailable: {error}")
+
+        self.assertEqual(self.index.backlinks("target.md"), [])
+
+    def test_backlinks_reject_symlink_and_reparse_source_entries(self) -> None:
+        (self.root / "target.md").write_text("Target", encoding="utf-8")
+        source_directory = self.root / "notes"
+        source_directory.mkdir()
+        regular_sources = [f"source-{number:02d}.md" for number in range(6)]
+        for name in ("linked.md", "junction.md", *regular_sources):
+            (source_directory / name).write_text(
+                "[target](../target.md)\n", encoding="utf-8"
+            )
+        self._start()
+
+        class FakeEntry:
+            def __init__(self, name: str, mode: int, attributes: int) -> None:
+                self.name = name
+                self._info = SimpleNamespace(
+                    st_mode=mode,
+                    st_file_attributes=attributes,
+                )
+
+            def stat(self, *, follow_symlinks: bool) -> SimpleNamespace:
+                if follow_symlinks:
+                    raise AssertionError("Source metadata must not follow links")
+                return self._info
+
+        class FakeScan:
+            def __enter__(self) -> list[FakeEntry]:
+                return [
+                    FakeEntry("linked.md", stat.S_IFLNK, 0x400),
+                    FakeEntry("junction.md", stat.S_IFREG, 0x400),
+                    *(
+                        FakeEntry(name, stat.S_IFREG, 0)
+                        for name in regular_sources
+                    ),
+                ]
+
+            def __exit__(self, *_args: object) -> bool:
+                return False
+
+        with patch("backend.services.indexing.os.scandir", return_value=FakeScan()):
+            backlinks = self.index.backlinks("target.md")
+
+        self.assertEqual(
+            {link["source"] for link in backlinks},
+            {f"notes/{name}" for name in regular_sources},
+        )
+
+    def test_backlinks_discard_a_folder_changed_during_scan(self) -> None:
+        (self.root / "target.md").write_text("Target", encoding="utf-8")
+        source_directory = self.root / "notes"
+        source_directory.mkdir()
+        for number in range(8):
+            (source_directory / f"source-{number:02d}.md").write_text(
+                "[target](../target.md)\n", encoding="utf-8"
+            )
+        self._start()
+        real_scandir = os.scandir
+        moved_directory = self.root / "notes-moved"
+        scans = 0
+
+        class MoveAfterScan:
+            def __init__(self, path: Path) -> None:
+                self._scan = real_scandir(path)
+
+            def __enter__(self):
+                return self._scan.__enter__()
+
+            def __exit__(self, *args: object) -> bool:
+                nonlocal scans
+                result = self._scan.__exit__(*args)
+                source_directory.rename(moved_directory)
+                scans += 1
+                return result
+
+        def scan_and_move(path: str | bytes | os.PathLike[str]) -> MoveAfterScan:
+            return MoveAfterScan(Path(path))
+
+        with patch("backend.services.indexing.os.scandir", scan_and_move):
+            backlinks = self.index.backlinks("target.md")
+
+        self.assertEqual(scans, 1)
+        self.assertEqual(backlinks, [])
+
+    def test_backlinks_fall_back_when_parent_scan_fails_or_reaches_limit(self) -> None:
+        (self.root / "target.md").write_text("Target", encoding="utf-8")
+        source_directory = self.root / "notes"
+        source_directory.mkdir()
+        source_names = [f"source-{number:02d}.md" for number in range(8)]
+        for name in source_names:
+            (source_directory / name).write_text(
+                "[target](../target.md)\n", encoding="utf-8"
+            )
+        self._start()
+
+        class Entry:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def stat(self, *, follow_symlinks: bool) -> SimpleNamespace:
+                if follow_symlinks:
+                    raise AssertionError("Source metadata must not follow links")
+                return SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0)
+
+        class Scan:
+            def __init__(self, entries: list[Entry]) -> None:
+                self.entries = entries
+
+            def __enter__(self) -> list[Entry]:
+                return self.entries
+
+            def __exit__(self, *_args: object) -> bool:
+                return False
+
+        long_scan = Scan(
+            [Entry(f"unrelated-{number:03d}.md") for number in range(128)]
+            + [Entry(name) for name in source_names]
+        )
+        with patch(
+            "backend.services.indexing.os.scandir", return_value=long_scan
+        ) as scan:
+            self.assertEqual(len(self.index.backlinks("target.md")), 8)
+        self.assertEqual(scan.call_count, 1)
+
+        with patch(
+            "backend.services.indexing.os.scandir",
+            side_effect=PermissionError("Synthetic directory scan failure"),
+        ) as failed_scan:
+            self.assertEqual(len(self.index.backlinks("target.md")), 8)
+        self.assertEqual(failed_scan.call_count, 1)
 
     def test_reopen_reconciles_saved_files_and_rebuild_is_explicit(self) -> None:
         source = self.root / "source.md"

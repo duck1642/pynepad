@@ -1,0 +1,204 @@
+const assert = require('node:assert/strict');
+const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
+
+(async () => {
+  await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
+    // 9. Table checks on live.md: rounded content-fit grid, cell editing, hover-only + add row/col, wide scroll, Read parity
+    await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const pos = view.state.doc.toString().indexOf('| Name | Role |');
+      if (pos < 0) throw new Error('Table fixture missing');
+      root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top;
+    });
+    await page.waitForTimeout(100);
+    await panel.locator('.cm-lp-table').waitFor();
+    const tableMetrics = await panel.evaluate((root) => {
+      const tbl = root.querySelector('.cm-lp-table');
+      const editor = root.querySelector('.cm-content');
+      const addCol = root.querySelector('.cm-lp-table-add-col');
+      const addRow = root.querySelector('.cm-lp-table-add-row');
+      return {
+        borderRadius: getComputedStyle(tbl).borderRadius,
+        tableWidth: tbl.getBoundingClientRect().width,
+        editorWidth: editor.getBoundingClientRect().width,
+        addColOpacity: getComputedStyle(addCol).opacity,
+        addRowOpacity: getComputedStyle(addRow).opacity,
+      };
+    });
+    assert.equal(tableMetrics.borderRadius, '8px');
+    assert.ok(tableMetrics.tableWidth < tableMetrics.editorWidth, 'Short table should be content-fit, narrower than editor');
+    assert.equal(tableMetrics.addColOpacity, '0');
+    assert.equal(tableMetrics.addRowOpacity, '0');
+
+    // Edit first body cell and verify Save becomes enabled WHILE focus stays in cell
+    const saveBtn = panel.getByRole('button', { name: 'Save', exact: true });
+    if (!(await saveBtn.isDisabled())) {
+      await saveBtn.click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('.note-panel[data-note-path="live.md"] button[aria-label="Save"]');
+        return btn && btn.disabled;
+      });
+    }
+    assert.equal(await saveBtn.isDisabled(), true, 'Save should start disabled before table edit');
+    const firstTableCell = panel.locator('.cm-lp-table tbody td').first();
+    await firstTableCell.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('EditedCell');
+    await page.waitForTimeout(80);
+    assert.equal(await saveBtn.isDisabled(), false, 'Save must become enabled immediately on cell input before blur');
+    assert.equal(
+      await firstTableCell.evaluate((el) => document.activeElement === el),
+      true,
+      'Edited table cell must keep focus during live CM sync',
+    );
+    await panel.locator('.cm-line').last().click();
+    await page.waitForTimeout(120);
+
+    // Hover add-col zone to add columns until wide, then hover add-row zone
+    const addColZone = panel.locator('.cm-lp-table-add-col-zone');
+    for (let i = 0; i < 6; i++) {
+      await addColZone.hover();
+      await panel.locator('.cm-lp-table-add-col').click();
+      await page.waitForTimeout(60);
+    }
+    assert.equal(await panel.locator('.cm-lp-table thead th').count(), 8);
+    const wideMetrics = await panel.evaluate((root) => {
+      const scroll = root.querySelector('.cm-lp-table-scroll');
+      const tbl = root.querySelector('.cm-lp-table');
+      const addColBtn = root.querySelector('.cm-lp-table-add-col');
+      const block = root.querySelector('.cm-lp-table-block');
+      return {
+        scrollClientW: scroll.clientWidth,
+        tableW: tbl.getBoundingClientRect().width,
+        addColRight: addColBtn.getBoundingClientRect().right,
+        blockRight: block.getBoundingClientRect().right,
+      };
+    });
+    assert.ok(wideMetrics.tableW > wideMetrics.scrollClientW, 'Wide table should overflow horizontally inside .cm-lp-table-scroll');
+    assert.ok(wideMetrics.addColRight <= wideMetrics.blockRight + 2, 'Add-column button must stay inside table block bounds');
+
+    await panel.locator('.cm-lp-table-add-row-zone').hover();
+    await panel.locator('.cm-lp-table-add-row').click();
+    await page.waitForTimeout(80);
+    assert.equal(await panel.locator('.cm-lp-table tbody tr').count(), 3);
+
+    // Verify Read mode renders the updated table with rounded full-grid borders and matching content-fit behavior
+    await panel.getByRole('button', { name: 'Read', exact: true }).click();
+    await panel.locator('.note-read .read-table-wrap table').waitFor();
+    assert.equal(await panel.locator('.note-read .read-table-wrap table tbody td').first().textContent(), 'EditedCell');
+    assert.equal(await panel.locator('.note-read .read-table-wrap table thead th').count(), 8);
+    assert.equal(
+      await panel.locator('.note-read .read-table-wrap table').evaluate((el) => getComputedStyle(el).borderRadius),
+      '8px',
+    );
+
+    // 10. Malformed table with extra body cells stays raw Markdown (no silent data loss)
+    await page.getByRole('button', { name: 'extra_table.md', exact: true }).click();
+    const extraPanel = page.locator('.note-panel[data-note-path="extra_table.md"]');
+    await extraPanel.locator('.note-content.live-preview .cm-content').waitFor();
+    assert.equal(await extraPanel.locator('.cm-lp-table').count(), 0);
+    const extraText = await extraPanel.locator('.cm-content').textContent();
+    assert.ok(extraText.includes('KeepThirdCell'), `Expected extra 3rd cell preserved, got: ${extraText}`);
+
+    // 11. Table row & column deletion via right-click context menu + undo + 1-column disable
+    await page.getByRole('button', { name: 'table_delete.md', exact: true }).click();
+    const delPanel = page.locator('.note-panel[data-note-path="table_delete.md"]');
+    await delPanel.locator('.cm-lp-table').waitFor();
+
+    // Right-click body cell -> verify keyboard focus & navigation -> Escape
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    const tableMenu = page.locator('.cm-lp-table-menu');
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete row' }).isDisabled(), false);
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete column' }).isDisabled(), false);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('Home');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete row');
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Delete column');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // Right-click body cell -> Delete row -> Delete last remaining body row -> undo both
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete row' }).click();
+    await page.waitForTimeout(550);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 1);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A2');
+
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete row' }).click();
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 0);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col2', 'Col3']);
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 1);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 2);
+    assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A1');
+
+    // Right-click header cell -> only Delete column -> verify thead & tbody -> undo
+    await delPanel.locator('.cm-lp-table thead th').nth(1).click({ button: 'right' });
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete row' }).count(), 0);
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['A1', 'C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['A2', 'C2']);
+
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col2', 'Col3']);
+
+    // Delete columns from body and header down to 1 column -> verify tbody cells & 1-column disable
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col2', 'Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['B1', 'C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['B2', 'C2']);
+
+    await delPanel.locator('.cm-lp-table thead th').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete column' }).click();
+    await page.waitForTimeout(80);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col3']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(0).locator('td').allTextContents(), ['C1']);
+    assert.deepEqual(await delPanel.locator('.cm-lp-table tbody tr').nth(1).locator('td').allTextContents(), ['C2']);
+
+    await delPanel.locator('.cm-lp-table thead th').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    assert.equal(await tableMenu.getByRole('menuitem', { name: 'Delete column' }).isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // Clicking outside also dismisses the menu
+    await delPanel.locator('.cm-lp-table tbody td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await page.locator('.status-bar').click();
+    await page.waitForTimeout(50);
+    assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+
+    assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
+    console.log('Live Preview tables Playwright checks passed');
+  });
+})().catch((error) => { console.error(error); process.exit(1); });

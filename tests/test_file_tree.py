@@ -431,7 +431,7 @@ class MoveCommitTests(unittest.TestCase):
                 history_reason=history_reason,
             )
 
-        with patch("backend.app.bridge.save_note", side_effect=save_with_external_edit):
+        with patch("backend.services.workspace_ops.save_note", side_effect=save_with_external_edit):
             result = self.bridge.commit_move(
                 self.workspace, "old.png", "new.png", versions, rewrites
             )
@@ -453,7 +453,7 @@ class MoveCommitTests(unittest.TestCase):
 class FileTreeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.tree = FileTree(self.root, lambda: None)
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.tree.close)

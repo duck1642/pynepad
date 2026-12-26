@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from backend.app.bridge import Bridge
 from backend.app.local_history import HistoryReason, LocalHistoryStore, _path_identity
+from backend.services.workspace_ops import editable_regular_files_under_move
 from backend.modules.notes import (
     UTF8_BOM,
     NoteConflictError,
@@ -720,11 +721,11 @@ class BridgeLocalHistoryTests(unittest.TestCase):
                 "is_junction",
                 lambda candidate: candidate == junction or original_is_junction(candidate),
             ):
-                paths = self.bridge._editable_regular_files_under_move(
+                paths = editable_regular_files_under_move(
                     self.root, source, "archive/docs", True
                 )
         else:
-            paths = self.bridge._editable_regular_files_under_move(
+            paths = editable_regular_files_under_move(
                 self.root, source, "archive/docs", True
             )
         self.assertEqual(paths, [("docs/note.md", "archive/docs/note.md")])

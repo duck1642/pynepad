@@ -1,36 +1,8 @@
-const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const path = require('node:path');
-const net = require('node:net');
+const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
 (async () => {
-  const probe = net.createServer();
-  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const frontendRoot = path.resolve(__dirname, '..');
-  const vite = spawn(process.execPath, [
-    path.resolve(frontendRoot, 'node_modules/vite/bin/vite.js'),
-    '--host', '127.0.0.1', '--port', String(port), '--strictPort',
-  ], { cwd: frontendRoot, stdio: 'ignore' });
-  let browser;
-
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        if ((await fetch(baseUrl)).ok) break;
-      } catch {}
-      if (attempt >= 100 || vite.exitCode !== null) throw Error('Vite did not start');
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    });
-    const page = await browser.newPage();
+  await withVitePage(async ({ page, baseUrl }) => {
     await page.addInitScript(() => {
       const notes = new Map([
         ['note.md', { content: '# Root', version: '1' }],
@@ -192,8 +164,5 @@ const net = require('node:net');
     await dragHandle('Resize contents panel', -45);
     assert.equal((await page.locator('.note-outline').boundingBox()).width, contentsBefore + 45);
     console.log('headless file icon checks passed');
-  } finally {
-    if (browser) await browser.close();
-    vite.kill();
-  }
+  }, { viewport: null });
 })().catch(error => { console.error(error); process.exitCode = 1; });

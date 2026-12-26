@@ -1,5 +1,6 @@
 """Workspace-scoped template discovery and settings tests."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,6 +9,12 @@ from unittest.mock import patch
 
 from backend.app.bridge import Bridge
 from backend.app.workspace import create_workspace_settings, load_workspace_settings
+from backend.modules.notes import UTF8_BOM
+from backend.services.templates import (
+    list_workspace_templates,
+    read_workspace_template,
+    validate_template_folder,
+)
 
 
 class WorkspaceTemplateTests(unittest.TestCase):
@@ -144,6 +151,61 @@ class WorkspaceTemplateTests(unittest.TestCase):
             self.bridge.read_template(self.workspace_id, "templates/linked.md")
         with self.assertRaises((ValueError, FileNotFoundError)):
             self.bridge.set_template_settings(self.workspace_id, "templates/linked-folder", "YYYY-MM-DD", "HH:mm")
+
+
+class TemplatesServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        self.root = self.base / "workspace"
+        self.root.mkdir()
+
+    def test_validate_template_folder_handles_none_root_and_invalid_inputs(self) -> None:
+        self.assertIsNone(validate_template_folder(self.root, None))
+        self.assertEqual(validate_template_folder(self.root, "."), ".")
+        folder = self.root / "Templates" / "Sub"
+        folder.mkdir(parents=True)
+        self.assertEqual(
+            validate_template_folder(self.root, "  Templates/Sub  "),
+            "Templates/Sub",
+        )
+        file_entry = self.root / "note.md"
+        file_entry.write_text("not a folder", encoding="utf-8")
+        for invalid in ("", "   ", file_entry.name, "../outside"):
+            with self.subTest(folder=invalid), self.assertRaises(
+                (ValueError, FileNotFoundError)
+            ):
+                validate_template_folder(self.root, invalid)
+
+    def test_list_workspace_templates_validates_configuration(self) -> None:
+        self.assertEqual(list_workspace_templates(self.root, None), [])
+        with self.assertRaises(ValueError):
+            list_workspace_templates(self.root, 123)
+        outside = self.base / "outside"
+        outside.mkdir()
+        with self.assertRaises(ValueError):
+            list_workspace_templates(self.root, str(outside))
+
+    def test_read_workspace_template_preserves_bom_and_rejects_bad_paths(self) -> None:
+        templates = self.root / "tpl"
+        templates.mkdir()
+        payload = UTF8_BOM + b"# Heading\r\n"
+        (templates / "bom.md").write_bytes(payload)
+        (templates / "plain.txt").write_text("nope", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "No template folder"):
+            read_workspace_template(self.root, None, "tpl/bom.md")
+
+        for bad_path in ("", "tpl/plain.txt", "../tpl/bom.md", "C:bom.md", str(templates / "bom.md")):
+            with self.subTest(path=bad_path), self.assertRaises(ValueError):
+                read_workspace_template(self.root, "tpl", bad_path)
+
+        snap = read_workspace_template(self.root, "tpl", "tpl/bom.md")
+        self.assertEqual(snap["path"], "tpl/bom.md")
+        self.assertEqual(snap["content"], "# Heading\r\n")
+        self.assertTrue(snap["has_bom"])
+        self.assertEqual(snap["version"], hashlib.sha256(payload).hexdigest())
 
 
 if __name__ == "__main__":

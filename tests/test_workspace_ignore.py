@@ -177,7 +177,7 @@ class WatcherCallbackOrderTests(unittest.TestCase):
         from watchdog.events import FileModifiedEvent
 
         with ExitStack() as cleanup:
-            root = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
+            root = Path(cleanup.enter_context(tempfile.TemporaryDirectory())).resolve()
             ignore_path = root / ".acornwikiignore"
             ignore_path.write_text("secret.md\n", encoding="utf-8")
             callback_revisions: list[int] = []

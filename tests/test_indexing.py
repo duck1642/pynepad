@@ -15,7 +15,22 @@ from unittest.mock import patch
 
 from backend.app.bridge import Bridge
 from backend.modules.notes import UTF8_BOM
-from backend.services.indexing import INDEX_SCHEMA_VERSION, IndexStatus, WorkspaceIndex
+from backend.services.index_queries import (
+    query_backlinks,
+    query_metadata,
+    query_metadata_facets,
+    query_outgoing,
+    query_unresolved,
+)
+from backend.services.index_schema import (
+    INDEX_SCHEMA_VERSION,
+    IndexStatus,
+    build_link_excerpt,
+    create_schema,
+    empty_metadata_query,
+    escape_like,
+)
+from backend.services.indexing import WorkspaceIndex
 
 
 class WorkspaceIndexTests(unittest.TestCase):
@@ -1159,6 +1174,206 @@ class WorkspaceIndexTests(unittest.TestCase):
             utf16[long_hit["highlight_start"] * 2 : long_hit["highlight_end"] * 2].decode("utf-16-le"),
             "Kümeler",
         )
+
+
+class IndexSchemaAndQueryTests(unittest.TestCase):
+    def _memory_connection(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        create_schema(connection)
+        self.addCleanup(connection.close)
+        return connection
+
+    def test_escape_like_and_empty_metadata_query(self) -> None:
+        self.assertEqual(escape_like(r"100%_a\b"), r"100\%\_a\\b")
+        self.assertEqual(
+            empty_metadata_query(ready=False),
+            {
+                "ready": False,
+                "results": [],
+                "total": 0,
+                "truncated": False,
+                "error": None,
+                "malformed_notes": [],
+            },
+        )
+
+    def test_build_link_excerpt_handles_edge_cases(self) -> None:
+        self.assertEqual(build_link_excerpt(b"", [], 0, 0, "a.md"), ("", 0, 0))
+        line = b"> - ![img](pic.png) see [outer [nested](x.md)](dest.md) and [ok](a(b).md) 'quoted'\n"
+        start = line.index(b"[outer")
+        end = line.index(b" and")
+        excerpt, hi_start, hi_end = build_link_excerpt(
+            line, [0], start, end, "dest.md"
+        )
+        self.assertEqual(excerpt[hi_start:hi_end], "outer [nested](x.md)")
+        self.assertNotIn("(a(b).md)", excerpt)
+        self.assertIn("![img](pic.png)", excerpt)
+
+        # Plain quoted scalar strips matching quotes without shifting highlight.
+        plain_quoted = b'  - "target.md"\n'
+        pstart = plain_quoted.index(b'"')
+        pend = plain_quoted.rindex(b'"') + 1
+        pexcerpt, phi_start, phi_end = build_link_excerpt(
+            plain_quoted, [0], pstart, pend, "target.md"
+        )
+        self.assertEqual(pexcerpt[phi_start:phi_end], "target.md")
+
+        # Quoted inline link flattens link syntax and keeps surrounding quotes.
+        yaml_line = b'  - "[Label](target.md)"\n'
+        ystart = yaml_line.index(b'"')
+        yend = yaml_line.rindex(b'"') + 1
+        yexcerpt, yhi_start, yhi_end = build_link_excerpt(
+            yaml_line, [0], ystart, yend, "target.md"
+        )
+        self.assertEqual(yexcerpt[yhi_start:yhi_end], '"Label"')
+
+    def test_query_metadata_validates_arguments_and_readiness(self) -> None:
+        connection = self._memory_connection()
+        with self.assertRaises(TypeError):
+            query_metadata(
+                connection,
+                42,  # type: ignore[arg-type]
+                is_ready=lambda: True,
+                is_hidden=lambda _p, _d: False,
+                note_exists=lambda _p: True,
+            )
+        for bad_limit in (-1, True, "5"):
+            with self.subTest(limit=bad_limit), self.assertRaises(ValueError):
+                query_metadata(
+                    connection,
+                    "",
+                    limit=bad_limit,  # type: ignore[arg-type]
+                    is_ready=lambda: True,
+                    is_hidden=lambda _p, _d: False,
+                    note_exists=lambda _p: True,
+                )
+        not_ready = query_metadata(
+            connection,
+            "status=open",
+            is_ready=lambda: False,
+            is_hidden=lambda _p, _d: False,
+            note_exists=lambda _p: True,
+        )
+        self.assertFalse(not_ready["ready"])
+        self.assertEqual(not_ready["results"], [])
+
+    def test_direct_query_functions_filter_visibility_and_sort_facets(self) -> None:
+        connection = self._memory_connection()
+        connection.executemany(
+            "INSERT INTO notes (path_key, path, version, size_bytes, modified_ns, frontmatter_error) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("a.md", "a.md", "v1", 10, 1, None),
+                ("b.md", "b.md", "v1", 10, 1, None),
+                ("hidden.md", "hidden.md", "v1", 10, 1, "bad yaml"),
+                ("deleted.md", "deleted.md", "v1", 10, 1, None),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO links VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("a.md", "a.md", "b.md", "b.md", "", "b.md", 1, 1, 0, 8, "b", 0, 1),
+                ("a.md", "a.md", "missing.md", "missing.md", "", "missing.md", 2, 1, 9, 20, "m", 0, 1),
+                ("hidden.md", "hidden.md", "b.md", "b.md", "", "b.md", 1, 1, 0, 8, "b", 0, 1),
+                ("deleted.md", "deleted.md", "b.md", "b.md", "", "b.md", 1, 1, 0, 8, "b", 0, 1),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO note_properties VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("a.md", "a.md", "Status", "status", "open", "open", "string"),
+                ("a.md", "a.md", "status", "status", "active", "active", "string"),
+                ("b.md", "b.md", "status", "status", "done", "done", "string"),
+                ("b.md", "b.md", "Owner", "owner", "ada", "ada", "string"),
+                ("hidden.md", "hidden.md", "Secret", "secret", "1", "1", "string"),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO note_tags VALUES (?, ?, ?, ?)",
+            [
+                ("a.md", "a.md", "Work", "work"),
+                ("b.md", "b.md", "work", "work"),
+                ("b.md", "b.md", "alpha", "alpha"),
+                ("hidden.md", "hidden.md", "hidden_tag", "hidden_tag"),
+            ],
+        )
+        connection.commit()
+
+        existing = {"a.md", "b.md", "hidden.md"}
+        is_hidden = lambda p, _d: p == "hidden.md"
+        note_exists = lambda p: p in existing
+
+        self.assertEqual(
+            [
+                item["target"]
+                for item in query_outgoing(
+                    connection,
+                    "a.md",
+                    path_key=str.lower,
+                    is_ready=lambda: True,
+                    is_hidden=is_hidden,
+                    note_exists=note_exists,
+                )
+            ],
+            ["b.md", "missing.md"],
+        )
+        self.assertEqual(
+            [
+                item["source"]
+                for item in query_backlinks(
+                    connection,
+                    "b.md",
+                    path_key=str.lower,
+                    is_ready=lambda: True,
+                    is_hidden=is_hidden,
+                    note_exists=note_exists,
+                    existing_note_sources=lambda s: s & existing,
+                )
+            ],
+            ["a.md"],
+        )
+        self.assertEqual(
+            query_backlinks(
+                connection,
+                "hidden.md",
+                path_key=str.lower,
+                is_ready=lambda: True,
+                is_hidden=is_hidden,
+                note_exists=note_exists,
+                existing_note_sources=lambda s: s & existing,
+            ),
+            [],
+        )
+        self.assertEqual(
+            [
+                item["target"]
+                for item in query_unresolved(
+                    connection,
+                    "a.md",
+                    path_key=str.lower,
+                    is_ready=lambda: True,
+                    is_hidden=is_hidden,
+                    note_exists=note_exists,
+                )
+            ],
+            ["missing.md"],
+        )
+        facets = query_metadata_facets(
+            connection,
+            is_ready=lambda: True,
+            is_hidden=is_hidden,
+            note_exists=note_exists,
+        )
+        # "Status" appears twice in a.md + once in b.md => distinct note count is 2.
+        self.assertEqual(
+            facets["property_keys"],
+            [{"key": "Status", "count": 2}, {"key": "Owner", "count": 1}],
+        )
+        self.assertEqual(
+            facets["tags"],
+            [{"tag": "Work", "count": 2}, {"tag": "alpha", "count": 1}],
+        )
+        self.assertEqual(facets["malformed_notes"], [])
 
 
 if __name__ == "__main__":

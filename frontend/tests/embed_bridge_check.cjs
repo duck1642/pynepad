@@ -1,33 +1,9 @@
-const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const net = require('node:net');
-
-async function availablePort() {
-  const server = net.createServer();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
-async function waitForUrl(url, child, description) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (child.exitCode !== null) throw Error(`${description} exited before becoming ready`);
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw Error(`${description} did not become ready`);
-}
+const { FRONTEND_DIR, launchBrowser, startViteServer } = require('./helpers/playwrightHarness.cjs');
 
 function waitForAdapterReady(child) {
   return new Promise((resolve, reject) => {
@@ -110,19 +86,14 @@ async function stopChild(child) {
   );
   fs.writeFileSync(path.join(workspace, 'notes', 'deeper', 'child.md'), '# Nested child\n');
 
-  const vitePort = await availablePort();
-  const origin = `http://127.0.0.1:${vitePort}`;
   const repoRoot = path.resolve(__dirname, '../..');
-  const vite = spawn(
-    process.execPath,
-    [path.resolve(__dirname, '../node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(vitePort), '--strictPort'],
-    { cwd: path.resolve(__dirname, '..'), stdio: 'ignore' },
-  );
+  const viteServer = await startViteServer(FRONTEND_DIR, { maxAttempts: 120 });
+  const origin = viteServer.url;
+  const vite = viteServer.process;
   let adapter;
   let browser;
   let shutdownUrl;
   try {
-    await waitForUrl(origin, vite, 'Vite');
     adapter = spawn(
       process.env.PYTHON || 'python',
       [
@@ -142,10 +113,7 @@ async function stopChild(child) {
     );
     const adapterInfo = await waitForAdapterReady(adapter);
     shutdownUrl = adapterInfo.shutdown_url;
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    });
+    browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);
     const pageErrors = [];

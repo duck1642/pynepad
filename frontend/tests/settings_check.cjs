@@ -1,32 +1,8 @@
-const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const path = require('node:path');
-const net = require('node:net');
+const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
 (async () => {
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const vite = spawn(
-    process.execPath,
-    [path.resolve(__dirname, '../node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-    { cwd: path.resolve(__dirname, '..'), stdio: 'ignore' },
-  );
-  let browser;
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try { if ((await fetch(baseUrl)).ok) break; } catch {}
-      if (attempt >= 100 || vite.exitCode !== null) throw Error('Vite did not start');
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await withVitePage(async ({ page, baseUrl }) => {
     const pageErrors = [];
     page.on('pageerror', (err) => pageErrors.push(err));
     await page.addInitScript(() => {
@@ -291,7 +267,9 @@ const net = require('node:net');
     await page.getByRole('button', { name: 'Copy text', exact: true }).click();
     await page.getByRole('status').getByText('Copy the selected text using your system Copy command.').waitFor();
     assert.equal(await previous.evaluate(el => document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length), true);
-    await page.evaluate(() => { delete navigator.clipboard; });
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async (text) => { window.copiedText = text; } },
+    }));
     await page.getByLabel('Previous workspace path').fill('other');
     assert.equal(await previous.count(), 0);
     await page.getByText('Review previous location', { exact: true }).click();
@@ -335,9 +313,10 @@ const net = require('node:net');
     // 2. Concurrent typing while saving .foo must not be cleared when .foo completes.
     await openSettings();
     await page.getByRole('tab', { name: 'Application' }).click();
+    const extAddButton = page.locator('form').filter({ has: extInput }).getByRole('button', { name: 'Add', exact: true });
     await page.evaluate(() => window.holdBlockedSave());
     await extInput.fill('.foo');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await extAddButton.click();
     await page.waitForFunction(() => window.blockedSaveCalls.length === 1);
     assert.deepEqual(await page.evaluate(() => window.blockedSaveCalls[0]), ['.exe', '.bat', '.foo']);
     await extInput.fill('.bar');
@@ -346,7 +325,7 @@ const net = require('node:net');
     assert.equal(await extInput.inputValue(), '.bar');
 
     // Submit .bar and verify normal clear when input did not change during save.
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await extAddButton.click();
     await page.getByRole('listitem').filter({ hasText: '.bar' }).waitFor();
     assert.equal(await extInput.inputValue(), '');
     assert.deepEqual(await page.evaluate(() => window.blockedSaveCalls[1]), ['.exe', '.bat', '.foo', '.bar']);
@@ -354,7 +333,7 @@ const net = require('node:net');
     // 3. Failed save must not add a stale chip and must preserve input.
     await page.evaluate(() => window.failNextBlockedSave());
     await extInput.fill('.bad');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await extAddButton.click();
     await page.getByRole('alert').filter({ hasText: 'Could not save blocked extensions.' }).waitFor();
     assert.equal(await page.getByRole('listitem').filter({ hasText: '.bad' }).count(), 0);
     assert.equal(await extInput.inputValue(), '.bad');
@@ -824,10 +803,7 @@ const net = require('node:net');
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
 
     console.log('headless settings and outline checks passed');
-  } finally {
-    if (browser) await browser.close();
-    vite.kill();
-  }
+  });
 })().catch((error) => {
   console.error(error);
   process.exit(1);

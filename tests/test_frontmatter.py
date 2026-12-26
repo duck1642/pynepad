@@ -7,13 +7,12 @@ import yaml
 
 from backend.modules.frontmatter import (
     FrontmatterProperty,
-    MetadataCondition,
     extract_frontmatter_metadata,
     extract_frontmatter_string_scalars,
-    extract_markdown_tags,
-    parse_metadata_query,
     split_frontmatter,
 )
+from backend.modules.markdown_tags import extract_markdown_tags
+from backend.modules.metadata_query import MetadataCondition, parse_metadata_query
 
 
 class SplitFrontmatterTests(unittest.TestCase):
@@ -568,6 +567,10 @@ class ParseMetadataQueryTests(unittest.TestCase):
         way_over_limit = " ".join(f"#t{i}" for i in range(1100))
         parsed_tags_err = parse_metadata_query(way_over_limit)
         self.assertIsNotNone(parsed_tags_err.error)
+
+    def test_rejects_non_string_query(self) -> None:
+        with self.assertRaises(TypeError):
+            parse_metadata_query(123)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

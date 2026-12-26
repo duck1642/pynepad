@@ -1,9 +1,7 @@
-const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const net = require('node:net');
+const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
 const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
   ? path.resolve(process.env.SCREENSHOT_DIR)
@@ -11,32 +9,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
 
 (async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const vite = spawn(
-    process.execPath,
-    [path.resolve(__dirname, '../node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-    { cwd: path.resolve(__dirname, '..'), stdio: 'ignore' },
-  );
-  let browser;
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try { if ((await fetch(baseUrl)).ok) break; } catch {}
-      if (attempt >= 100 || vite.exitCode !== null) throw Error('Vite did not start');
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    });
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 820 },
-      permissions: ['clipboard-read', 'clipboard-write'],
-    });
-    const page = await context.newPage();
+  await withVitePage(async ({ page, baseUrl }) => {
     const pageErrors = [];
     page.on('pageerror', (err) => pageErrors.push(err));
 
@@ -557,8 +530,10 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Frontmatter Live YAML Playwright checks passed');
-  } finally {
-    if (browser) await browser.close();
-    vite.kill();
-  }
-})();
+  }, {
+    contextOptions: {
+      viewport: { width: 1280, height: 820 },
+      permissions: ['clipboard-read', 'clipboard-write'],
+    },
+  });
+})().catch((error) => { console.error(error); process.exit(1); });

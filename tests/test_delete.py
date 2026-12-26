@@ -134,7 +134,7 @@ class DeleteEntryTests(unittest.TestCase):
         self.bridge.set_new_items_folder(self.workspace_id, "inbox")
         self.bridge.set_deletion_mode(self.workspace_id, "permanent")
 
-        with mock.patch("backend.app.bridge.save_workspace_settings", side_effect=OSError("disk full")):
+        with mock.patch("backend.services.workspace_ops.save_workspace_settings", side_effect=OSError("disk full")):
             result = self.bridge.delete_entry(self.workspace_id, "inbox", "permanent")
 
         self.assertFalse(folder.exists())

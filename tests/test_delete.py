@@ -20,7 +20,11 @@ class DeleteEntryTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "ws"
         self.root.mkdir()
-        self.bridge = Bridge()
+        app_data = Path(self._tmp.name) / "app"
+        self.bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
         snap = self.bridge.open_workspace(str(self.root))
         self.workspace_id = snap["workspace_id"]
 

@@ -30,6 +30,15 @@ from backend.services.media import MediaServer
 
 
 class NoteTests(unittest.TestCase):
+    def _make_bridge(self) -> Bridge:
+        app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
+        self.addCleanup(bridge._close)
+        return bridge
+
     def test_markdown_extension_as_filename_is_supported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -84,8 +93,7 @@ class NoteTests(unittest.TestCase):
     def test_media_server_uses_active_workspace_and_serves_images(self) -> None:
         image = self.root / "image.png"
         image.write_bytes(b"image bytes")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         server = MediaServer(bridge._resolve_media)
         self.addCleanup(server.close)
@@ -110,8 +118,7 @@ class NoteTests(unittest.TestCase):
         image_dir = self.root / "görseller"
         image_dir.mkdir()
         (image_dir / "bir resim.png").write_bytes(b"image")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         server = MediaServer(bridge._resolve_media)
         self.addCleanup(server.close)
@@ -172,8 +179,7 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [self.path])
 
     def test_bridge_rejects_stale_workspace(self) -> None:
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         first = bridge.open_workspace(str(self.root))["workspace_id"]
         self.assertEqual(bridge.read_note(first, "note.md")["content"], "first\r\n")
         second = bridge.open_workspace(str(self.root))["workspace_id"]
@@ -184,8 +190,7 @@ class NoteTests(unittest.TestCase):
     def test_local_file_opens_only_from_active_workspace(self) -> None:
         document = self.root / "guide.pdf"
         document.write_bytes(b"pdf")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         with patch("backend.app.bridge.os.startfile", create=True) as open_file:
             with patch("backend.app.bridge.sys.platform", "win32"):
@@ -201,8 +206,7 @@ class NoteTests(unittest.TestCase):
     def test_blocked_file_is_not_opened_and_can_be_revealed(self) -> None:
         script = self.root / "run.EXE"
         script.write_bytes(b"")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         settings = self.root / "app-settings.json"
         with patch("backend.app.bridge.SETTINGS_PATH", settings):
@@ -231,8 +235,7 @@ class NoteTests(unittest.TestCase):
             def destroy(self) -> None:
                 pass
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         window = TestWindow()
         bridge._attach_window(window)
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
@@ -255,8 +258,7 @@ class NoteTests(unittest.TestCase):
 
         other_path = self.root / "other.md"
         other_path.write_text("other", encoding="utf-8")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         window = TestWindow()
         bridge._attach_window(window)
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
@@ -278,8 +280,7 @@ class NoteTests(unittest.TestCase):
             self.assertFalse(bridge._note_pending)
 
     def test_open_note_registration_validates_before_replacing(self) -> None:
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         bridge.set_open_notes(workspace, ["note.md"])
 
@@ -406,8 +407,7 @@ class NoteTests(unittest.TestCase):
 
         self.assertEqual(list_markdown_notes(self.root), ["note.md"])
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         window = TestWindow()
         bridge._attach_window(window)
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]

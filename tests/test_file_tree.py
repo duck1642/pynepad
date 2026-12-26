@@ -58,10 +58,16 @@ class SortOptionsTests(unittest.TestCase):
     def test_bridge_sorts_without_an_open_note(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        bridge = Bridge()
+        workspace_root = Path(temporary.name) / "workspace"
+        workspace_root.mkdir()
+        app_data = Path(temporary.name) / "app-data"
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
         # Close the watcher before deleting the directory it watches.
         self.addCleanup(bridge._close)
-        workspace_id = bridge.open_workspace(temporary.name)["workspace_id"]
+        workspace_id = bridge.open_workspace(str(workspace_root))["workspace_id"]
         for mode in ("alphabetic", "alphabetic_desc", "modified", "modified_asc", "created", "created_asc"):
             with self.subTest(mode=mode):
                 self.assertEqual(bridge.set_tree_sort(workspace_id, mode)["workspace_id"], workspace_id)
@@ -473,7 +479,11 @@ class FileTreeTests(unittest.TestCase):
             self.tree.set_visible("../outside", True)
 
     def test_create_note_and_folder_without_overwriting(self) -> None:
-        bridge = Bridge()
+        app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
         self.addCleanup(bridge._close)
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         self.assertEqual(bridge.create_directory(workspace, "", "Notes"), "Notes")
@@ -490,7 +500,11 @@ class FileTreeTests(unittest.TestCase):
             bridge.create_note("old", "", "stale")
 
     def test_plan_link_targets_checks_workspace_without_changing_files(self) -> None:
-        bridge = Bridge()
+        app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
         self.addCleanup(bridge._close)
         workspace = bridge.open_workspace(str(self.root))["workspace_id"]
         note = self.root / "note.md"
@@ -690,7 +704,11 @@ class FileTreeTests(unittest.TestCase):
             )
 
     def test_bridge_rejects_previous_workspace(self) -> None:
-        bridge = Bridge()
+        app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
         self.addCleanup(bridge._close)
         first = bridge.open_workspace(str(self.root))["workspace_id"]
         other = self.root / "other"

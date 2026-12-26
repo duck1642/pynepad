@@ -16,13 +16,21 @@ from backend.app.workspace import (
 
 
 class WorkspaceSettingsTests(unittest.TestCase):
+    def _make_bridge(self) -> Bridge:
+        app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bridge = Bridge(
+            index_directory=app_data / "indexes",
+            recovery_directory=app_data,
+        )
+        self.addCleanup(bridge._close)
+        return bridge
+
     def test_new_items_folder_and_recursive_search(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
         (root / "nested").mkdir()
         (root / "nested" / "Example.md").write_text("test", encoding="utf-8")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace_id = bridge.open_workspace(str(root))["workspace_id"]
         self.addCleanup(lambda: bridge.close_workspace(workspace_id))
         bridge.set_new_items_folder(workspace_id, "nested")
@@ -36,8 +44,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
     def test_default_markdown_note_mode_can_be_changed_per_workspace(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         workspace_id = bridge.open_workspace(str(root))["workspace_id"]
         self.addCleanup(lambda: bridge.close_workspace(workspace_id))
 
@@ -117,8 +124,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         settings["attachment_folder"] = "assets"
         save_workspace_settings(root, settings)
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         snapshot = bridge.open_workspace(str(root))
         self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
 
@@ -142,8 +148,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         create_workspace_settings(root)
         original = (root / ".pynepad" / "settings.json").read_text(encoding="utf-8")
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         snapshot = bridge.open_workspace(str(root))
         self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
 
@@ -163,8 +168,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         create_workspace_settings(root)
         path = root / ".pynepad" / "settings.json"
         original = path.read_text(encoding="utf-8")
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         snapshot = bridge.open_workspace(str(root))
         self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
 
@@ -206,8 +210,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         assert isinstance(loaded_appearance, dict)
         self.assertEqual(loaded_appearance["font_weights"], {"ui": 400, "body": 400, "monospace": 400})
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         snapshot = bridge.open_workspace(str(root))
         self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
         bridge.set_workspace_appearance(
@@ -275,8 +278,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
             },
         )
 
-        bridge = Bridge()
-        self.addCleanup(bridge._close)
+        bridge = self._make_bridge()
         snapshot = bridge.open_workspace(str(root))
         self.addCleanup(lambda: bridge.close_workspace(snapshot["workspace_id"]))
         bridge.set_workspace_appearance(

@@ -25,7 +25,7 @@ def _draft_process(root: Path, data: Path, pipe: Connection) -> None:
     from backend.app.bridge import Bridge
 
     with patch("backend.app.bridge.SETTINGS_PATH", data / "settings.json"):
-        bridge = Bridge(recovery_directory=data)
+        bridge = Bridge(index_directory=data / "indexes", recovery_directory=data)
         try:
             workspace = bridge.open_workspace(str(root))["workspace_id"]
             pipe.send(True)
@@ -433,7 +433,10 @@ class RecoveryStorageTests(unittest.TestCase):
         (self.workspace / "bin.txt").write_bytes(b"abc\x00def")
         (self.workspace / "huge.txt").write_bytes(b"x" * (TEXT_FILE_MAX_BYTES + 1))
         (self.workspace / "folder").mkdir()
-        bridge = Bridge(recovery_directory=self.data_dir)
+        bridge = Bridge(
+            index_directory=self.data_dir / "indexes",
+            recovery_directory=self.data_dir,
+        )
         ws_id = ""
         try:
             snap = bridge.open_workspace(str(self.workspace))

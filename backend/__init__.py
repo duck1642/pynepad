@@ -1,1 +1,1 @@
-"""Python backend package for the acornwiki desktop application."""
+"""Python backend package for the pynepad desktop application."""

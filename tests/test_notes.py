@@ -160,7 +160,7 @@ class NoteTests(unittest.TestCase):
         with self.assertRaises(NoteConflictError):
             save_note(self.root, "note.md", "local\r\n", version)
         self.assertEqual(self.path.read_bytes(), same_size_external)
-        leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".acornwiki-")]
+        leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".pynepad-")]
         self.assertEqual(leftovers, [])
 
     def test_replace_failure_leaves_original_and_cleans_temporary_file(self) -> None:
@@ -477,7 +477,7 @@ class NoteTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 save_text_file(self.root, "readonly.txt", "changed", version)
             self.assertEqual(readonly.read_bytes(), b"original")
-            leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".acornwiki-")]
+            leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".pynepad-")]
             self.assertEqual(leftovers, [])
 
     def test_save_conflict_streams_large_disk_file_without_overwriting(self) -> None:

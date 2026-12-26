@@ -1,6 +1,6 @@
 # Keep direct runtime dependencies aligned with requirements.txt.
 [project]
-name = "acornwiki"
+name = "pynepad"
 version = "0.1.0"
 description = "A modular personal knowledge workspace."
 readme = "README.md"

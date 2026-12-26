@@ -19,7 +19,7 @@
   border-radius: var(--radius-panel);
   background: var(--bg-app);
   box-shadow: var(--shadow-pop);
-  animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .settings-modal-close {
   position: absolute;
@@ -563,7 +563,7 @@
 
 .setting-connection-status { margin-top: 2px; font-size: 0.8214rem; }
 
-/* AcornWiki pill switch */
+/* pynepad pill switch */
 .setting-switch {
   position: relative;
   width: 34px;

@@ -7,7 +7,7 @@
   --dur-slow: 200ms;
 }
 
-@keyframes acorn-pop-in {
+@keyframes pyne-pop-in {
   from {
     opacity: 0;
     transform: translateY(-4px) scale(0.985);
@@ -18,7 +18,7 @@
   }
 }
 
-@keyframes acorn-toast-in {
+@keyframes pyne-toast-in {
   from {
     opacity: 0;
     transform: translateY(6px);

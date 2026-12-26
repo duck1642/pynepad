@@ -1,5 +1,5 @@
 [package]
-name = "acornwiki-markdown-links"
+name = "pynepad-markdown-links"
 version = "0.1.0"
 edition = "2021"
 

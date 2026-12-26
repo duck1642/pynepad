@@ -32,8 +32,8 @@ MEDIA_TYPES = {**IMAGE_TYPES, **AUDIO_TYPES, **VIDEO_TYPES}
 
 
 EXPOSED_FILE_HEADERS = (
-    "X-Acorn-Ok, X-Acorn-Version, X-Acorn-Bom, "
-    "X-Acorn-Reason, X-Acorn-Size-Bytes, X-Acorn-Max-Bytes"
+    "X-Pyne-Ok, X-Pyne-Version, X-Pyne-Bom, "
+    "X-Pyne-Reason, X-Pyne-Size-Bytes, X-Pyne-Max-Bytes"
 )
 
 
@@ -138,10 +138,10 @@ class MediaServer:
                     if result.get("ok") is False:
                         self.send_response(200)
                         self._send_file_headers(0)
-                        self.send_header("X-Acorn-Ok", "0")
-                        self.send_header("X-Acorn-Reason", str(result.get("reason", "")))
-                        self.send_header("X-Acorn-Size-Bytes", str(result.get("size_bytes", 0)))
-                        self.send_header("X-Acorn-Max-Bytes", str(result.get("max_bytes", 0)))
+                        self.send_header("X-Pyne-Ok", "0")
+                        self.send_header("X-Pyne-Reason", str(result.get("reason", "")))
+                        self.send_header("X-Pyne-Size-Bytes", str(result.get("size_bytes", 0)))
+                        self.send_header("X-Pyne-Max-Bytes", str(result.get("max_bytes", 0)))
                         self.end_headers()
                         return
                     body = str(result["content"]).encode("utf-8")
@@ -154,10 +154,10 @@ class MediaServer:
                     )
                     self.send_response(200)
                     self._send_file_headers(len(body))
-                    self.send_header("X-Acorn-Ok", "1")
-                    self.send_header("X-Acorn-Version", str(result["version"]))
-                    self.send_header("X-Acorn-Bom", "1" if has_bom else "0")
-                    self.send_header("X-Acorn-Size-Bytes", str(disk_size))
+                    self.send_header("X-Pyne-Ok", "1")
+                    self.send_header("X-Pyne-Version", str(result["version"]))
+                    self.send_header("X-Pyne-Bom", "1" if has_bom else "0")
+                    self.send_header("X-Pyne-Size-Bytes", str(disk_size))
                     self.end_headers()
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

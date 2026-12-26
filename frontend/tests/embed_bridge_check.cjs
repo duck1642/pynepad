@@ -37,7 +37,7 @@ async function stopChild(child) {
 }
 
 (async () => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acornwiki-embed-bridge-'));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pynepad-embed-bridge-'));
   const workspace = path.join(tempRoot, 'workspace');
   const dataDirectory = path.join(tempRoot, 'app-data');
   fs.mkdirSync(path.join(workspace, 'notes', 'deeper'), { recursive: true });

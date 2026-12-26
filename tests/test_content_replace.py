@@ -15,7 +15,7 @@ class ContentReplaceTests(unittest.TestCase):
         self._temp = tempfile.TemporaryDirectory()
         self.root = Path(self._temp.name)
         (self.root / "docs").mkdir()
-        (self.root / ".acornwiki").mkdir()
+        (self.root / ".pynepad").mkdir()
 
     def tearDown(self) -> None:
         self._temp.cleanup()
@@ -201,9 +201,9 @@ class ContentReplaceTests(unittest.TestCase):
         self.assertEqual(second.read_text(encoding="utf-8"), "new\n")
 
     def test_ignore_rules_and_internal_directory_excluded(self) -> None:
-        (self.root / ".acornwikiignore").write_text("secret.md\n", encoding="utf-8")
+        (self.root / ".pynepadignore").write_text("secret.md\n", encoding="utf-8")
         (self.root / "secret.md").write_text("token\n", encoding="utf-8")
-        (self.root / ".acornwiki" / "settings.json").write_text('{"k": "token"}\n', encoding="utf-8")
+        (self.root / ".pynepad" / "settings.json").write_text('{"k": "token"}\n', encoding="utf-8")
         (self.root / "visible.md").write_text("token\n", encoding="utf-8")
 
         ignore = WorkspaceIgnore(self.root)

@@ -150,7 +150,7 @@ def search_content(
 ) -> SearchResponse:
     """Search literal text in the workspace and optional unsaved editor snapshots.
 
-    Disk candidates are walked once, using Acornwiki's ignore service, and sent
+    Disk candidates are walked once, using pynepad's ignore service, and sent
     to ripgrep in command-line-sized batches. Snapshot content uses the same
     ripgrep process and matching flags through standard input. The result cap
     bounds the number of returned lines; cancellation is checked during the

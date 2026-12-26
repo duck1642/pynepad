@@ -330,7 +330,7 @@
       {/if}
       {#if session.conflict}
         <div role="alert" class="note-conflict">
-          <span>{session.message || (session.missing ? 'The file is missing or cannot be read.' : 'The file changed outside acornwiki.')}</span>
+          <span>{session.message || (session.missing ? 'The file is missing or cannot be read.' : 'The file changed outside pynepad.')}</span>
           {#if !session.missing}
             <button disabled={session.saving || freezeEditors || session.prompt} onclick={() => session.loadDisk()}>Load disk version</button>
             {#if session.dirty}<button disabled={session.saving || freezeEditors || session.prompt} onclick={() => { if (window.confirm('Replace the disk version with the editor content?')) void session.save(session.diskVersion) }}>Overwrite with editor version</button>{/if}

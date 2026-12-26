@@ -103,15 +103,15 @@ class ContentSearchTests(unittest.TestCase):
         self.assertEqual(bool(disk_case["results"]), bool(snapshot_case["results"]))
 
     def test_visibility_external_types_and_filters(self) -> None:
-        (self.root / ".acornwikiignore").write_text("private/\n", encoding="utf-8")
+        (self.root / ".pynepadignore").write_text("private/\n", encoding="utf-8")
         (self.root / "visible.py").write_text("needle\n", encoding="utf-8")
         (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
         (self.root / "private").mkdir()
         (self.root / "private" / "hidden.md").write_text("needle\n", encoding="utf-8")
         (self.root / ".git").mkdir()
         (self.root / ".git" / "hidden.md").write_text("needle\n", encoding="utf-8")
-        (self.root / ".acornwiki").mkdir()
-        (self.root / ".acornwiki" / "hidden.md").write_text(
+        (self.root / ".pynepad").mkdir()
+        (self.root / ".pynepad" / "hidden.md").write_text(
             "needle\n", encoding="utf-8"
         )
         (self.root / "image.png").write_text("needle\n", encoding="utf-8")

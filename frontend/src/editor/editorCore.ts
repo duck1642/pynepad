@@ -46,7 +46,7 @@ export function createFoldMarker(open: boolean): HTMLElement {
   return wrapper
 }
 
-export const acornHighlightStyle = HighlightStyle.define([
+export const pyneHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, color: 'var(--ink)', fontWeight: '700', fontSize: '1.58em', lineHeight: '1.35' },
   { tag: tags.heading2, color: 'var(--ink)', fontWeight: '700', fontSize: '1.3em', lineHeight: '1.4' },
   { tag: tags.heading3, color: 'var(--ink)', fontWeight: '650', fontSize: '1.14em', lineHeight: '1.45' },
@@ -71,7 +71,7 @@ export const acornHighlightStyle = HighlightStyle.define([
   { tag: [tags.invalid], color: 'var(--error)' },
 ])
 
-export const acornEditorTheme = EditorView.theme({
+export const pyneEditorTheme = EditorView.theme({
   '&': {
     color: 'var(--ink)',
     backgroundColor: 'transparent',
@@ -517,8 +517,8 @@ export function createBaseEditorExtensions(
     highlightSelectionMatches(),
     ...(showFoldGutter ? [foldGutter({ markerDOM: createFoldMarker })] : []),
     search({ top: true }),
-    syntaxHighlighting(acornHighlightStyle),
-    acornEditorTheme,
+    syntaxHighlighting(pyneHighlightStyle),
+    pyneEditorTheme,
     typographySyncExtension(),
     preserveSelectionOnFocus(),
     keymap.of([

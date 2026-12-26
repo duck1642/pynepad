@@ -60,7 +60,7 @@ class WorkspaceTemplateTests(unittest.TestCase):
 
     def test_legacy_workspace_settings_receive_template_defaults(self) -> None:
         create_workspace_settings(self.workspace)
-        settings_path = self.workspace / ".acornwiki" / "settings.json"
+        settings_path = self.workspace / ".pynepad" / "settings.json"
         legacy = json.loads(settings_path.read_text(encoding="utf-8"))
         for key in ("templates_folder", "template_date_format", "template_time_format"):
             legacy.pop(key)

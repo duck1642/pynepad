@@ -273,7 +273,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByLabel('Previous workspace path').fill('other');
     assert.equal(await previous.count(), 0);
     await page.getByText('Review previous location', { exact: true }).click();
-    if (process.env.ACORN_PREVIOUS_ONLY) {
+    if (process.env.PYNE_PREVIOUS_ONLY) {
       assert.deepEqual(pageErrors, []);
       console.log('headless previous location checks passed');
       return;

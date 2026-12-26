@@ -388,7 +388,7 @@ class FileTree:
         parts = relative.split("/")
         for part in parts:
             self._validate_name(part)
-        if parts[0].casefold() == ".acornwiki":
+        if parts[0].casefold() == ".pynepad":
             raise ValueError("Workspace settings folder cannot be deleted")
 
         current = self.root

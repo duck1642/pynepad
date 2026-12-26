@@ -474,10 +474,10 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           return
         }
 
-        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough' || name === 'AcornHighlight') {
+        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough' || name === 'PyneHighlight') {
           const active = isCursorInRange(state, from, to)
-          const markName = name === 'AcornHighlight' ? 'AcornHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
-          if (name === 'AcornHighlight') {
+          const markName = name === 'PyneHighlight' ? 'PyneHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
+          if (name === 'PyneHighlight') {
             const colorMap = buildHighlightColorMap(options.getHighlightColors?.() ?? DEFAULT_HIGHLIGHT_COLORS)
             const body = state.sliceDoc(from + 2, to - 2)
             const parsed = parseHighlightBody(body, colorMap)

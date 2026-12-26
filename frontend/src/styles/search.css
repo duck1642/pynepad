@@ -77,7 +77,7 @@
   background: var(--bg-sidebar);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 
 .cmd-search-header {

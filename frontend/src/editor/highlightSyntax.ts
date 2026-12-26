@@ -15,7 +15,7 @@ export const DEFAULT_HIGHLIGHT_COLORS: HighlightColor[] = [
 
 const HIGHLIGHT_NAME_PREFIX_RE = /^([a-z0-9_-]{1,32}):([\s\S]*)$/i
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
-const highlightDelimiter = { resolve: 'AcornHighlight', mark: 'AcornHighlightMark' }
+const highlightDelimiter = { resolve: 'PyneHighlight', mark: 'PyneHighlightMark' }
 
 export function buildHighlightColorMap(colors: HighlightColor[]): Map<string, string> {
   const map = new Map<string, string>()
@@ -49,9 +49,9 @@ export function parseHighlightBody(
 
 /** Parse == delimiters as inline Markdown, so code and escapes retain precedence. */
 export const highlightMarkdown: MarkdownConfig = {
-  defineNodes: ['AcornHighlight', 'AcornHighlightMark'],
+  defineNodes: ['PyneHighlight', 'PyneHighlightMark'],
   parseInline: [{
-    name: 'AcornHighlight',
+    name: 'PyneHighlight',
     after: 'Emphasis',
     parse(cx, next, pos) {
       if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos - 1) === 61 || cx.char(pos + 2) === 61) return -1
@@ -106,7 +106,7 @@ function findHighlightClose(src: string): number {
 export function createHighlightMarked(getColors: () => HighlightColor[]): MarkedExtension {
   return {
     extensions: [{
-      name: 'acornHighlight',
+      name: 'pyneHighlight',
       level: 'inline',
       start(src) { return src.indexOf('==') },
       tokenizer(src) {
@@ -122,7 +122,7 @@ export function createHighlightMarked(getColors: () => HighlightColor[]): Marked
         const parsed = parseHighlightBody(src.slice(2, closeAt), colorMap)
         if (!parsed) return undefined
         return {
-          type: 'acornHighlight',
+          type: 'pyneHighlight',
           raw: src.slice(0, closeAt + 2),
           text: parsed.text,
           hex: parsed.hex,

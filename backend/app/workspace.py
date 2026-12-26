@@ -79,7 +79,7 @@ def default_workspace_settings() -> dict[str, object]:
         "trash_bin_folder": None,
         "automatic_link_update": True,
         "link_update_scope": "skip_hidden",
-        # Retired exclusion settings. Workspace hiding will use .acornwikiignore.
+        # Retired exclusion settings. Workspace hiding will use .pynepadignore.
         # "separate_excluded_from_index": True,
         # "excluded_files": None,
         # "excluded_folders": None,
@@ -147,7 +147,7 @@ def workspace_settings_path(workspace_root: Path) -> Path:
         raise FileNotFoundError(f"Workspace does not exist: {root}")
     if not root.is_dir():
         raise NotADirectoryError(f"Workspace is not a directory: {root}")
-    settings_file = root / ".acornwiki" / "settings.json"
+    settings_file = root / ".pynepad" / "settings.json"
     if not settings_file.resolve().is_relative_to(root):
         raise ValueError("Workspace settings must stay inside the workspace")
     return settings_file

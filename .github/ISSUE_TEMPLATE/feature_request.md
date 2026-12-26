@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an improvement for acornwiki
+about: Suggest an improvement for pynepad
 title: "[Feature] "
 labels: ""
 assignees: ""

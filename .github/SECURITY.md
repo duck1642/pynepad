@@ -1,6 +1,6 @@
 # Security Policy
 
-acornwiki is a local Windows desktop application under active development. Reports about the code and project setup are welcome.
+pynepad is a local Windows desktop application under active development. Reports about the code and project setup are welcome.
 
 ## Reporting a Vulnerability
 

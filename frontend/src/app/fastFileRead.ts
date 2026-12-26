@@ -27,9 +27,9 @@ export async function readNoteFast(
   if (fileReadUrl) {
     try {
       const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, notePath, 'note'), { cache: 'no-store' })
-      if (resp.ok && resp.headers.get('X-Acorn-Ok') === '1') {
-        const version = resp.headers.get('X-Acorn-Version') ?? ''
-        const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
+      if (resp.ok && resp.headers.get('X-Pyne-Ok') === '1') {
+        const version = resp.headers.get('X-Pyne-Version') ?? ''
+        const hasBom = resp.headers.get('X-Pyne-Bom') === '1'
         if (version) {
           const content = await decodeResponseText(resp)
           return { path: notePath, content, version, has_bom: hasBom }
@@ -52,18 +52,18 @@ export async function readTextFileResultFast(
     try {
       const resp = await fetch(buildFileUrl(fileReadUrl, workspaceId, filePath, 'text'), { cache: 'no-store' })
       if (resp.ok) {
-        const okHeader = resp.headers.get('X-Acorn-Ok')
+        const okHeader = resp.headers.get('X-Pyne-Ok')
         if (okHeader === '0') {
-          const reason = resp.headers.get('X-Acorn-Reason')
-          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Size-Bytes'))
-          const maxBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Max-Bytes'))
+          const reason = resp.headers.get('X-Pyne-Reason')
+          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Pyne-Size-Bytes'))
+          const maxBytes = parseNonNegativeInt(resp.headers.get('X-Pyne-Max-Bytes'))
           if (reason === 'too_large' || reason === 'binary' || reason === 'unsupported_encoding') {
             return { ok: false, path: filePath, reason, size_bytes: sizeBytes, max_bytes: maxBytes }
           }
         } else if (okHeader === '1') {
-          const version = resp.headers.get('X-Acorn-Version') ?? ''
-          const hasBom = resp.headers.get('X-Acorn-Bom') === '1'
-          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Acorn-Size-Bytes'))
+          const version = resp.headers.get('X-Pyne-Version') ?? ''
+          const hasBom = resp.headers.get('X-Pyne-Bom') === '1'
+          const sizeBytes = parseNonNegativeInt(resp.headers.get('X-Pyne-Size-Bytes'))
           if (version) {
             const content = await decodeResponseText(resp)
             return { ok: true, path: filePath, content, version, has_bom: hasBom, size_bytes: sizeBytes }

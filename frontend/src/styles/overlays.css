@@ -13,7 +13,7 @@
   border-radius: var(--radius-control);
   background: var(--bg-sidebar);
   box-shadow: var(--shadow-pop);
-  animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .popup-menu strong { display: block; padding: 6px; color: var(--ink-muted); font-size: 0.7857rem; }
 .popup-menu-item {
@@ -37,7 +37,7 @@
 .popup-menu-mark { flex: 0 0 16px; display: inline-flex; align-items: center; justify-content: center; margin-left: auto; color: var(--accent); }
 .popup-menu-shortcut { flex: 0 0 auto; margin-left: auto; padding-left: 14px; color: var(--ink-faint); font-family: var(--font-mono); font-size: 0.7143rem; white-space: nowrap; }
 .popup-menu-divider { margin: 4px -5px; border-top: 1px solid var(--border); }
-.context-menu { position: fixed; min-width: 184px; z-index: 60; animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel); }
+.context-menu { position: fixed; min-width: 184px; z-index: 60; animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel); }
 .context-menu .popup-menu-item { border-radius: var(--radius-row); gap: 8px; padding: 6px 8px; }
 .context-menu .popup-menu-item:hover:not(:disabled),
 .context-menu .popup-menu-item:focus-visible { outline: none; background: var(--bg-hover); color: var(--ink); }
@@ -85,7 +85,7 @@
   background: var(--bg-sidebar);
   box-shadow: var(--shadow-pop);
   font-family: var(--font-ui);
-  animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .cm-lp-table-menu-item {
   display: flex;
@@ -128,7 +128,7 @@
   color: var(--ink-muted);
   font-size: 0.8214rem;
   line-height: 1.4;
-  animation: acorn-toast-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-toast-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .workspace-message.warning { border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--ink); }
 .workspace-message.error { border: 1px solid color-mix(in srgb, var(--error) 42%, var(--bg-paper)); background: color-mix(in srgb, var(--error) 12%, var(--bg-paper)); color: var(--ink); }
@@ -146,7 +146,7 @@
   box-shadow: var(--shadow-sheet);
   color: var(--ink);
   font-size: 0.8214rem;
-  animation: acorn-toast-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-toast-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .workspace-notice-actions {
   display: inline-flex;
@@ -186,7 +186,7 @@
   border-radius: var(--radius-panel);
   background: var(--bg-sidebar);
   box-shadow: var(--shadow-pop);
-  animation: acorn-pop-in var(--dur-med) var(--ease-emphasized-decel);
+  animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .input-prompt-form {
   display: flex;

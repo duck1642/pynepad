@@ -313,7 +313,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('button', { name: 'Open Settings' }).click();
     await page.locator('.settings-modal[role="dialog"]').waitFor();
     await page.getByRole('tab', { name: 'Application' }).click();
-    await page.getByText('Plain UTF-8 text files can still be edited safely inside acornwiki.').waitFor();
+    await page.getByText('Plain UTF-8 text files can still be edited safely inside pynepad.').waitFor();
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
     await page.locator('.settings-modal').waitFor({ state: 'detached' });
 

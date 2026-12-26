@@ -66,7 +66,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
         create_workspace_settings(root)
-        path = root / ".acornwiki" / "settings.json"
+        path = root / ".pynepad" / "settings.json"
         retired = {
             "separate_excluded_from_index": True,
             "excluded_files": ["draft.md"],
@@ -140,7 +140,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
         create_workspace_settings(root)
-        original = (root / ".acornwiki" / "settings.json").read_text(encoding="utf-8")
+        original = (root / ".pynepad" / "settings.json").read_text(encoding="utf-8")
 
         bridge = Bridge()
         self.addCleanup(bridge._close)
@@ -153,7 +153,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            (root / ".acornwiki" / "settings.json").read_text(encoding="utf-8"),
+            (root / ".pynepad" / "settings.json").read_text(encoding="utf-8"),
             original,
         )
 
@@ -161,7 +161,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
         create_workspace_settings(root)
-        path = root / ".acornwiki" / "settings.json"
+        path = root / ".pynepad" / "settings.json"
         original = path.read_text(encoding="utf-8")
         bridge = Bridge()
         self.addCleanup(bridge._close)
@@ -184,7 +184,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         appearance["future_field"] = True
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
-        path = root / ".acornwiki" / "settings.json"
+        path = root / ".pynepad" / "settings.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(settings), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "appearance contains"):
@@ -197,7 +197,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         appearance = legacy["appearance"]
         assert isinstance(appearance, dict)
         del appearance["font_weights"]
-        path = root / ".acornwiki" / "settings.json"
+        path = root / ".pynepad" / "settings.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(legacy), encoding="utf-8")
 
@@ -237,7 +237,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
             },
         )
         del appearance["markdown"]
-        path = root / ".acornwiki" / "settings.json"
+        path = root / ".pynepad" / "settings.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(legacy), encoding="utf-8")
 

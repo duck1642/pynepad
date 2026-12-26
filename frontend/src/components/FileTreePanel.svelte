@@ -96,7 +96,7 @@
   const overscan = 8
   const refreshIndicatorDelay = 400
   const hoverExpandDelay = 550
-  const TREE_DRAG_MIME = 'application/x-acornwiki-tree-entry'
+  const TREE_DRAG_MIME = 'application/x-pynepad-tree-entry'
 
   let sortMenuOpen = $state(false)
   let scrollTop = $state(0)

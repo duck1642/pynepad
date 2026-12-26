@@ -8,7 +8,7 @@ import { findTabPane, type PaneId, type SplitLayoutState } from './splitLayout'
 export function isProtectedPath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
   if (!normalized || normalized === '.') return true
-  return normalized.split('/')[0].toLowerCase() === '.acornwiki'
+  return normalized.split('/')[0].toLowerCase() === '.pynepad'
 }
 
 export type ContextMenuBuilderDeps = {

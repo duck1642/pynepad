@@ -7,7 +7,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-SETTINGS_PATH: Path = Path.home() / "acornwiki" / "settings.json"
+SETTINGS_PATH: Path = Path.home() / "pynepad" / "settings.json"
 ZOOM_MIN = 80
 ZOOM_MAX = 200
 ZOOM_STEP = 10

@@ -28,7 +28,7 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         self.addCleanup(self.bridge._close)
 
     def test_name_search_and_move_plan_follow_hide_rules(self) -> None:
-        (self.root / ".acornwikiignore").write_text("archive/\n", encoding="utf-8")
+        (self.root / ".pynepadignore").write_text("archive/\n", encoding="utf-8")
         archive = self.root / "archive"
         archive.mkdir()
         (archive / "hidden-plan.md").write_text("[Link](../plan.md)", encoding="utf-8")
@@ -143,7 +143,7 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         (self.root / "target.md").touch()
         source = self.root / "source.md"
         source.write_text("[Target](target.md)", encoding="utf-8")
-        ignore = self.root / ".acornwikiignore"
+        ignore = self.root / ".pynepadignore"
         ignore.touch()
         with patch("backend.services.filesystem.Observer"):
             workspace = self.bridge.open_workspace(str(self.root))["workspace_id"]
@@ -185,7 +185,7 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
 
         (self.root / "source.md").write_text("[Target](target.md)", encoding="utf-8")
         self._wait_for_backlink_count(workspace, 1)
-        ignore_file = self.root / ".acornwikiignore"
+        ignore_file = self.root / ".pynepadignore"
         ignore_file.write_text("source.md\n", encoding="utf-8")
         self._wait_for_backlink_count(workspace, 0)
         ignore_file.unlink()

@@ -494,7 +494,7 @@ class WorkspaceIndex:
                 continue
             kept_directories: list[str] = []
             for name in directories:
-                if name.casefold() in (".git", ".acornwiki"):
+                if name.casefold() in (".git", ".pynepad"):
                     continue
                 child = directory / name
                 relative_child = child.relative_to(self.root).as_posix()

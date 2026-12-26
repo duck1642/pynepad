@@ -43,7 +43,7 @@ class WorkspaceOpsTests(unittest.TestCase):
                     is_current=lambda: True,
                 )
 
-        (self.root / ".acornwikiignore").write_text("hidden/\n", encoding="utf-8")
+        (self.root / ".pynepadignore").write_text("hidden/\n", encoding="utf-8")
         self.tree.ignore.invalidate()
         (self.root / "hidden").mkdir()
         (self.root / "hidden" / "item-secret.md").write_text("x", encoding="utf-8")

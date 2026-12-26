@@ -43,9 +43,9 @@ class WorkspaceIgnoreTests(unittest.TestCase):
 
     def write_rules(self, relative: str, content: str) -> None:
         path = (
-            self.root / relative / ".acornwikiignore"
+            self.root / relative / ".pynepadignore"
             if relative
-            else self.root / ".acornwikiignore"
+            else self.root / ".pynepadignore"
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -54,7 +54,7 @@ class WorkspaceIgnoreTests(unittest.TestCase):
     def test_git_ignore_patterns_and_parent_pruning(self) -> None:
         self.write_rules("", "# comment\n*.md\n!keep.md\narchive/\n")
         (self.root / "archive").mkdir()
-        (self.root / "archive" / ".acornwikiignore").write_text(
+        (self.root / "archive" / ".pynepadignore").write_text(
             "!public.md\n", encoding="utf-8"
         )
 
@@ -63,7 +63,7 @@ class WorkspaceIgnoreTests(unittest.TestCase):
         self.assertFalse(self.ignore.is_hidden("notes/keep.md"))
         self.assertTrue(self.ignore.is_hidden("archive", is_directory=True))
         self.assertTrue(self.ignore.is_hidden("archive/public.md"))
-        self.assertFalse(self.ignore.is_hidden(".acornwikiignore"))
+        self.assertFalse(self.ignore.is_hidden(".pynepadignore"))
         self.assertFalse(self.ignore.is_hidden(".gitignore"))
 
     def test_nested_rules_override_ancestors_and_are_directory_relative(self) -> None:
@@ -92,10 +92,10 @@ class WorkspaceIgnoreTests(unittest.TestCase):
 
     def test_reserved_directories_and_relative_path_validation(self) -> None:
         self.assertTrue(self.ignore.is_internal_path(".git/config"))
-        self.assertTrue(self.ignore.is_internal_path("nested/.acornwiki/state"))
+        self.assertTrue(self.ignore.is_internal_path("nested/.pynepad/state"))
         self.assertTrue(self.ignore.is_excluded(".git/config"))
         self.assertFalse(self.ignore.is_internal_path(".gitignore"))
-        self.assertFalse(self.ignore.is_internal_path(".acornwikiignore"))
+        self.assertFalse(self.ignore.is_internal_path(".pynepadignore"))
         self.assertFalse(self.ignore.is_hidden(""))
         for relative in ("../outside", "C:/outside", "/outside"):
             with self.subTest(relative=relative), self.assertRaises(ValueError):
@@ -104,7 +104,7 @@ class WorkspaceIgnoreTests(unittest.TestCase):
     def test_invalidate_reloads_cached_missing_rules(self) -> None:
         self.assertFalse(self.ignore.is_hidden("secret.md"))
         revision = self.ignore.revision
-        (self.root / ".acornwikiignore").write_text("secret.md\n", encoding="utf-8")
+        (self.root / ".pynepadignore").write_text("secret.md\n", encoding="utf-8")
 
         self.ignore.invalidate()
 
@@ -136,14 +136,14 @@ class FileTreeIgnoreTests(unittest.TestCase):
             root = Path(temporary)
             (root / "hidden").mkdir()
             (root / ".git").mkdir()
-            (root / ".acornwiki").mkdir()
+            (root / ".pynepad").mkdir()
             (root / "visible.md").touch()
-            (root / ".acornwikiignore").write_text("hidden/\n", encoding="utf-8")
+            (root / ".pynepadignore").write_text("hidden/\n", encoding="utf-8")
             ignore = WorkspaceIgnore(root)
 
             names = {item["name"] for item in scan_dir(root, ignore=ignore)}
 
-            self.assertEqual(names, {".acornwikiignore", "visible.md"})
+            self.assertEqual(names, {".pynepadignore", "visible.md"})
 
     def test_rule_file_watcher_invalidates_cached_tree_visibility(self) -> None:
         with ExitStack() as cleanup:
@@ -160,7 +160,7 @@ class FileTreeIgnoreTests(unittest.TestCase):
             )
             revision = tree.ignore.revision
 
-            (root / ".acornwikiignore").write_text("hidden.md\n", encoding="utf-8")
+            (root / ".pynepadignore").write_text("hidden.md\n", encoding="utf-8")
 
             wait_until(
                 lambda: (
@@ -178,7 +178,7 @@ class WatcherCallbackOrderTests(unittest.TestCase):
 
         with ExitStack() as cleanup:
             root = Path(cleanup.enter_context(tempfile.TemporaryDirectory())).resolve()
-            ignore_path = root / ".acornwikiignore"
+            ignore_path = root / ".pynepadignore"
             ignore_path.write_text("secret.md\n", encoding="utf-8")
             callback_revisions: list[int] = []
 
@@ -199,7 +199,7 @@ class WatcherCallbackOrderTests(unittest.TestCase):
             tree_reference.append(tree)
             cleanup.callback(tree.close)
             handler = ChangeHandler(tree)
-            handler.on_any_event(FileModifiedEvent(str(root / ".acornwikiignore")))
+            handler.on_any_event(FileModifiedEvent(str(root / ".pynepadignore")))
 
             self.assertEqual(callback_revisions, [tree.ignore.revision])
             self.assertGreater(tree.ignore.revision, 0)

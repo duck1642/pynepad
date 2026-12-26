@@ -292,7 +292,7 @@ def create_workspace_file_copy(
     temporary: str | None = None
     try:
         for _attempt in range(10):
-            candidate = target.parent / f".acornwiki-history-copy-{secrets.token_hex(8)}.tmp"
+            candidate = target.parent / f".pynepad-history-copy-{secrets.token_hex(8)}.tmp"
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
             try:
                 descriptor = os.open(candidate, flags, 0o666)
@@ -422,7 +422,7 @@ def _save_workspace_bytes(
         # A failed temporary write cannot truncate the existing file.
         try:
             with tempfile.NamedTemporaryFile(
-                dir=path.parent, prefix=".acornwiki-", delete=False
+                dir=path.parent, prefix=".pynepad-", delete=False
             ) as file:
                 temporary = file.name
                 file.write(data)

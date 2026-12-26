@@ -179,7 +179,7 @@ export function selectionToolbarExtension(
             from: replaceFrom,
             to: replaceTo,
             enter: (node) => {
-              if (node.name === 'AcornHighlight' && node.from < replaceTo && node.to > replaceFrom) {
+              if (node.name === 'PyneHighlight' && node.from < replaceTo && node.to > replaceFrom) {
                 overlapsHighlight = true
                 return false
               }

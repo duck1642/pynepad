@@ -1023,7 +1023,7 @@ class BridgeLocalHistoryTests(unittest.TestCase):
 
         self.assertEqual(replace_attempts, 6)
         self.assertEqual(path.read_bytes(), b"before")
-        self.assertEqual(list(path.parent.glob(".acornwiki-*")), [])
+        self.assertEqual(list(path.parent.glob(".pynepad-*")), [])
 
     @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
     def test_save_does_not_overwrite_external_change_after_retryable_replace_error(
@@ -1227,7 +1227,7 @@ class BridgeLocalHistoryTests(unittest.TestCase):
 
         self.assertEqual(target.read_bytes(), b"created concurrently")
         self.assertEqual(
-            list(self.root.glob(".acornwiki-history-copy-*.tmp")),
+            list(self.root.glob(".pynepad-history-copy-*.tmp")),
             [],
             "A failed atomic publish must remove its temporary file.",
         )
@@ -1261,7 +1261,7 @@ class BridgeLocalHistoryTests(unittest.TestCase):
                     )
                 self.assertFalse((self.root / "copy.txt").exists())
         self.assertEqual(
-            list(self.root.glob(".acornwiki-history-copy-*.tmp")),
+            list(self.root.glob(".pynepad-history-copy-*.tmp")),
             [],
         )
 

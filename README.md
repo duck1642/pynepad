@@ -1,10 +1,10 @@
-# acornwiki
+# pynepad
 
-`acornwiki` is a local Windows desktop workspace under active development for organizing Markdown notes and project files with linked pages and backlinks.
+`pynepad` is a local Windows desktop workspace under active development for organizing Markdown notes and project files with linked pages and backlinks.
 
 ## Current Features
 
-- Watched, virtualized file tree with `.acornwikiignore` rules and in-place file and folder management (create, rename, move with automatic Markdown link updates, delete).
+- Watched, virtualized file tree with `.pynepadignore` rules and in-place file and folder management (create, rename, move with automatic Markdown link updates, delete).
 - Markdown editor (CodeMirror 6 source mode + sanitized Marked read mode) and built-in text/code editor with external-change reload and conflict handling.
 - Two-pane split view, workspace session restore, and unsaved draft recovery.
 - Filename search and literal workspace content search via `ripgrep` (including unsaved editor buffers).
@@ -53,7 +53,7 @@ Pop-Location
 python scripts/package_windows.py
 ```
 
-The portable package is written to `tmp/windows-package/dist/acornwiki`. It includes the Rust extension and a checksum-verified ripgrep release.
+The portable package is written to `tmp/windows-package/dist/pynepad`. It includes the Rust extension and a checksum-verified ripgrep release.
 
 ## Testing and Contributing
 

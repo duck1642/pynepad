@@ -1,4 +1,4 @@
-"""Apply Acornwiki's layered, workspace-local ignore rules."""
+"""Apply pynepad's layered, workspace-local ignore rules."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pathlib import Path
 from pathspec.gitignore import GitIgnoreSpec
 from pathspec.patterns.gitignore import GitIgnorePatternError
 
-IGNORE_FILENAME = ".acornwikiignore"
-_ALWAYS_HIDDEN = frozenset({".git", ".acornwiki"})
+IGNORE_FILENAME = ".pynepadignore"
+_ALWAYS_HIDDEN = frozenset({".git", ".pynepad"})
 
 
 def _read_rules(path: Path) -> str:
@@ -67,7 +67,7 @@ def _compile_rules(content: str) -> GitIgnoreSpec:
 
 
 class WorkspaceIgnore:
-    """Resolve `.acornwikiignore` rules relative to a workspace root.
+    """Resolve `.pynepadignore` rules relative to a workspace root.
 
     Patterns use Git's ignore matcher. Each directory's rules are relative to
     that directory; deeper ignore files take precedence over ancestor files.
@@ -115,7 +115,7 @@ class WorkspaceIgnore:
 
     @staticmethod
     def is_ignore_file(path: Path) -> bool:
-        """Return whether a filesystem path names an Acornwiki ignore file."""
+        """Return whether a filesystem path names an pynepad ignore file."""
         return path.name.casefold() == IGNORE_FILENAME.casefold()
 
     @staticmethod

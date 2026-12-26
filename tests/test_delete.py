@@ -98,11 +98,11 @@ class DeleteEntryTests(unittest.TestCase):
 
     def test_protected_paths_cannot_be_deleted(self) -> None:
         self.bridge.set_deletion_mode(self.workspace_id, "permanent")
-        for bad in ("", ".", ".acornwiki", ".ACORNWIKI", ".acornwiki/settings.json", "../outside"):
+        for bad in ("", ".", ".pynepad", ".PYNEPAD", ".pynepad/settings.json", "../outside"):
             with self.subTest(path=bad):
                 with self.assertRaises(ValueError):
                     self.bridge.delete_entry(self.workspace_id, bad, "permanent")
-        self.assertTrue((self.root / ".acornwiki" / "settings.json").exists())
+        self.assertTrue((self.root / ".pynepad" / "settings.json").exists())
 
     def test_unsupported_custom_folder_mode_stops_delete(self) -> None:
         note = self.root / "note.md"

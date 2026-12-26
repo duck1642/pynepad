@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible problem in acornwiki
+about: Report a reproducible problem in pynepad
 title: "[Bug] "
 labels: ""
 assignees: ""
@@ -26,7 +26,7 @@ What happened instead? Include the exact error message when available.
 
 ## Environment
 
-- acornwiki version or commit:
+- pynepad version or commit:
 - Windows version:
 - Python version, if relevant:
 - Run mode: development / packaged:

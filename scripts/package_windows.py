@@ -85,7 +85,7 @@ def main() -> None:
             "--noconfirm",
             "--windowed",
             "--name",
-            "acornwiki",
+            "pynepad",
             "--distpath",
             str(output / "dist"),
             "--workpath",

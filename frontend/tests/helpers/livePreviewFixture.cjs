@@ -92,7 +92,7 @@ async function withLivePreviewPage(fn) {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          headers: { 'X-Pyne-Ok': '1', 'X-Pyne-Version': '1', 'X-Pyne-Bom': '0', 'X-Pyne-Size-Bytes': String(Buffer.byteLength(body)) },
           body,
         });
       } else if (filePath === 'notes.txt') {
@@ -100,28 +100,28 @@ async function withLivePreviewPage(fn) {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          headers: { 'X-Pyne-Ok': '1', 'X-Pyne-Version': '1', 'X-Pyne-Bom': '0', 'X-Pyne-Size-Bytes': String(Buffer.byteLength(body)) },
           body,
         });
       } else if (filePath === 'large.txt') {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(largeTextPreview)) },
+          headers: { 'X-Pyne-Ok': '1', 'X-Pyne-Version': '1', 'X-Pyne-Bom': '0', 'X-Pyne-Size-Bytes': String(Buffer.byteLength(largeTextPreview)) },
           body: largeTextPreview,
         });
       } else if (filePath === 'binary.txt') {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'binary', 'X-Acorn-Size-Bytes': '256', 'X-Acorn-Max-Bytes': '2097152' },
+          headers: { 'X-Pyne-Ok': '0', 'X-Pyne-Reason': 'binary', 'X-Pyne-Size-Bytes': '256', 'X-Pyne-Max-Bytes': '2097152' },
           body: '',
         });
       } else if (filePath === 'oversized.txt' || filePath === 'oversized.md') {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'too_large', 'X-Acorn-Size-Bytes': '2100000', 'X-Acorn-Max-Bytes': '2097152' },
+          headers: { 'X-Pyne-Ok': '0', 'X-Pyne-Reason': 'too_large', 'X-Pyne-Size-Bytes': '2100000', 'X-Pyne-Max-Bytes': '2097152' },
           body: '',
         });
       } else if (filePath === 'missing.py' && fixture.missingTextAvailable) {
@@ -130,7 +130,7 @@ async function withLivePreviewPage(fn) {
         await route.fulfill({
           status: 200,
           contentType: 'text/plain; charset=utf-8',
-          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '2', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          headers: { 'X-Pyne-Ok': '1', 'X-Pyne-Version': '2', 'X-Pyne-Bom': '0', 'X-Pyne-Size-Bytes': String(Buffer.byteLength(body)) },
           body,
         });
       } else if (filePath === 'missing.py') {

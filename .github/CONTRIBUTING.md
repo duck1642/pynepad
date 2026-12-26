@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions are welcome for focused bug fixes, documentation updates, and improvements that fit acornwiki's current direction.
+Contributions are welcome for focused bug fixes, documentation updates, and improvements that fit pynepad's current direction.
 
 ## Before You Start
 

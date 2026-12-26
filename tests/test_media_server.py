@@ -50,9 +50,9 @@ class ExistingMediaFileEndpointTests(unittest.TestCase):
         query = urlencode({"workspace": "ws", "path": "note.md", "kind": "note"})
         with urlopen(f"{self.server.file_url}?{query}") as response:
             self.assertEqual(response.status, 200)
-            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
-            self.assertEqual(response.headers["X-Acorn-Bom"], "0")
-            self.assertTrue(response.headers["X-Acorn-Version"])
+            self.assertEqual(response.headers["X-Pyne-Ok"], "1")
+            self.assertEqual(response.headers["X-Pyne-Bom"], "0")
+            self.assertTrue(response.headers["X-Pyne-Version"])
             self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(response.read().decode("utf-8"), "# Merhaba\r\nSatır 2\r\n")
@@ -77,15 +77,15 @@ class ExistingMediaFileEndpointTests(unittest.TestCase):
     def test_note_bom_size_header_includes_bom_bytes(self) -> None:
         query = urlencode({"workspace": "ws", "path": "bom.md", "kind": "note"})
         with urlopen(f"{self.server.file_url}?{query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
-            self.assertEqual(response.headers["X-Acorn-Size-Bytes"], "7")
+            self.assertEqual(response.headers["X-Pyne-Bom"], "1")
+            self.assertEqual(response.headers["X-Pyne-Size-Bytes"], "7")
             self.assertEqual(response.read(), b"# A\n")
 
     def test_reads_text_file_with_bom_header(self) -> None:
         query = urlencode({"workspace": "ws", "path": "bom.txt", "kind": "text"})
         with urlopen(f"{self.server.file_url}?{query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
-            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
+            self.assertEqual(response.headers["X-Pyne-Ok"], "1")
+            self.assertEqual(response.headers["X-Pyne-Bom"], "1")
             self.assertEqual(response.read().decode("utf-8"), "Satır 1\nSatır 2\n")
 
     def test_reports_binary_and_too_large_text_files(self) -> None:
@@ -93,8 +93,8 @@ class ExistingMediaFileEndpointTests(unittest.TestCase):
             with self.subTest(path=rel_path):
                 query = urlencode({"workspace": "ws", "path": rel_path, "kind": "text"})
                 with urlopen(f"{self.server.file_url}?{query}") as response:
-                    self.assertEqual(response.headers["X-Acorn-Ok"], "0")
-                    self.assertEqual(response.headers["X-Acorn-Reason"], reason)
+                    self.assertEqual(response.headers["X-Pyne-Ok"], "0")
+                    self.assertEqual(response.headers["X-Pyne-Reason"], reason)
                     self.assertEqual(response.read(), b"")
 
     def test_rejects_wrong_token_and_path_traversal(self) -> None:
@@ -245,8 +245,8 @@ class MediaServerTests(unittest.TestCase):
             }
         )
         with urlopen(f"{self.server.file_url}?{file_query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
-            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
+            self.assertEqual(response.headers["X-Pyne-Ok"], "1")
+            self.assertEqual(response.headers["X-Pyne-Bom"], "1")
             self.assertIn("# Child\r\n", response.read().decode("utf-8"))
 
         source_query = urlencode(
@@ -257,7 +257,7 @@ class MediaServerTests(unittest.TestCase):
             }
         )
         with urlopen(f"{self.server.file_url}?{source_query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
+            self.assertEqual(response.headers["X-Pyne-Bom"], "1")
             self.assertEqual(response.read().decode("utf-8"), "print('gerçek')\r\n")
 
         large_query = urlencode(
@@ -268,10 +268,10 @@ class MediaServerTests(unittest.TestCase):
             }
         )
         with urlopen(f"{self.server.file_url}?{large_query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Ok"], "0")
-            self.assertEqual(response.headers["X-Acorn-Reason"], "too_large")
+            self.assertEqual(response.headers["X-Pyne-Ok"], "0")
+            self.assertEqual(response.headers["X-Pyne-Reason"], "too_large")
             self.assertEqual(
-                int(response.headers["X-Acorn-Max-Bytes"]), TEXT_FILE_MAX_BYTES
+                int(response.headers["X-Pyne-Max-Bytes"]), TEXT_FILE_MAX_BYTES
             )
 
         limit_query = urlencode(
@@ -282,9 +282,9 @@ class MediaServerTests(unittest.TestCase):
             }
         )
         with urlopen(f"{self.server.file_url}?{limit_query}") as response:
-            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
+            self.assertEqual(response.headers["X-Pyne-Ok"], "1")
             self.assertEqual(
-                int(response.headers["X-Acorn-Size-Bytes"]), TEXT_FILE_MAX_BYTES
+                int(response.headers["X-Pyne-Size-Bytes"]), TEXT_FILE_MAX_BYTES
             )
             self.assertEqual(len(response.read()), TEXT_FILE_MAX_BYTES)
 

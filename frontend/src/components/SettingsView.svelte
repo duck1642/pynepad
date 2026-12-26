@@ -1463,7 +1463,7 @@
               <div class="setting-row" class:is-modified={modLinkUpdateScope}>
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Files:</span><span class="setting-label">Markdown link update scope</span></div>
-                  <span class="setting-desc">Choose whether automatic link updates skip or include notes hidden by .acornwikiignore.</span>
+                  <span class="setting-desc">Choose whether automatic link updates skip or include notes hidden by .pynepadignore.</span>
                   {#if linkUpdateMessage}
                     <span role="status" class="setting-feedback">{linkUpdateMessage}</span>
                   {/if}
@@ -1857,7 +1857,7 @@
             <div class="setting-row setting-row-stack">
               <div class="setting-info">
                 <div class="setting-title"><span class="setting-cat">File access:</span><label class="setting-label" for="settings-blocked-extensions">Blocked extensions</label></div>
-                <span class="setting-desc">Extensions listed here cannot be opened with external system apps. Plain UTF-8 text files can still be edited safely inside acornwiki.</span>
+                <span class="setting-desc">Extensions listed here cannot be opened with external system apps. Plain UTF-8 text files can still be edited safely inside pynepad.</span>
               </div>
               <form class="setting-control" onsubmit={(event) => { event.preventDefault(); void addBlockedExtension() }}>
                 <input

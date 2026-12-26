@@ -3,7 +3,7 @@ requires = ["maturin>=1.8,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "acornwiki-markdown-links"
+name = "pynepad-markdown-links"
 version = "0.1.0"
 requires-python = ">=3.13"
 

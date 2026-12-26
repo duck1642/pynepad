@@ -9,10 +9,10 @@ try {
     new Response(doubleBomBody, {
       status: 200,
       headers: {
-        'X-Acorn-Ok': '1',
-        'X-Acorn-Version': 'v1',
-        'X-Acorn-Bom': '1',
-        'X-Acorn-Size-Bytes': '12',
+        'X-Pyne-Ok': '1',
+        'X-Pyne-Version': 'v1',
+        'X-Pyne-Bom': '1',
+        'X-Pyne-Size-Bytes': '12',
       },
     })
 
@@ -51,15 +51,15 @@ try {
   )
   assert.equal(textFallbackCalls, 1)
 
-  // 3. Non-numeric X-Acorn-Size-Bytes must yield 0 instead of NaN
+  // 3. Non-numeric X-Pyne-Size-Bytes must yield 0 instead of NaN
   globalThis.fetch = async () =>
     new Response('ok', {
       status: 200,
       headers: {
-        'X-Acorn-Ok': '1',
-        'X-Acorn-Version': 'v1',
-        'X-Acorn-Bom': '0',
-        'X-Acorn-Size-Bytes': 'oops',
+        'X-Pyne-Ok': '1',
+        'X-Pyne-Version': 'v1',
+        'X-Pyne-Bom': '0',
+        'X-Pyne-Size-Bytes': 'oops',
       },
     })
   const badSize = await readTextFileResultFast('http://127.0.0.1:9/t/file', 'ws', 'bad.txt', async () => {

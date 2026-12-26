@@ -82,6 +82,11 @@ class WorkspaceListTests(unittest.TestCase):
             self.bridge.list_previous_drafts("relative")
         self.assertFalse(old.exists())
         self.assertEqual(records(), before)
+        self.bridge._close()
+        self.bridge = Bridge()
+        self.assertEqual(self.bridge.list_previous_drafts(str(old))[0]["text"], "old draft")
+        self.assertEqual(self.bridge.read_previous_history(str(old), "keep.txt", entry["id"]), "old\r\n")
+        self.assertEqual(records(), before)
         # Corrupt an isolated snapshot, then ensure previous-location recovery
         # rejects it rather than presenting the altered bytes as saved history.
         snapshot = self.bridge._history._previous_directory(old, "keep.txt") / entry["id"]

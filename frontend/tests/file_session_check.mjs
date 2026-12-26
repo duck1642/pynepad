@@ -55,7 +55,7 @@ try {
       initialPath: opening.path,
       initialSnapshot: opening,
       draftId: 'race-workspace',
-      getDraft: async () => { await draftGate; return { path: opening.path, text: 'draft content', version: '1' } },
+      getDraft: async () => { await draftGate; return [{ path: opening.path, text: 'draft content', version: '1', revision: 'race' }] },
       discardDraft: async (_id, path) => { discarded.push(path) },
       read: async () => missing
         ? { ok: false, reason: 'missing' }
@@ -83,11 +83,12 @@ try {
     initialPath: currentDisk.path,
     initialSnapshot: { ...currentDisk },
     draftId: 'workspace-id',
-    getDraft: async () => null,
-    saveDraft: async (...args) => { persistedDrafts.push(args) },
-    discardDraft: async (_id, path) => {
+    getDraft: async () => [],
+    saveDraft: async (...args) => { persistedDrafts.push(args); return String(persistedDrafts.length) },
+    discardDraft: async (_id, path, revision) => {
+      assert.equal(path, 'draft.txt')
       if (failCloseDiscard) throw new Error('temporary draft store failure')
-      removedDrafts.push(path)
+      removedDrafts.push(revision)
     },
     read: async () => ({ ok: true, file: { ...currentDisk } }),
     save: async (path, content, expectedVersion, hasBom) => {
@@ -127,8 +128,9 @@ try {
   await delay(20)
   assert.deepEqual(persistedDrafts.at(-1), ['workspace-id', 'draft.txt', 'newer draft', '2'])
   assert.equal(await draftSession.save(), true)
-  assert.deepEqual(removedDrafts, ['draft.txt'])
+  assert.deepEqual(removedDrafts, persistedDrafts.map((_, index) => String(index + 1)))
   draftSession.onEditorTextChange('keep if discard fails')
+  await delay(0)
   failCloseDiscard = true
   const consoleError = console.error
   console.error = () => {}
@@ -166,7 +168,7 @@ try {
     initialPath: 'restored.txt',
     initialSnapshot: { path: 'restored.txt', content: 'on disk', version: 'same', has_bom: false },
     draftId: 'workspace-id',
-    getDraft: async () => ({ path: 'restored.txt', text: 'recovered text', version: 'same' }),
+    getDraft: async () => [{ path: 'restored.txt', text: 'recovered text', version: 'same', revision: 'restored' }],
     saveDraft: async () => {},
     discardDraft: async () => {},
     read: async () => ({ ok: true, file: { path: 'restored.txt', content: 'on disk', version: 'same', has_bom: false } }),
@@ -238,7 +240,7 @@ try {
     initialPath: 'changed.txt',
     initialSnapshot: { path: 'changed.txt', content: 'current disk', version: 'current', has_bom: false },
     draftId: 'workspace-id',
-    getDraft: async () => ({ path: 'changed.txt', text: 'older draft', version: 'older' }),
+    getDraft: async () => [{ path: 'changed.txt', text: 'older draft', version: 'older', revision: 'older' }],
     saveDraft: async () => {},
     discardDraft: async (_id, path) => {
       if (failDraftClear) {
@@ -275,8 +277,44 @@ try {
   assert.equal(mismatchSession.conflict, true)
   assert.equal(await mismatchSession.save('current'), true)
   assert.equal(mismatchSaveExpected, 'current')
-  assert.deepEqual(removedDrafts, ['draft.txt', 'draft.txt', 'changed.txt'])
+  assert.deepEqual(removedDrafts, persistedDrafts.map((_, index) => String(index + 1)), 'Saving recovered content must preserve a different live editor’s draft.')
   mismatchSession.dispose()
+
+  // A background writer must not replace our live editor or be retired by its save.
+  const shared = new Map()
+  let sequence = 0
+  const makeSession = () => new FileSession({
+    initialPath: 'shared.md',
+    initialSnapshot: { path: 'shared.md', content: 'disk', version: 'v1' },
+    draftId: 'workspace',
+    getDraft: async () => [...shared.values()],
+    saveDraft: async (_id, path, text, version) => {
+      const revision = String(++sequence)
+      shared.set(revision, { path, text, version, revision })
+      return revision
+    },
+    discardDraft: async (_id, _path, revision) => { shared.delete(revision) },
+    save: async (path, content) => ({ path, content, version: 'v2' }),
+    getPreferences: () => ({ autosave: false }),
+    getFreezeEditors: () => false,
+    onDocumentLoaded: () => {},
+  })
+  const left = makeSession()
+  const right = makeSession()
+  left.start()
+  right.start()
+  await Promise.all([left.waitForLoad(), right.waitForLoad()])
+  left.onEditorTextChange('left')
+  right.onEditorTextChange('right')
+  await delay(0)
+  await left.refreshDraftChoices()
+  assert.equal(left.text, 'left')
+  assert.deepEqual(left.otherDrafts.map(d => d.text), ['right'])
+  assert.equal(await left.save(), true)
+  assert.deepEqual([...shared.values()].map(d => d.text), ['right'])
+  assert.equal(await right.discardForClose(), true)
+  left.dispose()
+  right.dispose()
 
   // 5. replaceEditorDocument('reload') clears undo history while preserving clamped line/column selection and scroll.
   const baseExt = () => createBaseEditorExtensions([])

@@ -98,14 +98,17 @@ class WorkspaceListTests(unittest.TestCase):
         original = self.bridge.read_text_file(workspace_id, "keep.txt")
         assert original["ok"] is True, "Could not read the test file"
 
-        self.bridge.save_draft(workspace_id, "keep.txt", "unsaved", original["version"])
+        revision = self.bridge.save_draft(workspace_id, "keep.txt", "unsaved", original["version"])
         self.assertEqual(self.bridge.list_draft_paths(workspace_id), ["keep.txt"])
         self.assertEqual((self.workspace / "keep.txt").read_text(encoding="utf-8"), "keep")
+        draft = self.bridge.get_draft(workspace_id, "keep.txt")
+        assert draft is not None
+        self.assertEqual(draft["revision"], revision)
         self.assertEqual(
-            self.bridge.get_draft(workspace_id, "keep.txt"),
+            {key: draft[key] for key in ("path", "text", "version")},
             {"path": "keep.txt", "text": "unsaved", "version": original["version"]},
         )
-        self.bridge.discard_draft(workspace_id, "keep.txt")
+        self.bridge.discard_draft(workspace_id, "keep.txt", revision)
         self.assertIsNone(self.bridge.get_draft(workspace_id, "keep.txt"))
 
 

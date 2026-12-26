@@ -3226,8 +3226,8 @@
             openPaths={noteTabs.map((tab) => tab.path)}
             normalizePath={notePathKey}
             listPaths={(id) => window.pywebview?.api?.list_draft_paths?.(id) ?? Promise.resolve([])}
-            getDraft={(id, path) => window.pywebview?.api?.get_draft?.(id, path) ?? Promise.resolve(null)}
-            discard={(id, path) => window.pywebview?.api?.discard_draft?.(id, path) ?? Promise.resolve()}
+            getDraft={(id, path) => window.pywebview?.api?.get_drafts?.(id, path) ?? Promise.resolve([])}
+            discard={(id, path, revision) => window.pywebview?.api?.discard_draft?.(id, path, revision) ?? Promise.reject(new Error('Draft storage unavailable'))}
           />
         {/key}
       {/if}

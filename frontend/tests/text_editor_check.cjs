@@ -70,7 +70,7 @@ const net = require('node:net');
       const drafts = new Map(JSON.parse(sessionStorage.getItem('test-drafts') ?? '[]'));
       const persistDrafts = () => sessionStorage.setItem('test-drafts', JSON.stringify([...drafts]));
       window.testDraft = (p) => drafts.get(p);
-      window.seedDraft = (path, text, version) => { drafts.set(path, { path, text, version }); persistDrafts(); };
+      window.seedDraft = (path, text, version) => { const revision = crypto.randomUUID(); drafts.set(path, { path, text, version, revision, savedAt: Date.now() }); persistDrafts(); return revision; };
       window.openedExternal = [];
       window.revealedExternal = [];
       window.savedTextCalls = [];
@@ -116,10 +116,10 @@ const net = require('node:net');
           open_workspace: async () => snap(),
           get_tree: async () => snap(),
           refresh_tree: async () => snap(),
-          get_draft: async (_id, path) => drafts.get(path) ?? null,
+          get_drafts: async (_id, path) => drafts.has(path) ? [drafts.get(path)] : [],
           list_draft_paths: async () => [...drafts.keys()],
           save_draft: async (_id, path, text, version) => window.seedDraft(path, text, version),
-          discard_draft: async (_id, path) => { drafts.delete(path); persistDrafts(); },
+          discard_draft: async (_id, path, revision) => { if (drafts.get(path)?.revision === revision) drafts.delete(path); persistDrafts(); },
           set_open_files: async (id, paths) => {
             if (failNextClearOpenFiles && paths.length === 0) {
               failNextClearOpenFiles = false;
@@ -488,7 +488,7 @@ const net = require('node:net');
     await draftEditor.getByText('# draft through restart').waitFor();
     assert.equal(await page.evaluate(() => window.savedTextCalls.length), 0);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.waitForFunction(() => !window.testDraft('SCRIPT.PY') && window.savedTextCalls.length === 1);
+    await page.waitForFunction(() => window.testDraft('SCRIPT.PY') && window.savedTextCalls.length === 1);
 
     // A changed disk version requires an explicit overwrite or discard decision.
     await page.getByRole('button', { name: 'run.bat', exact: true }).click();
@@ -499,11 +499,17 @@ const net = require('node:net');
     assert.equal(await page.evaluate(() => window.savedTextCalls.length), 1);
     page.once('dialog', (dialog) => dialog.accept());
     await changed.getByRole('button', { name: 'Load disk version' }).click();
+    await changed.getByRole('button', { name: 'Review versions (1)' }).click();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('dialog', { name: 'Recovery versions' }).getByRole('button', { name: 'Discard draft' }).click();
     await page.waitForFunction(() => !window.testDraft('run.bat'));
 
     // A draft whose file is gone remains available from its workspace.
-    await page.getByRole('button', { name: 'Review drafts (1)' }).click();
+    // The original SCRIPT.PY snapshot could still belong to a live window.
+    await page.getByRole('button', { name: 'Review drafts (2)' }).click();
     const recovery = page.getByRole('dialog', { name: 'Recover unsaved changes' });
+    await recovery.getByRole('button', { name: 'SCRIPT.PY' }).click();
+    assert.match(await recovery.getByRole('textbox').inputValue(), /draft through restart/);
     await recovery.getByRole('button', { name: 'missing.txt' }).click();
     const preview = recovery.getByRole('textbox', { name: 'Draft for missing.txt' });
     await preview.waitFor();

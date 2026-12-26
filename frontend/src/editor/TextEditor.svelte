@@ -16,6 +16,7 @@
     wordWrapExtension,
     type DocumentLoadReason,
   } from './editorCore'
+  import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
   import { readTextFileFast } from '../app/fastFileRead'
   import { noteLineEndings, noteText } from './noteLineEndings'
@@ -94,9 +95,9 @@
   const session = new FileSession({
     entityLabel: 'file',
     draftId: untrack(() => workspaceId),
-    getDraft: (id, path) => window.pywebview?.api?.get_draft?.(id, path) ?? Promise.resolve(null),
-    saveDraft: (id, path, text, version) => window.pywebview?.api?.save_draft?.(id, path, text, version) ?? Promise.resolve(),
-    discardDraft: (id, path) => window.pywebview?.api?.discard_draft?.(id, path) ?? Promise.resolve(),
+    getDraft: (id, path) => window.pywebview?.api?.get_drafts?.(id, path) ?? Promise.resolve([]),
+    saveDraft: (id, path, text, version) => window.pywebview?.api?.save_draft?.(id, path, text, version) ?? Promise.reject(new Error('Draft storage unavailable')),
+    discardDraft: (id, path, revision) => window.pywebview?.api?.discard_draft?.(id, path, revision) ?? Promise.reject(new Error('Draft storage unavailable')),
     initialPath: untrack(() => filePath),
     initialSnapshot: untrack(() => takeInitialSnapshot?.()),
     read: async (targetPath) => {
@@ -289,6 +290,8 @@
   export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
 </script>
 
+<svelte:window onfocus={() => { if (active && !document.querySelector('dialog[open]')) void session.refreshDraftChoices() }} />
+
 <section class="note-panel text-editor-panel" class:inactive={!active} aria-label="Text editor" aria-hidden={!active} inert={!active} data-note-path={filePath} data-editor-kind="text">
   <div class="note-toolbar">
     <div class="note-nav-buttons">
@@ -317,21 +320,13 @@
   <div class="text-editor-body" onmousedown={handleHostMousedown}>
     <div class="text-editor-host" hidden={!session.path} bind:this={host}></div>
   </div>
-  {#if session.message || session.error || session.draftError || session.draftRecovery.status === 'available' || session.conflict || session.prompt}
+  {#if session.message || session.error || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}
       {#if session.error}<p role="alert" class="note-error">{session.error}</p>{/if}
       {#if session.draftError}<p role="alert" class="note-error">{session.draftError}</p>{/if}
-      {#if session.draftRecovery.status === 'available'}
-        <div role="alert" class="note-conflict">
-          {#if session.draftRecovery.reason === 'version-mismatch'}
-            <span>A recovery draft is available. The file on disk has changed.</span>
-            <button disabled={freezeEditors} onclick={() => void session.restoreDraft()}>Open draft</button>
-          {:else}
-            <span>The recovery draft could not be removed. Retry discarding it to continue editing.</span>
-          {/if}
-          <button disabled={freezeEditors} onclick={() => void session.discardRecoveryDraft()}>Discard draft</button>
-        </div>
+      {#if session.otherDrafts.length}
+        <EditorDrafts {session} {freezeEditors} label="file" />
       {/if}
       {#if session.conflict}
         <div role="alert" class="note-conflict">

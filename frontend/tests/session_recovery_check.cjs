@@ -55,7 +55,7 @@ const net = require('node:net');
         }],
       ]);
       const drafts = new Map(savedDrafts ? JSON.parse(savedDrafts) : [
-        ['orphan.md', { path: 'orphan.md', text: 'unsaved orphan', version: '1' }],
+        ['orphan.md', { path: 'orphan.md', text: 'unsaved orphan', version: '1', revision: 'orphan', savedAt: Date.now() }],
       ]);
       window.persistStateForReload = () => {
         sessionStorage.setItem('__sr_notes', JSON.stringify([...notes.entries()]));
@@ -134,16 +134,19 @@ const net = require('node:net');
             window.sessionSaveCalls.push({ id, session: saved });
             sessions.set(id, saved);
           },
+          get_drafts: async (_id, notePath) => [...drafts.values()].filter(draft => draft.path === notePath),
           get_draft: async (id, notePath) => id === 'w-test' ? drafts.get(notePath) ?? null : null,
           list_draft_paths: async (id) => id === 'w-test' ? [...drafts.keys()] : [],
           save_draft: async (_id, notePath, text, version) => {
-            drafts.set(notePath, { path: notePath, text, version });
+            const revision = crypto.randomUUID();
+            drafts.set(notePath, { path: notePath, text, version, revision, savedAt: Date.now() });
             window.draftWrites.push(notePath);
             window.draftTexts[notePath] = text;
+            return revision;
           },
-          discard_draft: async (_id, notePath) => {
+          discard_draft: async (_id, notePath, revision) => {
             if (window.failDraftDiscard && notePath === 'alpha.md') throw Error('Draft could not be removed');
-            drafts.delete(notePath);
+            if (drafts.get(notePath)?.revision === revision) drafts.delete(notePath);
           },
           finish_close: async () => { window.didFinishClose = true; },
           read_note: async (_id, notePath) => {
@@ -326,6 +329,29 @@ const net = require('node:net');
     await betaRightPanel.getByRole('button', { name: 'Overwrite with editor version', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.saveNoteCalls.length), 0, 'Opening mismatched draft must not save to disk automatically.');
     assert.equal(await page.evaluate(() => window.getMockDiskNote('beta.md')?.content), '# Beta on disk\n', 'Disk file must remain unchanged until explicit save.');
+    // Two distinct snapshots of a single open file must be selectable.
+    await page.evaluate(() => {
+      window.persistStateForReload();
+      const drafts = JSON.parse(sessionStorage.getItem('__sr_drafts'));
+      drafts.push(['other-beta', { path: 'beta.md', text: 'another process', version: '2', revision: 'independent', savedAt: Date.now() }]);
+      sessionStorage.setItem('__sr_drafts', JSON.stringify(drafts));
+    });
+    await page.reload();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await betaRightPanel.getByRole('button', { name: 'Review versions (2)' }).click();
+    const versions = page.getByRole('dialog', { name: 'Recovery versions' });
+    await versions.getByLabel('Draft version').selectOption({ index: 1 });
+    assert.equal(await versions.getByLabel('Draft preview').inputValue(), 'another process');
+    await versions.getByRole('button', { name: 'Open draft' }).click();
+    assert.equal((await betaRightPanel.locator('.cm-content').innerText()).trim(), 'another process');
+    assert.equal(await page.evaluate(() => window.saveNoteCalls.length), 0);
+    await betaRightPanel.getByRole('button', { name: 'Review versions (2)' }).click();
+    assert.equal(await versions.getByLabel('Draft preview').inputValue(), persistedBeta.text);
+    page.once('dialog', dialog => dialog.accept());
+    await versions.getByRole('button', { name: 'Discard draft' }).click();
+    await page.waitForFunction(async () => (await window.pywebview.api.get_drafts('w-test', 'beta.md')).length === 1);
+    assert.equal(await versions.getByLabel('Draft preview').inputValue(), 'another process');
     await page.evaluate(() => window.clearPersistedReloadState());
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((error) => error.message).join('; ')}`);

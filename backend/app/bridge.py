@@ -1289,26 +1289,33 @@ class Bridge:
             self._recheck_index(result["path"])
             return result
 
-    def get_draft(self, workspace_id: str, path: str) -> recovery.RecoveryDraft | None:
+    def get_draft(
+        self, workspace_id: str, path: str, revision: str | None = None
+    ) -> recovery.DraftRevision | None:
         with self._lock:
             root = self._require_tree(workspace_id).root
-            return recovery.load_draft(self._recovery_directory, root, path)
+            return recovery.load_draft(self._recovery_directory, root, path, revision)
+
+    def get_drafts(self, workspace_id: str, path: str) -> list[recovery.DraftRevision]:
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            return recovery.list_drafts(self._recovery_directory, root, path)
 
     def list_draft_paths(self, workspace_id: str) -> list[str]:
         with self._lock:
             root = self._require_tree(workspace_id).root
             drafts = recovery.list_drafts(self._recovery_directory, root)
-        return sorted(draft["path"] for draft in drafts)
+        return sorted({draft["path"] for draft in drafts})
 
-    def save_draft(self, workspace_id: str, path: str, text: str, version: str) -> None:
+    def save_draft(self, workspace_id: str, path: str, text: str, version: str) -> str:
         with self._lock:
             root = self._require_tree(workspace_id).root
-            recovery.save_draft(self._recovery_directory, root, path, text, version)
+            return recovery.save_draft(self._recovery_directory, root, path, text, version)
 
-    def discard_draft(self, workspace_id: str, path: str) -> None:
+    def discard_draft(self, workspace_id: str, path: str, revision: str) -> None:
         with self._lock:
             root = self._require_tree(workspace_id).root
-            recovery.discard_draft(self._recovery_directory, root, path)
+            recovery.discard_draft(self._recovery_directory, root, path, revision)
 
     @staticmethod
     def _link_plan_exclusion(tree: FileTree) -> Callable[[str, bool], bool]:

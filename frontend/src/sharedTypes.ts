@@ -7,7 +7,7 @@ export type PageWidthPreset = '74ch' | '96ch' | '100%'
 export type SupportedDeletionMode = 'recycle_bin' | 'permanent'
 export type DeletionMode = SupportedDeletionMode | 'custom_folder'
 export type LinkUpdateScope = 'skip_hidden' | 'include_hidden'
-export type RecoveryDraft = { path: string; text: string; version: string }
+export type RecoveryDraft = { path: string; text: string; version: string; revision: string; savedAt: number }
 
 export type AppearanceFonts = { ui: string[]; body: string[]; monospace: string[] }
 export type AppearanceFontSizes = { ui: number; body: number; monospace: number }

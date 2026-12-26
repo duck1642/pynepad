@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
 
@@ -33,6 +35,13 @@ class RecoveryDraft(TypedDict):
     path: str
     text: str
     version: str
+
+
+class DraftRevision(RecoveryDraft):
+    """An immutable draft, addressed by workspace, relative path and revision."""
+
+    revision: str
+    savedAt: int
 
 
 def _workspace_identity(workspace_root: Path) -> str:
@@ -246,75 +255,127 @@ def save_session(data_dir: Path, workspace_root: Path, session: object) -> None:
     )
 
 
-def load_draft(data_dir: Path, workspace_root: Path, path: str) -> RecoveryDraft | None:
-    """Load a valid unsaved draft for a workspace-relative path."""
-    relative_path = _validate_relative_path(path)
-    identity = _workspace_identity(workspace_root)
-    draft_file = _draft_path(data_dir, identity, relative_path)
-    record = _read_json(draft_file, description=f"draft for {relative_path}")
-    if record is None:
-        return None
+def _revision_path(base: Path, revision: str) -> Path:
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{32}", revision):
+        raise ValueError("Invalid draft revision")
+    return base.with_suffix(f".{revision}.json")
+
+
+def _read_revision(candidate: Path, identity: str) -> DraftRevision | None:
+    """Read one file handle so even a concurrent legacy replace has a stable ID."""
     try:
-        draft = _stored_draft(record, identity=identity)
-        if _path_identity(draft["path"]) != _path_identity(relative_path):
+        if candidate.is_symlink():
             return None
-        return draft
-    except (TypeError, ValueError):
+        with candidate.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            raw = stream.read()
+        draft = _stored_draft(json.loads(raw.decode("utf-8")), identity=identity)
+        base = _draft_path(candidate.parent.parent, identity, draft["path"])
+        if candidate == base:
+            digest = hashlib.sha256(str(stat.st_mtime_ns).encode() + b":" + raw)
+            revision = "legacy-" + digest.hexdigest()
+            if (candidate.parent / f"{revision}.dismissed").is_file():
+                return None
+        else:
+            revision = candidate.stem.rsplit(".", 1)[-1]
+            if candidate != _revision_path(base, revision):
+                return None
+        return {**draft, "revision": revision, "savedAt": stat.st_mtime_ns // 10**6}
+    except (FileNotFoundError, TypeError, ValueError, RecursionError):
         return None
+
+
+def list_drafts(
+    data_dir: Path, workspace_root: Path, path: str | None = None
+) -> list[DraftRevision]:
+    """Find every recovery choice, including interrupted rotations."""
+    identity = _workspace_identity(workspace_root)
+    directory = data_dir / "drafts"
+    if path is None:
+        prefix = f"{_hash(identity)}-"
+    else:
+        prefix = _draft_path(data_dir, identity, _validate_relative_path(path)).stem
+    drafts: list[DraftRevision] = []
+    # iterdir surfaces access errors which glob can silently suppress.
+    try:
+        candidates = list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    for candidate in candidates:
+        if not candidate.name.startswith(prefix) or candidate.suffix != ".json":
+            continue
+        draft = _read_revision(candidate, identity)
+        if draft and (
+            path is None or _path_identity(path) == _path_identity(draft["path"])
+        ):
+            drafts.append(draft)
+    return sorted(drafts, key=lambda item: (-item["savedAt"], item["revision"]))
+
+
+def load_draft(
+    data_dir: Path, workspace_root: Path, path: str, revision: str | None = None
+) -> DraftRevision | None:
+    """A path alone is ambiguous when several editors have unsaved changes."""
+    if revision is None:
+        drafts = list_drafts(data_dir, workspace_root, path)
+        return drafts[0] if len(drafts) == 1 else None
+    identity = _workspace_identity(workspace_root)
+    base = _draft_path(data_dir, identity, _validate_relative_path(path))
+    candidate = base if _is_legacy(revision) else _revision_path(base, revision)
+    draft = _read_revision(candidate, identity)
+    return draft if draft and draft["revision"] == revision else None
+
+
+def _is_legacy(revision: str) -> bool:
+    return isinstance(revision, str) and bool(
+        re.fullmatch("legacy-[0-9a-f]{64}", revision)
+    )
 
 
 def save_draft(
-    data_dir: Path,
-    workspace_root: Path,
-    path: str,
-    text: str,
-    version: str,
-) -> None:
-    """Validate and atomically save the unsaved draft for a file."""
+    data_dir: Path, workspace_root: Path, path: str, text: str, version: str
+) -> str:
+    """Publish a new revision. Only the editor knows which prior ID it owns."""
     relative_path = _validate_relative_path(path)
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     if not isinstance(version, str):
         raise TypeError("version must be a string")
     identity = _workspace_identity(workspace_root)
-    payload: dict[str, object] = {
-        "workspaceIdentity": identity,
-        "path": relative_path,
-        "text": text,
-        "version": version,
-    }
+    revision = uuid.uuid4().hex
+    base = _draft_path(data_dir, identity, relative_path)
     _atomic_write_json(
-        _draft_path(data_dir, identity, relative_path),
-        payload,
+        _revision_path(base, revision),
+        {
+            "workspaceIdentity": identity,
+            "path": relative_path,
+            "text": text,
+            "version": version,
+        },
         description=f"draft for {relative_path}",
     )
+    return revision
 
 
-def discard_draft(data_dir: Path, workspace_root: Path, path: str) -> None:
-    """Remove a saved draft, if present."""
+def discard_draft(
+    data_dir: Path, workspace_root: Path, path: str, revision: str
+) -> None:
+    """Never unlink a mutable legacy slot or resolve a deletion by path alone."""
     relative_path = _validate_relative_path(path)
     identity = _workspace_identity(workspace_root)
-    draft_file = _draft_path(data_dir, identity, relative_path)
+    base = _draft_path(data_dir, identity, relative_path)
+    if _is_legacy(revision):
+        if load_draft(data_dir, workspace_root, path, revision):
+            _atomic_write_json(
+                base.parent / f"{revision}.dismissed",
+                {},
+                description="legacy draft dismissal",
+            )
+        return
+    target = _revision_path(base, revision)
     try:
-        draft_file.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
     except OSError as error:
         raise OSError(
-            f"Could not discard draft for {relative_path} at {draft_file}: {error}"
+            f"Could not discard draft for {relative_path}: {error}"
         ) from error
-
-
-def list_drafts(data_dir: Path, workspace_root: Path) -> list[RecoveryDraft]:
-    """Return valid drafts for one workspace, skipping damaged records."""
-    identity = _workspace_identity(workspace_root)
-    directory = data_dir / "drafts"
-    drafts: list[RecoveryDraft] = []
-    for candidate in sorted(directory.glob(f"{_hash(identity)}-*.json")):
-        try:
-            record = _read_json(candidate, description="recovery draft")
-            draft = _stored_draft(record, identity=identity)
-            if candidate != _draft_path(data_dir, identity, draft["path"]):
-                continue
-        except (OSError, TypeError, ValueError):
-            continue
-        drafts.append(draft)
-    return drafts

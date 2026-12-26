@@ -251,10 +251,10 @@ export type TreeApi = {
     snapshotId: string,
     targetPath: string,
   ) => Promise<LocalHistoryCopyResult>
-  get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
+  get_drafts?: (id: string, path: string) => Promise<RecoveryDraft[]>
   list_draft_paths?: (id: string) => Promise<string[]>
-  save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>
-  discard_draft?: (id: string, path: string) => Promise<void>
+  save_draft?: (id: string, path: string, text: string, version: string) => Promise<string>
+  discard_draft?: (id: string, path: string, revision: string) => Promise<void>
   list_plan_notes: (id: string) => Promise<string[]>
   read_plan_notes: (id: string, paths: string[], start: number, maxBytes: number, maxNotes: number) => Promise<{
     notes: NoteSnapshot[]

@@ -30,6 +30,7 @@ from backend.app.settings import (
     validate_palette_prefixes,
 )
 from backend.app.workspace import (
+    DEFAULT_ATTACHMENT_FOLDER,
     load_workspace_settings,
     save_workspace_settings,
     update_workspace_appearance,
@@ -74,7 +75,7 @@ from backend.services.content_search import (
     SearchSnapshot,
     search_content,
 )
-from backend.services.attachments import save_image_attachment
+from backend.services.attachments import save_image_attachment, validate_attachment_folder
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
 from backend.services.indexing import (
@@ -582,6 +583,20 @@ class Bridge:
             if not target.is_relative_to(tree.root) or not target.is_dir():
                 raise ValueError("Folder must be inside the workspace")
             save_workspace_settings(tree.root, settings)
+
+    def set_attachment_folder(self, workspace_id: str, folder: str | None) -> str:
+        """Save an optional workspace-relative destination for pasted images."""
+        if folder is not None and not isinstance(folder, str):
+            raise TypeError("Attachment folder must be a workspace-relative path or null")
+        requested = folder.strip() if isinstance(folder, str) else ""
+        configured = requested or DEFAULT_ATTACHMENT_FOLDER
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            normalized = validate_attachment_folder(tree.root, configured)
+            settings = load_workspace_settings(tree.root)
+            settings["attachment_folder"] = normalized
+            save_workspace_settings(tree.root, settings)
+            return normalized
 
     def set_template_settings(
         self,

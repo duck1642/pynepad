@@ -89,15 +89,24 @@ const net = require('node:net');
         { name: 'parser-edge.md', is_directory: false, modified_time: null },
         { name: 'styled.md', is_directory: false, modified_time: null },
       ];
-      const snap = () => ({
-        workspace_id: 'w',
+      let activeWorkspacePath = 'test';
+      const workspaceAttachmentFolders = { test: '.attachments', other: 'other-assets' };
+      const snap = (workspacePath = activeWorkspacePath) => {
+        const id = workspacePath === 'other' ? 'other-w' : 'w';
+        return {
+        workspace_id: id,
         revision: 1,
         watcher_error: null,
-        directories: [{ workspace_id: 'w', path: '', items, loading: false, stale: false, error: null }],
-      });
+        directories: [{ workspace_id: id, path: '', items, loading: false, stale: false, error: null }],
+      };
+      };
       window.blockedSaveCalls = [];
       window.linkUpdateCalls = [];
       window.linkUpdateScopeCalls = [];
+      window.attachmentFolderCalls = [];
+      window.attachmentFolders = workspaceAttachmentFolders;
+      window.workspaceSettingsRequests = [];
+      window.openWorkspaceCalls = [];
       window.palettePrefixSaveCalls = [];
       window.tabSizeSaveCalls = [];
       let savedTabSize = 4;
@@ -166,13 +175,25 @@ const net = require('node:net');
             savedTabSize = size;
             return savedTabSize;
           },
-          get_workspace_settings: async () => ({
+          get_workspace_settings: async (workspacePath) => {
+            window.workspaceSettingsRequests.push(workspacePath);
+            return {
             automatic_link_update: automaticLinkUpdate,
             link_update_scope: linkUpdateScope,
             appearance: window.appearance,
+            attachment_folder: workspaceAttachmentFolders[workspacePath] ?? '.attachments',
             new_notes_folder: '.',
             default_note_mode: defaultNoteMode,
-          }),
+            };
+          },
+          set_attachment_folder: async (id, folder) => {
+            if (folder?.includes('..')) throw Error('Attachment folder must stay inside the workspace.');
+            const workspacePath = id === 'other-w' ? 'other' : 'test';
+            const saved = folder?.trim() || '.attachments';
+            window.attachmentFolderCalls.push({ id, folder: folder ?? null, saved });
+            workspaceAttachmentFolders[workspacePath] = saved;
+            return saved;
+          },
           set_default_note_mode: async (_id, mode) => { defaultNoteMode = mode; },
           set_automatic_link_update: async (_id, enabled) => {
             automaticLinkUpdate = enabled;
@@ -183,7 +204,11 @@ const net = require('node:net');
             window.linkUpdateScopeCalls.push(scope);
           },
           set_workspace_appearance: async (id, patch) => { Object.assign(window.appearance, patch); },
-          open_workspace: async () => snap(),
+          open_workspace: async (workspacePath) => {
+            activeWorkspacePath = workspacePath;
+            window.openWorkspaceCalls.push(workspacePath);
+            return snap(workspacePath);
+          },
           get_tree: async () => snap(),
           refresh_tree: async () => snap(),
           set_open_notes: async () => {},
@@ -245,6 +270,30 @@ const net = require('node:net');
     await page.locator('.workspace-picker > summary').click();
     assert.equal(await page.getByRole('button', { name: 'relocated', exact: true }).count(), 0);
     await page.locator('.workspace-picker > summary').click();
+
+    // Attachment-folder state follows the selected workspace and does not leak between workspaces.
+    await openSettings();
+    await page.getByRole('tab', { name: 'Application' }).click();
+    await page.evaluate(() => { window.workspaceChoice = 'other'; });
+    await page.locator('.settings-modal').getByRole('button', { name: 'Add workspace...' }).click();
+    await page.locator('.settings-modal').getByText('other', { exact: true }).waitFor();
+    await closeSettingsByButton();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'other', exact: true }).click();
+    await page.waitForFunction(() => window.openWorkspaceCalls.includes('other'));
+    await page.waitForFunction(() => window.workspaceSettingsRequests.includes('other'));
+    await openSettings();
+    await page.getByRole('tab', { name: 'Workspace' }).click();
+    assert.equal(await page.getByRole('textbox', { name: 'Attachment folder' }).inputValue(), 'other-assets');
+    await closeSettingsByButton();
+    await page.locator('.workspace-picker > summary').click();
+    await page.getByRole('button', { name: 'test', exact: true }).click();
+    await page.waitForFunction(() => window.openWorkspaceCalls.includes('test'));
+    await page.waitForFunction(() => window.workspaceSettingsRequests.includes('test'));
+    await openSettings();
+    await page.getByRole('tab', { name: 'Workspace' }).click();
+    assert.equal(await page.getByRole('textbox', { name: 'Attachment folder' }).inputValue(), '.attachments');
+    await closeSettingsByButton();
 
     // 2. Concurrent typing while saving .foo must not be cleared when .foo completes.
     await openSettings();
@@ -324,6 +373,25 @@ const net = require('node:net');
     // 6. Typography font weight selector persists and updates CSS variable.
     await openSettings();
     await page.getByRole('tab', { name: 'Workspace' }).click();
+    const attachmentFolderInput = page.getByRole('textbox', { name: 'Attachment folder' });
+    assert.equal(await attachmentFolderInput.inputValue(), '.attachments');
+    await attachmentFolderInput.fill('assets/images');
+    await page.getByRole('button', { name: 'Save attachment folder' }).click();
+    await page.waitForFunction(() => window.attachmentFolderCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.attachmentFolderCalls[0]), {
+      id: 'w', folder: 'assets/images', saved: 'assets/images',
+    });
+    await attachmentFolderInput.fill('../outside');
+    await page.getByRole('button', { name: 'Save attachment folder' }).click();
+    await page.getByText(/Choose a workspace-relative folder/).waitFor();
+    assert.equal(await page.evaluate(() => window.attachmentFolderCalls.length), 1);
+    assert.equal(await page.evaluate(() => window.attachmentFolders.test), 'assets/images');
+    await page.getByRole('button', { name: 'Reset attachment folder' }).click();
+    await page.waitForFunction(() => window.attachmentFolderCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.attachmentFolderCalls[1]), {
+      id: 'w', folder: null, saved: '.attachments',
+    });
+    assert.equal(await attachmentFolderInput.inputValue(), '.attachments');
     await page.locator('.setting-select > summary[aria-label="Reading font weight"]').click();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.settings-modal').count(), 1);

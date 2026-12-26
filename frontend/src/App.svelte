@@ -395,6 +395,10 @@
   let creationFolder = $state('')
   let creationFolderInput = $state('.')
   let folderSettingsMessage = $state('')
+  let attachmentFolder = $state('.attachments')
+  let attachmentFolderInput = $state('.attachments')
+  let attachmentFolderSaving = $state(false)
+  let attachmentFolderMessage = $state('')
   let defaultNoteMode = $state<NoteMode>('live')
   let defaultNoteModeSaving = $state(false)
   let defaultNoteModeError = $state('')
@@ -1955,6 +1959,10 @@
       expandedFolders = []
       creationFolder = ''
       creationFolderInput = '.'
+      attachmentFolder = '.attachments'
+      attachmentFolderInput = '.attachments'
+      attachmentFolderSaving = false
+      attachmentFolderMessage = ''
       defaultNoteMode = 'live'
       defaultNoteModeError = ''
       templatesFolder = null
@@ -1993,6 +2001,8 @@
         linkUpdateScope = preferences.link_update_scope === 'include_hidden' ? 'include_hidden' : 'skip_hidden'
         creationFolder = !preferences.new_notes_folder || preferences.new_notes_folder === '.' ? '' : preferences.new_notes_folder
         creationFolderInput = preferences.new_notes_folder || '.'
+        attachmentFolder = preferences.attachment_folder || '.attachments'
+        attachmentFolderInput = attachmentFolder
         defaultNoteMode = preferences.default_note_mode ?? 'live'
         templatesFolder = preferences.templates_folder ?? null
         templateDateFormat = preferences.template_date_format || 'YYYY-MM-DD'
@@ -2750,6 +2760,26 @@
       folderSettingsMessage = 'Default folder saved.'
     } catch (error) { folderSettingsMessage = 'Choose an existing folder inside the workspace.'; console.error(error) }
   }
+  async function saveAttachmentFolder(folder?: string): Promise<void> {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api?.set_attachment_folder || !id || attachmentFolderSaving) return
+    const requested = (folder ?? attachmentFolderInput).trim()
+    attachmentFolderSaving = true
+    attachmentFolderMessage = ''
+    try {
+      const savedFolder = await api.set_attachment_folder(id, requested || null)
+      if (id !== workspaceId) return
+      attachmentFolder = savedFolder
+      attachmentFolderInput = savedFolder
+      attachmentFolderMessage = 'Attachment folder saved.'
+    } catch (error) {
+      if (id === workspaceId) attachmentFolderMessage = 'Choose a workspace-relative folder without links or parent traversal.'
+      console.error(error)
+    } finally {
+      if (id === workspaceId) attachmentFolderSaving = false
+    }
+  }
   async function saveTemplateSettings(folder: string, dateFormat: string, timeFormat: string): Promise<boolean> {
     const api = window.pywebview?.api
     const id = workspaceId
@@ -3307,6 +3337,10 @@
           {settingsMessage}
           bind:creationFolderInput
           {folderSettingsMessage}
+          bind:attachmentFolderInput
+          {attachmentFolder}
+          {attachmentFolderSaving}
+          {attachmentFolderMessage}
           {defaultNoteMode}
           {defaultNoteModeSaving}
           {defaultNoteModeError}
@@ -3332,6 +3366,7 @@
           onSetEditorPreference={setEditorPreference}
           onSetTabSize={updateTabSize}
           onSaveCreationFolder={saveCreationFolder}
+          onSaveAttachmentFolder={saveAttachmentFolder}
           onSetDefaultNoteMode={setDefaultNoteMode}
           onSaveTemplateSettings={(folder, dateFormat, timeFormat) => { void saveTemplateSettings(folder, dateFormat, timeFormat) }}
           onSetDeletionMode={setDeletionMode}

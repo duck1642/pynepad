@@ -151,6 +151,7 @@ export type TreeApi = {
     automatic_link_update: boolean
     link_update_scope?: LinkUpdateScope
     appearance: WorkspaceAppearance
+    attachment_folder: string
     new_notes_folder: string
     templates_folder: string | null
     template_date_format: string
@@ -159,6 +160,7 @@ export type TreeApi = {
     deletion_mode?: DeletionMode
   }>
   set_new_items_folder: (id: string, folder: string) => Promise<void>
+  set_attachment_folder: (id: string, folder: string | null) => Promise<string>
   set_template_settings: (id: string, folder: string | null, dateFormat: string, timeFormat: string) => Promise<{
     templates_folder: string | null
     template_date_format: string

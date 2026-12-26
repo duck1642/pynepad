@@ -26,8 +26,8 @@ class SavedAttachment(TypedDict):
     name: str
 
 
-def _workspace_folder(root: Path, configured: str) -> Path:
-    """Create and return a workspace-relative folder without following links."""
+def _workspace_folder(root: Path, configured: str, *, create: bool = True) -> Path:
+    """Resolve an attachment folder without following links, optionally creating it."""
     if not isinstance(configured, str) or not configured:
         raise ValueError("Attachment folder must be a workspace-relative path")
     if "\x00" in configured or ntpath.splitdrive(configured)[0]:
@@ -41,7 +41,13 @@ def _workspace_folder(root: Path, configured: str) -> Path:
         if (
             portable.startswith("/")
             or any(part in ("", ".", "..") for part in parts)
-            or any(":" in part for part in parts)
+            or any(
+                any(char in part for char in '<>:"|?*')
+                or any(ord(char) < 32 for char in part)
+                or part.endswith((" ", "."))
+                or ntpath.isreserved(part)
+                for part in parts
+            )
         ):
             raise ValueError("Attachment folder must stay inside the workspace")
 
@@ -50,14 +56,22 @@ def _workspace_folder(root: Path, configured: str) -> Path:
         raise NotADirectoryError("Workspace must be a directory")
 
     folder = resolved_root
-    for part in parts:
+    for index, part in enumerate(parts):
         folder = folder / part
-        try:
-            folder.mkdir()
-        except FileExistsError:
-            pass
         if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
             raise ValueError("Attachment folder cannot pass through a link")
+        if create:
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                pass
+        elif not folder.exists():
+            for remainder in parts[index + 1:]:
+                folder = folder / remainder
+            resolved_folder = folder.resolve(strict=False)
+            if not resolved_folder.is_relative_to(resolved_root):
+                raise ValueError("Attachment folder must stay inside the workspace")
+            return resolved_folder
         info = folder.stat()
         if not stat.S_ISDIR(info.st_mode):
             raise NotADirectoryError("Attachment folder path is not a directory")
@@ -66,6 +80,13 @@ def _workspace_folder(root: Path, configured: str) -> Path:
             raise ValueError("Attachment folder must stay inside the workspace")
         folder = resolved_folder
     return folder
+
+
+def validate_attachment_folder(root: Path, configured: str) -> str:
+    """Normalize an attachment folder without creating it or following links."""
+    folder = _workspace_folder(root, configured, create=False)
+    relative = folder.relative_to(root.resolve(strict=True)).as_posix()
+    return relative or "."
 
 
 def _safe_stem(filename: str) -> str:

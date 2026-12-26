@@ -47,6 +47,57 @@ class WorkspaceImageAttachmentTests(unittest.TestCase):
         settings["attachment_folder"] = folder
         save_workspace_settings(self.workspace, settings)
 
+    def test_attachment_folder_setting_normalizes_and_resets_without_creating_directory(self) -> None:
+        saved = self.bridge.set_attachment_folder(
+            self.workspace_id, r"assets\Images"
+        )
+        self.assertEqual(saved, "assets/Images")
+        self.assertEqual(
+            load_workspace_settings(self.workspace)["attachment_folder"],
+            "assets/Images",
+        )
+        self.assertFalse((self.workspace / "assets").exists())
+
+        reset = self.bridge.set_attachment_folder(self.workspace_id, None)
+        self.assertEqual(reset, ".attachments")
+        self.assertEqual(
+            load_workspace_settings(self.workspace)["attachment_folder"],
+            ".attachments",
+        )
+
+    def test_attachment_folder_setting_rejects_traversal_and_external_paths_without_saving(self) -> None:
+        original = load_workspace_settings(self.workspace)
+        for folder in (
+            "../outside",
+            "assets/../../outside",
+            "/tmp/outside",
+            r"C:\outside",
+            r"\\server\share",
+            "assets/invalid:name",
+            "assets/CON",
+            "assets/trailing.",
+        ):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                self.bridge.set_attachment_folder(self.workspace_id, folder)
+            self.assertEqual(load_workspace_settings(self.workspace), original)
+
+    def test_attachment_folder_setting_rejects_symlink_escape(self) -> None:
+        outside = self.base / "outside"
+        outside.mkdir()
+        link = self.workspace / "external-assets"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"directory symlink is unavailable in this environment: {error}")
+
+        original = load_workspace_settings(self.workspace)
+        with self.assertRaises(ValueError):
+            self.bridge.set_attachment_folder(
+                self.workspace_id, "external-assets/images"
+            )
+        self.assertEqual(load_workspace_settings(self.workspace), original)
+        self.assertEqual(list(outside.iterdir()), [])
+
     def test_saves_under_configured_folder_and_returns_note_relative_link(self) -> None:
         self.set_attachment_folder("assets/Images")
         result = self.bridge.save_image_attachment(

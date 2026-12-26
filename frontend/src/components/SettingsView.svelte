@@ -66,7 +66,11 @@
     editorPreferenceSaving,
     settingsMessage,
     creationFolderInput = $bindable(),
+    attachmentFolderInput = $bindable(),
     folderSettingsMessage,
+    attachmentFolder = '.attachments',
+    attachmentFolderSaving = false,
+    attachmentFolderMessage = '',
     defaultNoteMode,
     defaultNoteModeSaving,
     defaultNoteModeError,
@@ -92,6 +96,7 @@
     onSetEditorPreference,
     onSetTabSize,
     onSaveCreationFolder,
+    onSaveAttachmentFolder,
     onSetDefaultNoteMode,
     onSaveTemplateSettings,
     onSetDeletionMode,
@@ -129,7 +134,11 @@
     editorPreferenceSaving: Partial<Record<keyof EditorPreferences, boolean>>
     settingsMessage: string
     creationFolderInput: string
+    attachmentFolderInput: string
     folderSettingsMessage: string
+    attachmentFolder?: string
+    attachmentFolderSaving?: boolean
+    attachmentFolderMessage?: string
     defaultNoteMode: NoteMode
     defaultNoteModeSaving: boolean
     defaultNoteModeError: string
@@ -155,6 +164,7 @@
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
     onSetTabSize?: (size: number) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
+    onSaveAttachmentFolder?: (folder?: string) => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSaveTemplateSettings?: (folder: string, dateFormat: string, timeFormat: string) => void | Promise<void>
     onSetDeletionMode?: (mode: SupportedDeletionMode) => void | Promise<void>
@@ -440,6 +450,7 @@
   )
 
   let showNewItemsFolder = $derived(matches('new items folder', 'workspace files', 'default folder', 'create', 'root'))
+  let showAttachmentFolder = $derived(matches('attachment folder', 'attachments', 'images', 'paste image', 'workspace files'))
   let showTemplateSettings = $derived(matches('templates', 'template folder', 'template files', 'date format', 'time format', 'workspace files'))
   let showDeletionMode = $derived(matches('deletion mode', 'delete', 'recycle bin', 'trash', 'permanent', 'workspace files'))
   const noteModeLabels: Record<NoteMode, string> = { live: 'Live', source: 'Source', read: 'Read' }
@@ -448,7 +459,7 @@
   let showDefaultNoteMode = $derived(matches('default markdown note mode', 'live preview', 'source', 'read mode', 'workspace files'))
   let showAutomaticLinkUpdate = $derived(matches('automatic link update', 'markdown links', 'rename', 'move', 'rewrite', 'workspace files'))
   let showLinkUpdateScope = $derived(matches('link update scope', 'hidden notes', 'skip hidden', 'include hidden', 'markdown links', 'workspace files'))
-  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
+  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showAttachmentFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
@@ -635,7 +646,7 @@
       { id: 'typography', label: 'Typography', scope: 'workspace', count: (showUiFont ? 1 : 0) + (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
       { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 5 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
-      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
+      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showAttachmentFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
@@ -1278,6 +1289,27 @@
                 <button class="text-button" onclick={onSaveCreationFolder} disabled={!workspaceId}>Save folder</button>
               </div>
             </div>
+            {#if showAttachmentFolder}
+              <div class="setting-row" class:is-modified={attachmentFolderInput.trim() !== attachmentFolder}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Images:</span><label class="setting-label" for="settings-attachment-folder">Attachment folder</label></div>
+                  <span class="setting-desc">Workspace-relative folder for pasted images. It is created when the first image is saved. Use . for the workspace root; leave blank or reset for .attachments.</span>
+                  {#if attachmentFolderMessage}<span role="status" class="setting-feedback">{attachmentFolderMessage}</span>{/if}
+                </div>
+                <div class="setting-control">
+                  <input
+                    id="settings-attachment-folder"
+                    class="setting-input"
+                    aria-label="Attachment folder"
+                    type="text"
+                    bind:value={attachmentFolderInput}
+                    disabled={!workspaceId || attachmentFolderSaving}
+                  />
+                  <button class="text-button" type="button" aria-label="Save attachment folder" onclick={() => void onSaveAttachmentFolder?.()} disabled={!workspaceId || attachmentFolderSaving}>{attachmentFolderSaving ? 'Saving…' : 'Save folder'}</button>
+                  <button class="text-button" type="button" aria-label="Reset attachment folder" onclick={() => void onSaveAttachmentFolder?.('')} disabled={!workspaceId || attachmentFolderSaving || (attachmentFolder === '.attachments' && attachmentFolderInput.trim() === '.attachments')}>Reset</button>
+                </div>
+              </div>
+            {/if}
             {#if showTemplateSettings}
               <div class="setting-row setting-row-stack">
                 <div class="setting-info">

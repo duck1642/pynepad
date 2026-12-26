@@ -7,12 +7,14 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+DEFAULT_ATTACHMENT_FOLDER = ".attachments"
+
 
 def default_workspace_settings() -> dict[str, object]:
     """Return a new set of default workspace settings."""
     return {
         "appearance": default_workspace_appearance(),
-        "attachment_folder": ".attachments",
+        "attachment_folder": DEFAULT_ATTACHMENT_FOLDER,
         "new_notes_folder": ".",
         "templates_folder": None,
         "template_date_format": "YYYY-MM-DD",

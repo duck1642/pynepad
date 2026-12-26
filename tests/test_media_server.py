@@ -3,13 +3,18 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from unittest.mock import patch
 
 from backend.app.bridge import Bridge
-from backend.modules.notes import TEXT_FILE_MAX_BYTES, read_note, read_text_file
+from backend.modules.notes import (
+    TEXT_FILE_MAX_BYTES,
+    UTF8_BOM,
+    read_note,
+    read_text_file,
+)
 from backend.services.media import MediaServer
 
 
@@ -121,7 +126,10 @@ class MediaServerTests(unittest.TestCase):
         self.addCleanup(self.bridge._close)
         self.workspace_id = self.bridge.open_workspace(str(self.workspace))["workspace_id"]
         self.addCleanup(lambda: self.bridge.close_workspace(self.workspace_id))
-        self.server = MediaServer(self.bridge._resolve_media)
+        self.server = MediaServer(
+            self.bridge._resolve_media,
+            read_file=self.bridge._read_http_file,
+        )
         self.addCleanup(self.server.close)
 
     def request(self, href: str, *, method: str = "GET", byte_range: str | None = None):
@@ -181,6 +189,137 @@ class MediaServerTests(unittest.TestCase):
             with self.subTest(href=href), self.assertRaises(HTTPError) as error:
                 self.request(href)
             self.assertEqual(error.exception.code, 404)
+
+    def test_real_bridge_resolves_relative_embeds_and_serves_bounded_text_and_media(
+        self,
+    ) -> None:
+        nested = self.workspace / "nested"
+        nested.mkdir()
+        assets = self.workspace / "images"
+        assets.mkdir()
+        source = self.workspace / "source"
+        source.mkdir()
+        (nested / "child.md").write_bytes(
+            UTF8_BOM + "# Child\r\n![Image](../images/çay time.png)\r\n".encode("utf-8")
+        )
+        (nested / "grand.md").write_text("# Grandchild\n", encoding="utf-8")
+        (assets / "çay time.png").write_bytes(b"real image bytes")
+        source_file = source / "örnek file.py"
+        source_file.write_bytes(UTF8_BOM + "print('gerçek')\r\n".encode("utf-8"))
+        (source / "at-limit.txt").write_bytes(b"x" * TEXT_FILE_MAX_BYTES)
+        (source / "large.txt").write_bytes(b"x" * (TEXT_FILE_MAX_BYTES + 1))
+
+        nested_target = self.bridge.resolve_note_link(
+            self.workspace_id, "nested/child.md", "grand.md"
+        )
+        self.assertEqual(nested_target, {"path": "nested/grand.md", "fragment": ""})
+        self_target = self.bridge.resolve_note_link(
+            self.workspace_id, "nested/child.md", "child.md"
+        )
+        self.assertEqual(self_target["path"], "nested/child.md")
+        source_target = self.bridge.resolve_note_link(
+            self.workspace_id, "nested/child.md", "../source/örnek%20file.py"
+        )
+        self.assertEqual(source_target["path"], "source/örnek file.py")
+        with self.assertRaises(ValueError):
+            self.bridge.resolve_note_link(
+                self.workspace_id, "nested/child.md", "../../outside.md"
+            )
+
+        embedded_source = self.bridge.read_text_file(
+            self.workspace_id, "source/örnek file.py"
+        )
+        self.assertTrue(embedded_source["ok"])
+        if not embedded_source["ok"]:
+            self.fail(
+                "Expected the real Bridge text endpoint to read the source fixture"
+            )
+        self.assertTrue(embedded_source["has_bom"])
+        self.assertEqual(embedded_source["content"], "print('gerçek')\r\n")
+
+        file_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "path": "nested/child.md",
+                "kind": "text",
+            }
+        )
+        with urlopen(f"{self.server.file_url}?{file_query}") as response:
+            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
+            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
+            self.assertIn("# Child\r\n", response.read().decode("utf-8"))
+
+        source_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "path": "source/örnek file.py",
+                "kind": "text",
+            }
+        )
+        with urlopen(f"{self.server.file_url}?{source_query}") as response:
+            self.assertEqual(response.headers["X-Acorn-Bom"], "1")
+            self.assertEqual(response.read().decode("utf-8"), "print('gerçek')\r\n")
+
+        large_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "path": "source/large.txt",
+                "kind": "text",
+            }
+        )
+        with urlopen(f"{self.server.file_url}?{large_query}") as response:
+            self.assertEqual(response.headers["X-Acorn-Ok"], "0")
+            self.assertEqual(response.headers["X-Acorn-Reason"], "too_large")
+            self.assertEqual(
+                int(response.headers["X-Acorn-Max-Bytes"]), TEXT_FILE_MAX_BYTES
+            )
+
+        limit_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "path": "source/at-limit.txt",
+                "kind": "text",
+            }
+        )
+        with urlopen(f"{self.server.file_url}?{limit_query}") as response:
+            self.assertEqual(response.headers["X-Acorn-Ok"], "1")
+            self.assertEqual(
+                int(response.headers["X-Acorn-Size-Bytes"]), TEXT_FILE_MAX_BYTES
+            )
+            self.assertEqual(len(response.read()), TEXT_FILE_MAX_BYTES)
+
+        media_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "note": "nested/child.md",
+                "src": "../images/çay time.png",
+            }
+        )
+        with urlopen(f"{self.server.url}?{media_query}") as response:
+            self.assertEqual(response.headers.get_content_type(), "image/png")
+            self.assertEqual(response.read(), b"real image bytes")
+
+        missing_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "note": "nested/child.md",
+                "src": "../images/missing.png",
+            }
+        )
+        with self.assertRaises(HTTPError) as error:
+            urlopen(f"{self.server.url}?{missing_query}")
+        self.assertEqual(error.exception.code, 404)
+
+        outside_query = urlencode(
+            {
+                "workspace": self.workspace_id,
+                "note": "nested/child.md",
+                "src": "../../outside.png",
+            }
+        )
+        with self.assertRaises(HTTPError) as error:
+            urlopen(f"{self.server.url}?{outside_query}")
+        self.assertEqual(error.exception.code, 404)
 
 
 if __name__ == "__main__":

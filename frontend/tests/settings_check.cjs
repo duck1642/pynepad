@@ -151,6 +151,11 @@ const net = require('node:net');
           },
           choose_workspace_directory: async () => window.workspaceChoice,
           add_workspace: async (path) => ['test', path],
+          list_previous_drafts: async (root) => root === 'extra'
+            ? [{ path: 'test.md', revision: 'old', savedAt: Date.now(), text: 'previous draft' }] : [],
+          list_previous_history: async (root, file) => root === 'extra' && file === 'test.md'
+            ? [{ id: 'version1', created_ns: Date.now() * 1e6, reason: 'save', size_bytes: 8 }] : [],
+          read_previous_history: async (root, file, id) => [root, file, id].join('/'),
           relocate_workspace: async (_old, path) => ['test', path],
           remove_workspace: async (path) => (path === 'test' ? [] : ['test']),
           set_blocked_extensions: async (extensions) => {
@@ -263,6 +268,31 @@ const net = require('node:net');
     await page.evaluate(() => { window.workspaceChoice = 'relocated'; });
     await page.locator('.settings-modal').getByRole('button', { name: 'Change path for extra' }).click();
     await page.locator('.settings-modal').getByText('relocated', { exact: true }).waitFor();
+    await page.getByText('Review previous location', { exact: true }).click();
+    assert.equal(await page.getByLabel('Previous workspace path').inputValue(), 'extra');
+    await page.getByRole('button', { name: 'Find drafts' }).click();
+    await page.getByRole('button', { name: /#1 .*test.md/ }).click();
+    const previous = page.getByLabel(/Read-only preview/);
+    assert.equal(await previous.inputValue(), 'previous draft');
+    assert.equal(await previous.isEditable(), false);
+    await page.getByLabel(/Previous file path relative/).fill('test.md');
+    await page.getByRole('button', { name: 'Find history' }).click();
+    await page.getByRole('button', { name: /#1 .*8 bytes/ }).click();
+    assert.equal(await previous.inputValue(), 'extra/test.md/version1');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async text => { window.copiedPrevious = text; } },
+    }));
+    await page.getByRole('button', { name: 'Copy text', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.copiedPrevious), 'extra/test.md/version1');
+    await page.evaluate(() => { delete navigator.clipboard; });
+    await page.getByLabel('Previous workspace path').fill('other');
+    assert.equal(await previous.count(), 0);
+    await page.getByText('Review previous location', { exact: true }).click();
+    if (process.env.ACORN_PREVIOUS_ONLY) {
+      assert.deepEqual(pageErrors, []);
+      console.log('headless previous location checks passed');
+      return;
+    }
     page.once('dialog', (dialog) => dialog.accept());
     await page.locator('.settings-modal').getByRole('button', { name: 'Remove relocated' }).click();
     assert.equal(await page.locator('.settings-modal').getByText('relocated', { exact: true }).count(), 0);

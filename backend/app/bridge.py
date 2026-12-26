@@ -515,6 +515,32 @@ class Bridge:
             save_settings(SETTINGS_PATH, settings)
             return result
 
+    def list_previous_drafts(self, previous_path: str) -> list[recovery.DraftRevision]:
+        """Review a previous location without opening or associating a workspace."""
+        root = recovery.previous_location(previous_path)
+        directory = self._recovery_directory / "drafts"
+        if directory.is_symlink() or directory.is_junction():
+            raise OSError("Previous drafts cannot follow a link or junction")
+        return recovery.list_drafts(self._recovery_directory, root)
+
+    def list_previous_history(
+        self, previous_path: str, path: str
+    ) -> list[HistoryEntry]:
+        return self._history.list_previous_entries(
+            recovery.previous_location(previous_path), recovery.previous_file(path)
+        )
+
+    def read_previous_history(
+        self, previous_path: str, path: str, snapshot_id: str
+    ) -> str:
+        """Return verified text only. No restore or write can target a previous root."""
+        snapshot = self._history.read_previous_snapshot(
+            recovery.previous_location(previous_path),
+            recovery.previous_file(path),
+            snapshot_id,
+        )
+        return snapshot["data"].decode("utf-8-sig")
+
     def set_debug(self, enabled: bool) -> None:
         """Save the debug preference for the next application launch."""
         if not isinstance(enabled, bool):

@@ -468,11 +468,38 @@ class LocalHistoryStore:
                             size_bytes += snapshot_info.st_size
         return {"snapshot_count": snapshot_count, "size_bytes": size_bytes}
 
+    def _previous_directory(self, previous_root: Path, relative_path: str) -> Path:
+        """Look up an old path by name only, never following a replacement root."""
+        workspace_key = hashlib.sha256(
+            os.fsencode(_workspace_identity(previous_root))
+        ).hexdigest()
+        path_key = hashlib.sha256(
+            os.fsencode(_path_identity(relative_path))
+        ).hexdigest()
+        directory = self.data_directory / workspace_key / path_key
+        for part in (self.data_directory, directory.parent, directory):
+            if part.is_symlink() or part.is_junction():
+                raise OSError("Previous history cannot follow a link or junction")
+        return directory
+
+    def list_previous_entries(
+        self, previous_root: Path, relative_path: str
+    ) -> list[HistoryEntry]:
+        return self._list_entries(self._previous_directory(previous_root, relative_path))
+
+    def read_previous_snapshot(
+        self, previous_root: Path, relative_path: str, snapshot_id: str
+    ) -> HistorySnapshot:
+        directory = self._previous_directory(previous_root, relative_path)
+        return self._read_snapshot(directory, snapshot_id)
+
     def list_entries(
         self, workspace_root: Path, relative_path: str
     ) -> list[HistoryEntry]:
         """Return lightweight metadata for retained prior versions."""
-        directory = self._entry_directory(workspace_root, relative_path)
+        return self._list_entries(self._entry_directory(workspace_root, relative_path))
+
+    def _list_entries(self, directory: Path) -> list[HistoryEntry]:
         entries: list[HistoryEntry] = []
         for path, created_ns, version, reason in self._entries(directory):
             entries.append(
@@ -490,12 +517,15 @@ class LocalHistoryStore:
         self, workspace_root: Path, relative_path: str, snapshot_id: str
     ) -> HistorySnapshot:
         """Read one snapshot by opaque id and verify its content hash."""
+        directory = self._entry_directory(workspace_root, relative_path)
+        return self._read_snapshot(directory, snapshot_id)
+
+    def _read_snapshot(self, directory: Path, snapshot_id: str) -> HistorySnapshot:
         if (
             not isinstance(snapshot_id, str)
             or _SNAPSHOT_NAME.fullmatch(snapshot_id) is None
         ):
             raise ValueError("Invalid local history version id")
-        directory = self._entry_directory(workspace_root, relative_path)
         entry = next(
             (item for item in self._entries(directory) if item[0].name == snapshot_id),
             None,

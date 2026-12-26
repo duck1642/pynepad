@@ -130,6 +130,7 @@
   let message = $state('Waiting for backend...')
   let workspaces = $state<string[]>([])
   let workspacesLoaded = $state(false)
+  let previousWorkspacePath = $state('')
   let workspaceListBusy = $state(false)
   type WorkspaceNoticeKind = 'info' | 'progress' | 'warning' | 'error'
   let workspaceNotice = $state<{ text: string; kind: WorkspaceNoticeKind } | null>(null)
@@ -874,7 +875,8 @@
         workspaces = action === 'add'
           ? await api.add_workspace(selected)
           : await api.relocate_workspace(path, selected)
-        setWorkspaceMessage(action === 'add' ? 'Workspace added.' : 'Workspace path updated.', 'info')
+        if (action === 'relocate') previousWorkspacePath = path
+        setWorkspaceMessage(action === 'add' ? 'Workspace added.' : 'Path updated. Previous drafts and history are available separately in Settings → Workspaces.', 'info')
       }
     } catch (error) {
       setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
@@ -3343,6 +3345,7 @@
           {workspaces}
           {selectedWorkspace}
           {workspaceListBusy}
+          {previousWorkspacePath}
           onManageWorkspace={manageWorkspace}
           {appearance}
           {appearanceSaving}

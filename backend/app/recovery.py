@@ -70,6 +70,23 @@ def _validate_relative_path(path: object) -> str:
     return path
 
 
+def previous_location(value: str) -> Path:
+    """An old path is only a storage key. Do not resolve, stat or open it."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ValueError("Enter the full previous workspace path")
+    path = Path(value)
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Enter the full previous workspace path")
+    return path
+
+
+def previous_file(value: str) -> str:
+    """Accept a manually entered native path, keeping the stored form canonical."""
+    if isinstance(value, str) and os.name == "nt":
+        value = value.replace("\\", "/")
+    return _validate_relative_path(value)
+
+
 def _string_keyed_object(
     value: object, *, name: str, required_keys: set[str]
 ) -> dict[str, object]:

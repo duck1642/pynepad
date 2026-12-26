@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Icon from './Icon.svelte'
+  import PreviousRecovery from './PreviousRecovery.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import {
     SHORTCUT_DEFINITIONS,
@@ -44,6 +45,7 @@
     workspaceId,
     workspaces,
     selectedWorkspace,
+    previousWorkspacePath,
     workspaceListBusy,
     onManageWorkspace,
     appearance,
@@ -112,6 +114,7 @@
     workspaceId: string | null
     workspaces: string[]
     selectedWorkspace: string | null
+    previousWorkspacePath: string
     workspaceListBusy: boolean
     onManageWorkspace: (action: 'add' | 'remove' | 'relocate', path?: string) => void | Promise<void>
     appearance: AppearanceView
@@ -633,7 +636,7 @@
 
   let showConnection = $derived(matches('connection', 'backend', 'ping', 'status', 'debug', 'developer tools'))
   let showConnectionGroup = $derived((searching || scope === 'application') && showConnection)
-  let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder'))
+  let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder', 'previous location', 'recover', 'draft', 'local history'))
 
   let hasAnyMatch = $derived(
     showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
@@ -1498,6 +1501,15 @@
               <div class="setting-control">
                 <button type="button" class="text-button" disabled={workspaceListBusy} onclick={() => onManageWorkspace('add')}>Add workspace...</button>
               </div>
+            </div>
+            <div class="setting-row setting-row-stack">
+              <div class="setting-info">
+                <div class="setting-label">Previous location</div>
+                <span class="setting-desc">Changing a path keeps old drafts and local history separate. No files are moved.</span>
+              </div>
+              {#key previousWorkspacePath}
+                <PreviousRecovery initialPath={previousWorkspacePath} />
+              {/key}
             </div>
             {#if workspaces.length === 0}
               <div class="setting-row"><span class="setting-desc">No saved workspaces.</span></div>

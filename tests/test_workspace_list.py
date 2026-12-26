@@ -1,5 +1,6 @@
 """Tests for registration of workspace paths without changing workspace files."""
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,41 @@ class WorkspaceListTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bridge.relocate_workspace(old, new)
         self.assertEqual(load_settings(self.settings)["workspaces"], [new, old])
+
+    def test_previous_location_is_read_only_and_separate_after_relocation(self) -> None:
+        old = self.workspace
+        target = self.root / "replacement"
+        target.mkdir()
+        self.bridge.add_workspace(str(old))
+        for root, text in ((old, "old"), (target, "different")):
+            file = root / "keep.txt"
+            file.write_bytes(("\ufeff" + text + "\r\n").encode())
+            version = hashlib.sha256(file.read_bytes()).hexdigest()
+            self.bridge._history.record_current_file(root, "keep.txt", file, version)
+            workspace = self.bridge.open_workspace(str(root))["workspace_id"]
+            self.bridge.save_draft(workspace, "keep.txt", text + " draft", version)
+            self.bridge.close_workspace(workspace)
+        old.rename(self.root / "elsewhere")
+
+        def records() -> dict[Path, bytes]:
+            return {p: p.read_bytes() for folder in ["drafts", "history", "replacement"]
+                    for p in (self.root / folder).rglob("*") if p.is_file()}
+
+        before = records()
+        self.bridge.relocate_workspace(str(old), str(target))
+        workspace = self.bridge.open_workspace(str(target))["workspace_id"]
+        self.assertEqual(self.bridge.get_drafts(workspace, "keep.txt")[0]["text"], "different draft")
+        self.assertEqual(self.bridge.list_previous_drafts(str(old))[0]["text"], "old draft")
+        entry = self.bridge.list_previous_history(str(old), "keep.txt")[0]
+        self.assertEqual(self.bridge.read_previous_history(str(old), "keep.txt", entry["id"]), "old\r\n")
+        with self.assertRaises(FileNotFoundError):
+            self.bridge.read_previous_history(str(target), "keep.txt", entry["id"])
+        with self.assertRaises(ValueError):
+            self.bridge.list_previous_history(str(old), "../keep.txt")
+        with self.assertRaises(ValueError):
+            self.bridge.list_previous_drafts("relative")
+        self.assertFalse(old.exists())
+        self.assertEqual(records(), before)
 
     def test_invalid_directory_does_not_change_list(self) -> None:
         self.bridge.add_workspace(str(self.workspace))

@@ -1,10 +1,14 @@
 """Exercise literal workspace content search and editor snapshot handling."""
 
+import stat
+import sys
 import tempfile
 import threading
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from backend.modules.notes import TEXT_FILE_MAX_BYTES
 from backend.services.content_search import (
@@ -168,6 +172,45 @@ class ContentSearchTests(unittest.TestCase):
         paths = {hit["path"] for hit in response["results"]}
         self.assertEqual(paths, {"folder with spaces/line break.md", "-dash.md"})
         self.assertEqual(len(response["results"]), 2)
+
+    def test_disk_candidates_use_one_no_follow_stat_and_skip_unsafe_files(self) -> None:
+        candidates = ["plain.md", "symlink.md", "denied.md"]
+        allowed = {"plain.md"}
+        if sys.platform == "win32":
+            candidates += ["junction.md", "cloud.md"]
+            allowed.add("cloud.md")
+        for name in candidates:
+            (self.root / name).write_text("needle", encoding="utf-8")
+
+        original_stat = Path.stat
+        calls: list[str] = []
+
+        def metadata(path: Path, *, follow_symlinks: bool = True) -> object:
+            if path.parent != self.root or path.name not in candidates:
+                return original_stat(path, follow_symlinks=follow_symlinks)
+            self.assertFalse(follow_symlinks)
+            calls.append(path.name)
+            if path.name == "denied.md":
+                raise PermissionError("metadata unavailable")
+            mode = stat.S_IFLNK if path.name == "symlink.md" else stat.S_IFREG
+            tag = 0
+            if path.name == "junction.md":
+                tag = stat.IO_REPARSE_TAG_MOUNT_POINT
+            elif path.name == "cloud.md":
+                tag = 0x9000001A
+            return SimpleNamespace(st_mode=mode, st_size=6, st_reparse_tag=tag)
+
+        with (
+            patch.object(Path, "stat", metadata),
+            patch(
+                "backend.services.content_search._run_rg",
+                return_value=(False, False, None),
+            ) as run,
+        ):
+            result = self.search("needle")
+        self.assertCountEqual(calls, candidates)
+        self.assertEqual(set(run.call_args.kwargs["paths"]), allowed)
+        self.assertEqual(result["error"], "metadata unavailable")
 
     def test_snapshot_path_must_remain_inside_workspace(self) -> None:
         with self.assertRaises(ValueError):

@@ -322,15 +322,18 @@ def search_content(
                 if not _matches_filters(relative, path_needle, extension_filter):
                     continue
                 try:
-                    if path.is_symlink() or path.is_junction():
-                        continue
                     if workspace_ignore.is_excluded(relative):
                         continue
                     info = path.stat(follow_symlinks=False)
                 except OSError as error:
                     on_walk_error(error)
                     continue
-                if not stat.S_ISREG(info.st_mode):
+                # A single no-follow stat supplies type, junction tag and size.
+                # Keep cloud-backed regular files with unrelated reparse tags.
+                if not stat.S_ISREG(info.st_mode) or (
+                    sys.platform == "win32"
+                    and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+                ):
                     continue
                 if (
                     not relative.lower().endswith(".md")

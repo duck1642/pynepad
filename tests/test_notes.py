@@ -510,7 +510,10 @@ class NoteTests(unittest.TestCase):
 
         old_file = self.root / "old.txt"
         old_file.write_bytes(UTF8_BOM + b"hello\r\n")
-        bridge = Bridge()
+        app_data_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(app_data_directory.cleanup)
+        app_data = Path(app_data_directory.name)
+        bridge = Bridge(index_directory=app_data / "indexes", recovery_directory=app_data)
         self.addCleanup(bridge._close)
         window = TestWindow()
         bridge._attach_window(window)

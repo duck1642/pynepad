@@ -21,7 +21,10 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         self.base = Path(directory)
         self.root = self.base / "notes"
         self.root.mkdir()
-        self.bridge = Bridge(index_directory=self.base / "indexes")
+        self.bridge = Bridge(
+            index_directory=self.base / "indexes",
+            recovery_directory=self.base / "app-data",
+        )
         self.addCleanup(self.bridge._close)
 
     def test_name_search_and_move_plan_follow_hide_rules(self) -> None:

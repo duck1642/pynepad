@@ -10,18 +10,19 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TypedDict
 
+from backend.app.local_history import LocalHistoryStore
 from backend.modules.notes import (
-    NoteConflictError,
     TEXT_FILE_MAX_BYTES,
-    UTF16_UTF32_BOMS,
     UTF8_BOM,
+    UTF16_UTF32_BOMS,
+    NoteConflictError,
     save_note,
     save_text_file,
     workspace_file_path,
 )
 from backend.services.content_search import (
-    CaseMode,
     MAX_QUERY_CHARS,
+    CaseMode,
     _excerpt,
     _matches_filters,
     _normalize_extensions,
@@ -316,6 +317,7 @@ def apply_replace(
     case_mode: CaseMode = "ignore_case",
     regex: bool = False,
     ignore: WorkspaceIgnore | None = None,
+    history: LocalHistoryStore | None = None,
 ) -> ReplaceApplyResponse:
     """Apply find-and-replace only to targets whose disk version still matches preview."""
     if not isinstance(replacement, str):
@@ -386,9 +388,23 @@ def apply_replace(
             if count == 0:
                 continue
             if normalized.lower().endswith(".md"):
-                save_note(root, normalized, new_text, expected_version, has_bom)
+                save_note(
+                    root,
+                    normalized,
+                    new_text,
+                    expected_version,
+                    has_bom,
+                    history=history,
+                )
             else:
-                save_text_file(root, normalized, new_text, expected_version, has_bom)
+                save_text_file(
+                    root,
+                    normalized,
+                    new_text,
+                    expected_version,
+                    has_bom,
+                    history=history,
+                )
         except (OSError, NoteConflictError, ValueError, re.error) as error:
             result["failures"].append({"path": normalized, "error": str(error)})
             continue

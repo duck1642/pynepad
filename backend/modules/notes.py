@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 from urllib.parse import unquote, urlsplit
 
+from backend.app.local_history import HistoryVersionConflict, LocalHistoryStore
+
 UTF8_BOM = b"\xef\xbb\xbf"
 UTF16_UTF32_BOMS = (
     b"\xff\xfe\x00\x00",
@@ -289,7 +291,14 @@ def _file_version_and_mode(path: Path, label: str = "File") -> tuple[str, int]:
 
 
 def _save_workspace_bytes(
-    path: Path, data: bytes, expected_version: str, label: str = "File"
+    path: Path,
+    data: bytes,
+    expected_version: str,
+    label: str = "File",
+    *,
+    history: LocalHistoryStore | None = None,
+    workspace_root: Path | None = None,
+    relative_path: str | None = None,
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
@@ -305,6 +314,20 @@ def _save_workspace_bytes(
                 os.fsync(file.fileno())
         except FileNotFoundError as error:
             raise NoteConflictError(f"{label} was deleted or moved") from error
+
+        if history is not None:
+            if workspace_root is None or relative_path is None:
+                raise ValueError("Local history needs a workspace and relative path")
+            if hashlib.sha256(data).hexdigest() != expected_version:
+                try:
+                    history.record_current_file(
+                        workspace_root, relative_path, path, expected_version
+                    )
+                except HistoryVersionConflict as error:
+                    raise NoteConflictError(f"{label} changed on disk") from error
+
+        # Keep this final check after the history write. External changes are still
+        # caught here, while a small race remains between this check and os.replace.
         current_version, mode = _file_version_and_mode(path, label)
         if current_version != expected_version:
             raise NoteConflictError(f"{label} changed on disk")
@@ -344,6 +367,8 @@ def save_note(
     content: str,
     expected_version: str,
     has_bom: bool = False,
+    *,
+    history: LocalHistoryStore | None = None,
 ) -> NoteSnapshot:
     """Replace an unchanged note with UTF-8 content (with BOM when has_bom is True)."""
     if (
@@ -354,7 +379,15 @@ def save_note(
         raise TypeError("Content, expected version, and BOM flag must have valid types")
     path = note_path(root, relative)
     data = _encode_utf8_with_bom(content, has_bom)
-    version = _save_workspace_bytes(path, data, expected_version, label="Note")
+    version = _save_workspace_bytes(
+        path,
+        data,
+        expected_version,
+        label="Note",
+        history=history,
+        workspace_root=root,
+        relative_path=relative,
+    )
     return {
         "path": relative,
         "content": content,
@@ -448,6 +481,8 @@ def save_text_file(
     content: str,
     expected_version: str,
     has_bom: bool = False,
+    *,
+    history: LocalHistoryStore | None = None,
 ) -> TextFileSnapshot:
     """Replace an unchanged workspace text file atomically (writing BOM if has_bom)."""
     if (
@@ -462,7 +497,14 @@ def save_text_file(
         raise ValueError(f"Text file exceeds the {TEXT_FILE_MAX_BYTES}-byte limit")
     if b"\x00" in data:
         raise ValueError("Text files cannot contain NUL bytes")
-    version = _save_workspace_bytes(path, data, expected_version)
+    version = _save_workspace_bytes(
+        path,
+        data,
+        expected_version,
+        history=history,
+        workspace_root=root,
+        relative_path=relative,
+    )
     return {
         "path": relative,
         "content": content,

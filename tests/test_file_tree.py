@@ -10,6 +10,7 @@ from typing import Callable
 from unittest.mock import patch
 
 from backend.app.bridge import Bridge
+from backend.app.local_history import LocalHistoryStore
 from backend.modules.notes import (
     UTF8_BOM,
     NoteConflictError,
@@ -109,8 +110,13 @@ class MoveCommitTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
-        self.bridge = Bridge()
+        base = Path(temporary.name).resolve()
+        self.root = base / "workspace"
+        self.root.mkdir()
+        self.bridge = Bridge(
+            index_directory=base / "indexes",
+            recovery_directory=base / "app-data",
+        )
         self.addCleanup(self.bridge._close)
         self.workspace = self.bridge.open_workspace(str(self.root))["workspace_id"]
 
@@ -232,11 +238,19 @@ class MoveCommitTests(unittest.TestCase):
         ]
 
         def save_with_external_edit(
-            root: Path, path: str, content: str, version: str, has_bom: bool
+            root: Path,
+            path: str,
+            content: str,
+            version: str,
+            has_bom: bool,
+            *,
+            history: LocalHistoryStore | None = None,
         ) -> NoteSnapshot:
             if path == "a.md":
                 (root / path).write_bytes(b"external edit")
-            return save_note(root, path, content, version, has_bom)
+            return save_note(
+                root, path, content, version, has_bom, history=history
+            )
 
         with patch("backend.app.bridge.save_note", side_effect=save_with_external_edit):
             result = self.bridge.commit_move(

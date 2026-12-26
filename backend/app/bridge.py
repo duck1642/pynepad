@@ -13,6 +13,7 @@ from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app import recovery
+from backend.app.local_history import LocalHistoryStore
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
     SETTINGS_PATH,
@@ -34,14 +35,14 @@ from backend.app.workspace import (
 )
 from backend.modules.link_paths import path_after_move, resolve_moved_targets
 from backend.modules.notes import (
+    TEXT_FILE_MAX_BYTES,
+    UTF16_UTF32_BOMS,
     NoteBatch,
     NoteConflictError,
     NoteSnapshot,
     NoteVersion,
-    TEXT_FILE_MAX_BYTES,
     TextFileReadResult,
     TextFileSnapshot,
-    UTF16_UTF32_BOMS,
     list_markdown_notes,
     markdown_name,
     note_path,
@@ -125,6 +126,7 @@ class Bridge:
         self._index: WorkspaceIndex | None = None
         self._index_directory = index_directory
         self._recovery_directory = recovery_directory or SETTINGS_PATH.parent
+        self._history = LocalHistoryStore(self._recovery_directory / "history")
         self._lock = threading.RLock()
         self._window: Window | None = None
         self._signal_event = threading.Event()
@@ -815,6 +817,7 @@ class Bridge:
                 case_mode=case_mode,
                 regex=regex,
                 ignore=tree.ignore,
+                history=self._history,
             )
             for path in result["updated"]:
                 self._recheck_index(path)
@@ -853,6 +856,7 @@ class Bridge:
                 internal_directories=(
                     self._recovery_directory / "sessions",
                     self._recovery_directory / "drafts",
+                    self._recovery_directory / "history",
                 ),
             )
             workspace_index: WorkspaceIndex | None = None
@@ -1162,6 +1166,7 @@ class Bridge:
                         note["content"],
                         note["version"],
                         note.get("has_bom", False),
+                        history=self._history,
                     )
                 except (OSError, NoteConflictError, ValueError) as error:
                     result["failures"].append({"path": path, "error": str(error)})
@@ -1349,6 +1354,7 @@ class Bridge:
                 content,
                 version,
                 has_bom,
+                history=self._history,
             )
             self._recheck_index(path)
             return snapshot
@@ -1369,6 +1375,7 @@ class Bridge:
                 content,
                 version,
                 has_bom,
+                history=self._history,
             )
             if tree.ignore.is_ignore_file(Path(path)):
                 tree.ignore_file_changed((tree.root / path, None))

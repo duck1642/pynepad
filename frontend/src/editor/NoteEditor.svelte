@@ -681,6 +681,15 @@
   export function getDirtySnapshot(): SearchSnapshot | null {
     return session.dirty && session.path ? { path: session.path, content: session.text } : null
   }
+  export function getCompareSnapshot() {
+    return {
+      path: session.path ?? '',
+      currentText: session.text,
+      savedText: session.savedText,
+      diskText: session.conflict ? session.diskText : undefined,
+      conflict: session.conflict,
+    }
+  }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
   export function discardForClose(): Promise<boolean> { return session.discardForClose() }
   export function relocatePath(newPath: string) { session.relocate(newPath) }

@@ -276,6 +276,43 @@ const net = require('node:net');
     await page.keyboard.press('Escape');
     await dropdown.waitFor({ state: 'detached' });
 
+    // 12. Compare with saved version opens a read-only overlay and leaves the active editor intact.
+    await alphaPanel.getByRole('button', { name: 'Live', exact: true }).click();
+    await alphaPanel.getByRole('button', { name: 'Live', exact: true, pressed: true }).waitFor();
+    const alphaEditor = alphaPanel.locator('.cm-content').first();
+    await alphaEditor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nDIFF_TEST_CURRENT');
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    await searchInput.fill('>compare with saved version');
+    const compareCommand = dropdown.locator('.cmd-palette-item', { hasText: 'Compare with saved version' });
+    await compareCommand.waitFor();
+    await page.keyboard.press('Enter');
+    const diffDialog = page.getByRole('dialog', { name: 'alpha.md' });
+    await diffDialog.waitFor();
+    await diffDialog.getByText('Saved version', { exact: true }).waitFor();
+    await diffDialog.getByText('Current edits', { exact: true }).waitFor();
+    await diffDialog.getByText('DIFF_TEST_CURRENT', { exact: true }).waitFor();
+    await diffDialog.screenshot({ path: 'tmp/diff-study/app-saved-unified.png' });
+    await diffDialog.getByRole('button', { name: 'Side by Side' }).click();
+    await diffDialog.screenshot({ path: 'tmp/diff-study/app-saved-side-by-side.png' });
+    await diffDialog.getByRole('button', { name: 'Unified' }).click();
+    await page.keyboard.press('Escape');
+    await diffDialog.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.pane-editor-slot:not(.inactive) .cm-content').first().evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return tile.view.state.doc.toString().includes('DIFF_TEST_CURRENT');
+    }), true, 'Diff close must preserve the edited editor document');
+    await alphaEditor.click();
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('.pane-editor-slot:not(.inactive) .cm-content').first().evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return tile.view.state.doc.toString().includes('DIFF_TEST_CURRENT');
+    }), false, 'Diff open and close must preserve the editor undo history');
+
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless keyboard shortcut checks passed');
   } finally {

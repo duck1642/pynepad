@@ -58,6 +58,13 @@ export type DocumentEditorHandle = {
   checkExternalNow: () => Promise<void>
   hasUnsavedWork: () => boolean
   getDirtySnapshot?: () => SearchSnapshot | null
+  getCompareSnapshot?: () => {
+    path: string
+    currentText: string
+    savedText: string
+    diskText?: string
+    conflict: boolean
+  }
   closeStatus: () => EditorStatus
   discardForClose: () => Promise<boolean>
   relocatePath: (newPath: string) => void

@@ -39,6 +39,7 @@
   import { readNoteFast, readTextFileResultFast } from './app/fastFileRead'
   import TextEditor from './editor/TextEditor.svelte'
   import DraftRecovery from './components/DraftRecovery.svelte'
+  import DiffViewer from './components/DiffViewer.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
@@ -233,6 +234,13 @@
   let splitOpen = $derived(splitLayout.splitOpen)
   let focusedPane = $derived(splitLayout.focusedPane)
   let settingsTabOpen = $state(false)
+  let diffPayload = $state<{
+    title: string
+    beforeLabel: string
+    afterLabel: string
+    beforeText: string
+    afterText: string
+  } | null>(null)
   let tabStatuses = $state<Record<string, EditorStatus>>({})
   let documentInfo = $state<Record<string, DocumentInfo>>({})
   let activeDocumentInfo = $derived(activeTabKey ? documentInfo[activeTabKey] : undefined)
@@ -383,7 +391,7 @@
   let moving = $state(false)
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let inputPromptResolve: ((value: string | null) => void) | undefined
-  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen))
+  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload))
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
@@ -1967,6 +1975,18 @@
     closeOpenPopups()
     void commandSearch?.openAndFocus('command')
   }
+  function openDiff(target: 'saved' | 'disk') {
+    if (!activeTabKey) return
+    const snapshot = editors[activeTabKey]?.getCompareSnapshot?.()
+    if (!snapshot || (target === 'disk' && !snapshot.conflict)) return
+    diffPayload = {
+      title: snapshot.path,
+      beforeLabel: target === 'saved' ? 'Saved version' : 'Disk version',
+      afterLabel: 'Current edits',
+      beforeText: target === 'saved' ? snapshot.savedText : (snapshot.diskText ?? snapshot.savedText),
+      afterText: snapshot.currentText,
+    }
+  }
   let paletteCommands = $derived<PaletteCommand[]>(buildPaletteCommands({
     workspaceId,
     moving,
@@ -1990,6 +2010,9 @@
       }
       void instance.save()
     },
+    compareWithSaved: () => openDiff('saved'),
+    compareWithDisk: () => openDiff('disk'),
+    canCompareWithDisk: Boolean(activeTabKey && tabStatuses[activeTabKey]?.conflict),
     closeActiveTab: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
     toggleReadMode: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
     toggleSourceLiveMode: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
@@ -2950,6 +2973,15 @@
     onBulkCloseChoice={chooseBulkClose}
     onMovePromptChoice={chooseMovePrompt}
     onDeletePromptChoice={chooseDeletePrompt}
+  />
+  <DiffViewer
+    open={diffPayload !== null}
+    title={diffPayload?.title ?? ''}
+    beforeLabel={diffPayload?.beforeLabel ?? ''}
+    afterLabel={diffPayload?.afterLabel ?? ''}
+    beforeText={diffPayload?.beforeText ?? ''}
+    afterText={diffPayload?.afterText ?? ''}
+    onClose={() => diffPayload = null}
   />
   {#if settingsTabOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

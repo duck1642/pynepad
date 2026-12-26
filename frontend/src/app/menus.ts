@@ -138,6 +138,9 @@ export type PaletteCommandsDeps = {
   openSearch: (mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) => void
   newNote: () => void
   saveActiveFile: () => void
+  compareWithSaved: () => void
+  compareWithDisk: () => void
+  canCompareWithDisk: boolean
   closeActiveTab: () => void
   toggleReadMode: () => void
   toggleSourceLiveMode: () => void
@@ -198,6 +201,22 @@ export function buildPaletteCommands(deps: PaletteCommandsDeps): PaletteCommand[
       shortcut: s.save ? formatShortcutDisplay(s.save) : '',
       disabled: !deps.activeTabKey || deps.tabsLocked,
       run: () => deps.saveActiveFile(),
+    },
+    {
+      id: 'compare-saved',
+      label: 'Compare with saved version',
+      category: 'File',
+      disabled: !deps.activeTabKey || deps.tabsLocked || deps.moving,
+      opensOverlay: true,
+      run: () => deps.compareWithSaved(),
+    },
+    {
+      id: 'compare-disk',
+      label: 'Compare with disk version',
+      category: 'File',
+      disabled: !deps.activeTabKey || !deps.canCompareWithDisk || deps.tabsLocked || deps.moving,
+      opensOverlay: true,
+      run: () => deps.compareWithDisk(),
     },
     {
       id: 'close-tab',

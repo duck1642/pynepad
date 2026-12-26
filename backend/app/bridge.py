@@ -39,6 +39,7 @@ from backend.app.workspace import (
     load_workspace_settings,
     save_workspace_settings,
     update_workspace_appearance,
+    validate_template_date_format,
 )
 from backend.modules.link_paths import path_after_move, resolve_moved_targets
 from backend.modules.notes import (
@@ -68,6 +69,11 @@ from backend.modules.notes import (
     validate_note_scan,
     workspace_file_path,
 )
+from backend.services.attachments import (
+    save_image_attachment,
+    save_workspace_attachment,
+    validate_attachment_folder,
+)
 from backend.services.content_replace import (
     ReplaceApplyResponse,
     ReplacePreviewResponse,
@@ -79,11 +85,6 @@ from backend.services.content_search import (
     SearchResponse,
     SearchSnapshot,
     search_content,
-)
-from backend.services.attachments import (
-    save_image_attachment,
-    save_workspace_attachment,
-    validate_attachment_folder,
 )
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
@@ -616,6 +617,8 @@ class Bridge:
         time_format: str,
     ) -> dict[str, str | None]:
         """Save the workspace's Markdown template folder and date/time formats."""
+        validate_template_date_format(date_format)
+        validate_template_date_format(time_format)
         with self._lock:
             tree = self._require_tree(workspace_id)
             root = tree.root.resolve(strict=True)

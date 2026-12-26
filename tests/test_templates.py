@@ -93,12 +93,35 @@ class WorkspaceTemplateTests(unittest.TestCase):
     def test_invalid_formats_do_not_replace_saved_settings(self) -> None:
         (self.workspace / "templates").mkdir()
         self.bridge.set_template_settings(self.workspace_id, "templates", "YYYY-MM-DD", "HH:mm")
-        for date_format, time_format in (("", "HH:mm"), ("YYYY-MM-DD", "x" * 101), ("YYYY\nMM", "HH:mm")):
-            with self.subTest(date_format=date_format, time_format=time_format), self.assertRaises(ValueError):
-                self.bridge.set_template_settings(self.workspace_id, "templates", date_format, time_format)
+        invalid = (
+            ("", "HH:mm"),
+            ("YYYY-MM-DD", "x" * 101),
+            ("YYYY\nMM", "HH:mm"),
+            ("MMM DD, YYYY", "HH:mm"),
+            ("YYYY-MM-Do", "HH:mm"),
+            ("dddd, MMMM D", "HH:mm"),
+            ("[YYYY]", "HH:mm"),
+        )
+        for date_format, time_format in invalid:
+            with self.subTest(date_format=date_format, time_format=time_format):
+                with self.assertRaises(ValueError):
+                    self.bridge.set_template_settings(
+                        self.workspace_id,
+                        "templates",
+                        date_format,
+                        time_format,
+                    )
         settings = load_workspace_settings(self.workspace)
         self.assertEqual(settings["template_date_format"], "YYYY-MM-DD")
         self.assertEqual(settings["template_time_format"], "HH:mm")
+
+    def test_contiguous_numeric_template_tokens_are_valid(self) -> None:
+        (self.workspace / "templates").mkdir()
+        saved = self.bridge.set_template_settings(
+            self.workspace_id, "templates", "YYYYMMDDHHmmss", "HHmmss"
+        )
+        self.assertEqual(saved["template_date_format"], "YYYYMMDDHHmmss")
+        self.assertEqual(saved["template_time_format"], "HHmmss")
 
     def test_symlinked_template_files_and_directories_are_skipped(self) -> None:
         root = self.workspace / "templates"

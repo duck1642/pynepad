@@ -37,6 +37,7 @@ const net = require('node:net');
       const templates = new Map([
         ['templates/daily.md', '\n\n## Template for {{title}}\nDate: {{date}}\nTime: {{time}}\nExact: {{date:YYYYMMDDHHmmss}}'],
         ['templates/empty.md', ''],
+        ['templates/unsupported-format.md', '\n\nDate: {{date:Do MMM}}'],
         ['note.md', '# Current note'],
       ]);
       window.templateSettings = { folder: '.', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' };
@@ -118,6 +119,12 @@ const net = require('node:net');
     await page.getByRole('option', {name:/empty\.md/}).click();
     await page.locator('.template-picker-dialog').waitFor({state:'detached'});
     assert.equal(await editorFor('note.md').innerText(), originalTemplateDoc, 'an empty template closes without reporting a mode error');
+    await runPaletteCommand('Insert template');
+    await page.locator('.template-picker-dialog').waitFor();
+    await page.getByRole('option', {name:/unsupported-format\.md/}).click();
+    await page.locator('.template-picker-error').getByText(/Unsupported template date\/time format/).waitFor();
+    assert.equal(await editorFor('note.md').innerText(), originalTemplateDoc, 'unsupported inline formats do not partially insert a template');
+    await page.getByRole('button', {name:'Cancel', exact:true}).click();
     await page.locator('.note-panel[data-note-path="note.md"] .note-mode-group').getByRole('button', {name:'Source'}).click();
     await editorFor('note.md').focus();
     await page.keyboard.press('Control+End');
@@ -132,6 +139,10 @@ const net = require('node:net');
     await page.locator('.note-panel[data-note-path="note.md"] .note-mode-group').getByRole('button', {name:'Live'}).click();
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', {name:'Open Settings'}).click();
+    await page.getByLabel('Template date format').fill('MMM');
+    await page.getByRole('button', {name:'Save template settings'}).click();
+    await page.getByText(/Date format: Unsupported template date\/time format/, {exact:false}).waitFor();
+    assert.equal(await page.evaluate(() => window.templateSettings.dateFormat), 'YYYY-MM-DD', 'unsupported formats are rejected before settings change');
     await page.getByLabel('Template date format').fill('DD/MM/YYYY');
     await page.getByLabel('Template time format').fill('HH:mm:ss');
     await page.getByRole('button', {name:'Save template settings'}).click();

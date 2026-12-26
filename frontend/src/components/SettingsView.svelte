@@ -1314,7 +1314,7 @@
               <div class="setting-row setting-row-stack">
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Templates:</span><span class="setting-label">Template folder and date/time formats</span></div>
-                  <span class="setting-desc">Choose a workspace folder containing Markdown templates. Use &#123;&#123;title&#125;&#125;, &#123;&#123;date&#125;&#125;, &#123;&#123;time&#125;&#125; or a custom date/time format such as &#123;&#123;date:YYYYMMDDHHmmss&#125;&#125; in a template. Supported tokens: YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s.</span>
+                  <span class="setting-desc">Choose a workspace folder containing Markdown templates. Use &#123;&#123;title&#125;&#125;, &#123;&#123;date&#125;&#125;, &#123;&#123;time&#125;&#125; or a custom numeric format such as &#123;&#123;date:YYYYMMDDHHmmss&#125;&#125;. Supported tokens: YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s. Use punctuation or spaces between tokens. Moment month names, ordinal tokens and bracketed literals are not supported.</span>
                   {#if templateSettingsMessage}<span role="status" class="setting-feedback">{templateSettingsMessage}</span>{/if}
                 </div>
                 <div class="template-settings-fields">

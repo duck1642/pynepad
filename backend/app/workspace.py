@@ -8,6 +8,60 @@ from pathlib import Path
 from typing import cast
 
 DEFAULT_ATTACHMENT_FOLDER = ".attachments"
+TEMPLATE_DATE_FORMAT_HELP = (
+    "Use only YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s, plus punctuation "
+    "or spaces. Month names, ordinal tokens, and bracketed Moment literals "
+    "are not supported."
+)
+
+
+def validate_template_date_format(value: object) -> None:
+    """Accept only the built-in numeric date/time token subset."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 100
+        or any(char in value for char in ("\n", "\r", "\x00"))
+    ):
+        raise ValueError(
+            "Template date/time formats must be 1 to 100 characters on one line"
+        )
+
+    allowed_run_lengths = {
+        "Y": (2, 4),
+        "M": (1, 2),
+        "D": (1, 2),
+        "H": (1, 2),
+        "m": (1, 2),
+        "s": (1, 2),
+    }
+    index = 0
+    while index < len(value):
+        character = value[index]
+        if character in "[]":
+            raise ValueError(
+                f"Unsupported template date/time format. {TEMPLATE_DATE_FORMAT_HELP}"
+            )
+        if not character.isalpha():
+            index += 1
+            continue
+
+        end = index + 1
+        while end < len(value) and value[end] == character:
+            end += 1
+        if end - index not in allowed_run_lengths.get(character, ()):
+            word_start = index
+            while word_start > 0 and value[word_start - 1].isalpha():
+                word_start -= 1
+            word_end = end
+            while word_end < len(value) and value[word_end].isalpha():
+                word_end += 1
+            token = value[word_start:word_end]
+            raise ValueError(
+                f"Unsupported template date/time format near {token!r}. "
+                f"{TEMPLATE_DATE_FORMAT_HELP}"
+            )
+        index = end
 
 
 def default_workspace_settings() -> dict[str, object]:

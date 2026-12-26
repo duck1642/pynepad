@@ -89,7 +89,7 @@
     isProtectedPath,
   } from './app/menus'
   import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './app/shortcuts'
-  import { formatTemplateDate, interpolateTemplate } from './app/templates'
+  import { formatTemplateDate, interpolateTemplate, validateTemplateDateFormat } from './app/templates'
   import { resolvePalettePrefixes, type PaletteCommand } from './app/paletteModes'
   import type {
     AppearanceFonts,
@@ -2791,8 +2791,18 @@
     const api = window.pywebview?.api
     const id = workspaceId
     if (!api?.set_template_settings || !id || templateSettingsSaving) return false
-    templateSettingsSaving = true
     templateSettingsMessage = ''
+    const dateFormatError = validateTemplateDateFormat(dateFormat)
+    if (dateFormatError) {
+      templateSettingsMessage = `Date format: ${dateFormatError}`
+      return false
+    }
+    const timeFormatError = validateTemplateDateFormat(timeFormat)
+    if (timeFormatError) {
+      templateSettingsMessage = `Time format: ${timeFormatError}`
+      return false
+    }
+    templateSettingsSaving = true
     try {
       const result = await api.set_template_settings(id, folder.trim() || null, dateFormat, timeFormat)
       if (id !== workspaceId) return false
@@ -2802,7 +2812,11 @@
       templateSettingsMessage = 'Template settings saved.'
       return true
     } catch (error) {
-      if (id === workspaceId) templateSettingsMessage = 'Could not save template settings. Choose an existing folder inside the workspace and valid date/time formats.'
+      if (id === workspaceId) {
+        templateSettingsMessage = error instanceof Error
+          ? error.message
+          : 'Could not save template settings. Check the folder and date/time formats.'
+      }
       console.error(error)
       return false
     } finally {
@@ -2907,10 +2921,17 @@
     if (activeTab?.kind !== 'markdown' || !activeTabKey) return
     const editor = editors[activeTabKey]
     if (!editor?.insertTextAtCursor) return
-    const now = new Date()
-    const format = kind === 'date' ? templateDateFormat : templateTimeFormat
-    if (!editor.insertTextAtCursor(formatTemplateDate(now, format))) {
-      setWorkspaceMessage('Switch to Live or Source mode before inserting the date or time.', 'warning')
+    try {
+      const now = new Date()
+      const format = kind === 'date' ? templateDateFormat : templateTimeFormat
+      if (!editor.insertTextAtCursor(formatTemplateDate(now, format))) {
+        setWorkspaceMessage('Switch to Live or Source mode before inserting the date or time.', 'warning')
+      }
+    } catch (error) {
+      setWorkspaceMessage(
+        error instanceof Error ? error.message : 'The template date/time format is unsupported.',
+        'warning',
+      )
     }
   }
   async function revealFolder(path: string): Promise<boolean> {

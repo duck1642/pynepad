@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict'
 import { history, redo, undo } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
-import { createTemplateInsertion, formatTemplateDate, interpolateTemplate } from '../src/app/templates.ts'
+import { createTemplateInsertion, formatTemplateDate, interpolateTemplate, validateTemplateDateFormat } from '../src/app/templates.ts'
 import { noteLineEndings, noteText } from '../src/editor/noteLineEndings.ts'
 
 const now = new Date(2026, 5, 16, 20, 31, 41)
 assert.equal(formatTemplateDate(now, 'YYYY-MM-DD HH:mm:ss'), '2026-06-16 20:31:41')
 assert.equal(formatTemplateDate(now, 'YYYYMMDDHHmmss'), '20260616203141')
 assert.equal(formatTemplateDate(now, 'YY/M/D H:m:s'), '26/6/16 20:31:41')
-assert.equal(formatTemplateDate(now, 'dddd MMMM'), 'dddd MMMM', 'unsupported longer tokens stay literal')
+assert.equal(validateTemplateDateFormat('YYYYMMDDHHmmss'), null)
+for (const format of ['Do', 'MMM', 'MMMM', 'dddd', '[YYYY]']) {
+  assert.match(validateTemplateDateFormat(format) ?? '', /Unsupported template date\/time format/)
+  assert.throws(() => formatTemplateDate(now, format), /Unsupported template date\/time format/)
+  assert.throws(
+    () => interpolateTemplate('{{date:FORMAT}}'.replace('FORMAT', format), {
+      title: 'Daily note', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm', now,
+    }),
+    /Unsupported template date\/time format/,
+  )
+}
 
 const rendered = interpolateTemplate(
   '# {{title}}\n{{date}} {{time}}\n{{date:YYYYMMDDHHmmss}} {{time:H:mm}}\n{{unknown}}',

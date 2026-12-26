@@ -956,7 +956,46 @@ class BridgeLocalHistoryTests(unittest.TestCase):
         self.assertEqual(saved["version"], hashlib.sha256(b"after").hexdigest())
 
     @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
-    def test_save_does_not_overwrite_external_change_after_retryable_replace_error(self) -> None:
+    def test_save_stops_after_six_transient_windows_replace_errors(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        actual_replace = os.replace
+        replace_attempts = 0
+
+        def normalized(value: object) -> str:
+            return os.path.normcase(
+                os.path.normpath(str(Path(value).resolve(strict=False)))
+            )
+
+        def always_deny(source: object, destination: object) -> None:
+            nonlocal replace_attempts
+            if normalized(destination) == normalized(path):
+                replace_attempts += 1
+                raise PermissionError(
+                    errno.EACCES,
+                    "simulated persistent reader lock",
+                    str(destination),
+                    5,
+                )
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=always_deny):
+            with self.assertRaisesRegex(
+                PermissionError, "simulated persistent reader lock"
+            ):
+                self.bridge.save_note(
+                    self.workspace, "note.md", "after", initial["version"]
+                )
+
+        self.assertEqual(replace_attempts, 6)
+        self.assertEqual(path.read_bytes(), b"before")
+        self.assertEqual(list(path.parent.glob(".acornwiki-*")), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_save_does_not_overwrite_external_change_after_retryable_replace_error(
+        self,
+    ) -> None:
         path = self.root / "note.md"
         path.write_bytes(b"before")
         initial = self.bridge.read_note(self.workspace, "note.md")

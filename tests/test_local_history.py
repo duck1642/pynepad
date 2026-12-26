@@ -325,6 +325,37 @@ class LocalHistoryStoreTests(unittest.TestCase):
                 ],
             )
 
+    @unittest.skipUnless(os.name == "nt", "Windows no-replace rename semantics")
+    def test_destination_created_after_preflight_is_never_replaced(self) -> None:
+        source = self.root / "old.md"
+        source.write_bytes(b"previous")
+        self.store.record_current_file(
+            self.root, "old.md", source, hashlib.sha256(b"previous").hexdigest()
+        )
+        plan = self.store.plan_path_moves(self.root, [("old.md", "new.md")])
+        destination_bucket = plan[0]["destination_bucket"]
+        actual_rename = self.store._rename_directory_without_replacement
+
+        def create_collision(source_bucket: Path, target_bucket: Path) -> None:
+            target_bucket.mkdir()
+            (target_bucket / "unrelated-data").write_bytes(b"keep")
+            actual_rename(source_bucket, target_bucket)
+
+        with patch.object(
+            self.store,
+            "_rename_directory_without_replacement",
+            side_effect=create_collision,
+        ):
+            failures = self.store.apply_path_moves(plan)
+
+        self.assertEqual(len(failures), 1)
+        self.assertEqual((destination_bucket / "unrelated-data").read_bytes(), b"keep")
+        self.assertEqual(
+            [item["data"] for item in self.store.list_snapshots(self.root, "old.md")],
+            [b"previous"],
+        )
+        self.assertEqual(self.store.list_snapshots(self.root, "new.md"), [])
+
 
 class BridgeLocalHistoryTests(unittest.TestCase):
     def setUp(self) -> None:

@@ -369,7 +369,7 @@ def apply_replace(
         loaded = _read_versioned_text(root, normalized)
         if loaded is None:
             result["failures"].append(
-                {"path": normalized, "error": "File changed on disk since preview"}
+                {"path": normalized, "error": "Could not read this file as editable text. Check that it exists and is accessible."}
             )
             continue
         text, current_version, has_bom = loaded

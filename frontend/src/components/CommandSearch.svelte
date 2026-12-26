@@ -14,6 +14,7 @@
     MetadataMalformedNote,
     MetadataNoteMatch,
     ReplacePreviewResponse,
+    ReplaceFailure,
     ReplaceTarget,
     SearchSnapshot,
   } from '../sharedTypes'
@@ -92,6 +93,7 @@
   let replaceSelected = $state<Record<string, boolean>>({})
   let replaceStatus = $state('')
   let replaceError = $state(false)
+  let replaceFailures = $state<ReplaceFailure[]>([])
   let replaceToken = 0
   let replaceApplyToken = 0
   let selectedReplaceTargets = $derived<ReplaceTarget[]>(
@@ -592,6 +594,7 @@
     replaceSelected = {}
     replaceStatus = ''
     replaceError = false
+    replaceFailures = []
   }
 
   function clearReplacePreview() {
@@ -603,6 +606,7 @@
       if (!replaceApplying) {
         replaceStatus = ''
         replaceError = false
+        replaceFailures = []
       }
     }
   }
@@ -631,6 +635,7 @@
     replaceSelected = {}
     replaceStatus = ''
     replaceError = false
+    replaceFailures = []
     const activeCaseMode = caseMode
     const activeRegexMode = regexMode
     const activePathFilter = pathFilter.trim() || null
@@ -699,8 +704,8 @@
         }
         if (result.failures.length > 0) {
           replaceError = true
-          const firstError = result.failures[0]
-          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} failed (${firstError.path}: ${firstError.error}).`
+          replaceFailures = result.failures
+          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} file(s) failed.`
         } else {
           replaceError = false
           replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
@@ -1203,6 +1208,21 @@
           <div class="cmd-replace-panel">
             {#if replaceStatus}
               <p class={replaceError ? 'cmd-search-alert' : 'cmd-search-status'} role={replaceError ? 'alert' : 'status'}>{replaceStatus}</p>
+            {/if}
+            {#if replaceFailures.length > 0}
+              <div class="cmd-replace-files" role="region" aria-label="Files that failed to replace" style="max-height: min(28vh, 220px); overflow-y: auto;">
+                <div role="list" aria-label="Replace failures" style="display: flex; flex-direction: column; gap: 6px;">
+                  {#each replaceFailures as failure, index (`${failure.path}:${index}`)}
+                    <div class="cmd-replace-file" role="listitem" style="flex: none;">
+                      <div class="cmd-replace-file-header" style="cursor: default;">
+                        <Icon name={fileIconFor(failure.path)} size={13} class={`file-icon-${fileIconFor(failure.path)}`} />
+                        <span class="cmd-replace-file-path" title={failure.path} style="white-space: normal; overflow-wrap: anywhere;">{failure.path}</span>
+                      </div>
+                      <div class="cmd-replace-diff" style="overflow-wrap: anywhere;">{failure.error}</div>
+                    </div>
+                  {/each}
+                </div>
+              </div>
             {/if}
             {#if replacePreview && !replacePreview.error}
               {#if replacePreview.skipped_dirty.length > 0}

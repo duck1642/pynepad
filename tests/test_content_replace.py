@@ -101,6 +101,18 @@ class ContentReplaceTests(unittest.TestCase):
         self.assertEqual([f["path"] for f in preview["files"]], ["clean.md"])
         self.assertEqual(preview["skipped_dirty"], ["dirty.md"])
 
+    def test_deleted_target_is_not_recreated_or_reported_as_a_version_change(self) -> None:
+        target = self.root / "missing.md"
+        target.write_text("old", encoding="utf-8")
+        item = preview_replace(self.root, "old", "new")["files"][0]
+        target.unlink()
+        result = apply_replace(self.root, "old", "new", [
+            {"path": item["path"], "version": item["version"]}
+        ])
+        self.assertFalse(target.exists())
+        self.assertEqual(result["updated"], [])
+        self.assertIn("Could not read", result["failures"][0]["error"])
+
     def test_version_conflict_fails_only_changed_file(self) -> None:
         first = self.root / "first.md"
         second = self.root / "second.md"

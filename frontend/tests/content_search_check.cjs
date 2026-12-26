@@ -70,6 +70,7 @@ async function maybeScreenshot(page, filename) {
       window.contentSearchCalls = [];
       window.replacePreviewCalls = [];
       window.replaceApplyCalls = [];
+      window.failReplace = false;
       window.cancelSearchCalls = 0;
 
       window.pywebview = {
@@ -129,8 +130,14 @@ async function maybeScreenshot(page, filename) {
             window.replaceApplyCalls.push({ query, replacement, targets, caseMode, regex });
             return {
               updated: targets.map((t) => t.path),
-              failures: [],
-              total_replacements: 1,
+              failures: window.failReplace
+                ? [
+                    { path: 'rep_a.md', error: 'File changed on disk since preview.' },
+                    { path: 'rep_b.md', error: 'Permission denied.' },
+                    { path: 'rep_locked.md', error: 'The file is locked by another process.' },
+                  ]
+                : [],
+              total_replacements: window.failReplace ? 2 : 1,
             };
           },
           search_workspace_content: async (_id, query, caseMode, pathFilter, extensions, _limit, snapshots, regex) => {
@@ -305,6 +312,23 @@ async function maybeScreenshot(page, filename) {
     await dropdown.getByText('Replaced 1 match(es) in 1 file(s).', { exact: true }).waitFor();
     const applyCall = await page.evaluate(() => window.replaceApplyCalls[0]);
     assert.deepEqual(applyCall.targets, [{ path: 'alpha.md', version: 'v-alpha' }]);
+
+    // 10. Every failed path and its reason is visible after a partial Replace All failure.
+    await page.evaluate(() => { window.failReplace = true; });
+    await dropdown.getByRole('button', { name: 'Preview', exact: true }).click();
+    await dropdown.getByRole('button', { name: 'Replace all', exact: true }).waitFor();
+    await dropdown.getByRole('button', { name: 'Replace all', exact: true }).click();
+    const failureRegion = dropdown.getByRole('region', { name: 'Files that failed to replace' });
+    await failureRegion.waitFor();
+    await dropdown.getByRole('alert').getByText('3 file(s) failed.').waitFor();
+    for (const [file, reason] of [
+      ['rep_a.md', 'File changed on disk since preview.'],
+      ['rep_b.md', 'Permission denied.'],
+      ['rep_locked.md', 'The file is locked by another process.'],
+    ]) {
+      await failureRegion.getByText(file, { exact: true }).waitFor();
+      await failureRegion.getByText(reason, { exact: true }).waitFor();
+    }
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless content search checks passed');

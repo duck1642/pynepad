@@ -349,7 +349,9 @@ export class FileSession {
     this.clearDraftTimers()
     clearTimeout(this.externalTimer)
     const previousPath = this.path
-    if (this.dirty && previousPath) void this.queueDraftSave(previousPath, this.text, this.version)
+    if (this.dirty && !this.restoredWithoutEdit && !this.discardedCurrentContent && previousPath) {
+      void this.queueDraftSave(previousPath, this.text, this.version)
+    }
     this.operation += 1
     this.draftRecoveryPending = false
     this.otherDrafts = []

@@ -202,7 +202,7 @@ async function stopChild(child) {
     const workspaceLabel = await workspaceOption.getAttribute('aria-label');
     assert.equal(
       workspaceLabel?.toLocaleLowerCase(),
-      workspace.toLocaleLowerCase(),
+      fs.realpathSync.native(workspace).toLocaleLowerCase(),
     );
     await workspaceOption.click();
     await page.getByRole('button', { name: 'main.md', exact: true }).click();

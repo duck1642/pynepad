@@ -54,6 +54,38 @@ class ContentReplaceTests(unittest.TestCase):
         self.assertEqual((other / "note.md").read_bytes(), b"old bytes")
         self.assertEqual((self.root / "relocated" / "note.md").read_bytes(), b"old bytes")
 
+    def test_replace_file_path_checks_links_before_resolving_and_validates_syntax(self) -> None:
+        from backend.services import content_replace
+
+        linked = self.root / "linked"
+        linked.mkdir()
+        (linked / "note.md").write_text("old", encoding="utf-8")
+        calls: list[str] = []
+        original_wfp = content_replace.workspace_file_path
+        path_type = type(self.root)
+        original_is_junction = path_type.is_junction
+
+        def track_wfp(root: Path, relative: str) -> Path:
+            calls.append(f"resolve:{relative}")
+            return original_wfp(root, relative)
+
+        def fake_junction(candidate: Path) -> bool:
+            if candidate == linked:
+                calls.append("is_junction:linked")
+                return True
+            return original_is_junction(candidate)
+
+        with (
+            patch.object(content_replace, "workspace_file_path", track_wfp),
+            patch.object(path_type, "is_junction", fake_junction),
+        ):
+            with self.assertRaisesRegex(ValueError, "linked workspace file"):
+                content_replace._replace_file_path(self.root, "linked/note.md")
+            with self.assertRaisesRegex(ValueError, "workspace-relative"):
+                content_replace._replace_file_path(self.root, "../outside.md")
+
+        self.assertEqual(calls, ["is_junction:linked"])
+
     def test_literal_preview_and_apply_preserves_bom_and_crlf(self) -> None:
         note = self.root / "note.md"
         note.write_bytes(UTF8_BOM + b"# Title\r\nhello world\r\nhello \\1\r\n")

@@ -95,6 +95,9 @@ class WorkspaceTemplateTests(unittest.TestCase):
         self.bridge.set_template_settings(self.workspace_id, "templates", "YYYY-MM-DD", "HH:mm")
         invalid = (
             ("", "HH:mm"),
+            ("   ", "HH:mm"),
+            ("\t", "HH:mm"),
+            ("YYYY-MM-DD", "   "),
             ("YYYY-MM-DD", "x" * 101),
             ("YYYY\nMM", "HH:mm"),
             ("MMM DD, YYYY", "HH:mm"),

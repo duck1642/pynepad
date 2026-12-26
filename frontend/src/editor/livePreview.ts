@@ -51,6 +51,7 @@ export type LivePreviewOptions = {
   loadMarkdownNoteEmbed: (src: string, label: string, notePath: string) => Promise<MarkdownNoteEmbedData>
   renderMarkdownNoteEmbed: (data: MarkdownNoteEmbedData) => HTMLElement
   onMarkdownNoteEmbedMounted: (node: HTMLElement) => void | (() => void)
+  getMediaUrl?: () => string
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -132,7 +133,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-link:not(.cm-lp-link-editing)')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-text-embed, .cm-lp-note-embed, .cm-lp-link:not(.cm-lp-link-editing)')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -210,9 +211,9 @@ const treeProgressPlugin = ViewPlugin.fromClass(
 )
 
 function parseImageSyntax(raw: string): { alt: string; src: string } | null {
-  const match = /^!\[([^\]]*)\]\(([^\s)"']+)(?:\s+["'][^)]*["'])?\)$/.exec(raw)
+  const match = /^!\[([^\]]*)\]\(\s*(?:<([^<>]+)>|([^\s<)"][^\s)"]*))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/.exec(raw)
   if (!match) return null
-  return { alt: match[1] ?? '', src: match[2] ?? '' }
+  return { alt: match[1] ?? '', src: match[2] ?? match[3] ?? '' }
 }
 
 function extractLinkHref(state: EditorView['state'], node: SyntaxNode): string {
@@ -517,7 +518,13 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
 
         if (name === 'Image') {
           const parsed = parseImageSyntax(state.sliceDoc(from, to))
-          if (!parsed || !options.resolveImageSrc(parsed.src)) return
+          if (!parsed) return
+          const isEmbed = (
+            isMarkdownNoteEmbedPath(parsed.src)
+            || isSupportedTextEmbedPath(parsed.src)
+            || isPdfAttachmentPath(parsed.src)
+          )
+          if (!isEmbed && !options.resolveImageSrc(parsed.src)) return
           if (!isCursorOnLine(state, from, to)) {
             ranges.push(HIDE_DECO.range(from, to))
             return false
@@ -630,6 +637,7 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
           () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
           options.renderMarkdownNoteEmbed,
           options.onMarkdownNoteEmbedMounted,
+          options.getMediaUrl?.() ?? '',
         )
       } else if (isSupportedTextEmbedPath(parsed.src)) {
         widget = new TextEmbedWidget(

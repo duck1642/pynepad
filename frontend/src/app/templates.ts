@@ -30,7 +30,7 @@ const FORMAT_HELP =
   'Use only YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s, plus punctuation or spaces. Month names, ordinal tokens, and bracketed Moment literals are not supported.'
 
 export function validateTemplateDateFormat(format: string): string | null {
-  if (!format || format.length > 100 || /[\r\n\0]/.test(format)) {
+  if (!format || !format.trim() || format.length > 100 || /[\r\n\0]/.test(format)) {
     return 'Template date/time formats must be 1 to 100 characters on one line.'
   }
 
@@ -64,9 +64,9 @@ export function formatTemplateDate(date: Date, format: string): string {
   const error = validateTemplateDateFormat(format)
   if (error) throw new Error(error)
   return format.replace(DATE_PART_TOKEN, (token, offset: number, source: string) => {
-    const tokenLetter = token[0].toLowerCase()
-    const before = source[offset - 1]?.toLowerCase()
-    const after = source[offset + token.length]?.toLowerCase()
+    const tokenLetter = token[0]
+    const before = source[offset - 1]
+    const after = source[offset + token.length]
     if (before === tokenLetter || after === tokenLetter) return token
     return DATE_PARTS[token]?.(date) ?? token
   })

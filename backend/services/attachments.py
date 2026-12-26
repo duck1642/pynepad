@@ -126,10 +126,7 @@ def _safe_stem(filename: str) -> str:
     stem = re.sub(r"\s+", " ", stem).strip(" .")[:80].rstrip(" .")
     if not stem:
         stem = "pasted-image"
-    if stem.upper() in {
-        "CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)),
-        *(f"LPT{n}" for n in range(1, 10)),
-    }:
+    if ntpath.isreserved(stem):
         stem = f"_{stem}"
     return stem
 
@@ -144,25 +141,35 @@ def _attachment_leaf(filename: str, extension: str) -> tuple[str, str]:
     return _safe_stem(leaf), suffix
 
 
-def _decode_attachment_data(encoded_data: str) -> bytes:
+def _decode_attachment_data(
+    encoded_data: str,
+    *,
+    max_bytes: int | None = None,
+    error_message: str | None = None,
+) -> bytes:
     if not isinstance(encoded_data, str):
         raise ValueError("Attachment data must be base64 text")
-    max_encoded_length = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
+    effective_limit = MAX_ATTACHMENT_BYTES
+    effective_error = "Attachments must be 20 MiB or smaller"
+    if max_bytes is not None and max_bytes < effective_limit:
+        effective_limit = max_bytes
+        effective_error = error_message or effective_error
+    max_encoded_length = 4 * ((effective_limit + 2) // 3)
     if len(encoded_data) > max_encoded_length:
-        raise ValueError("Attachments must be 20 MiB or smaller")
+        raise ValueError(effective_error)
     try:
         data = base64.b64decode(encoded_data, validate=True)
     except (binascii.Error, ValueError) as error:
         raise ValueError("Attachment data is not valid base64") from error
     if not data:
         raise ValueError("Attachment data is empty")
-    if len(data) > MAX_ATTACHMENT_BYTES:
-        raise ValueError("Attachments must be 20 MiB or smaller")
+    if len(data) > effective_limit:
+        raise ValueError(effective_error)
     return data
 
 
 def _mime_is_compatible(mime_type: str, expected_mime: str, kind: str, extension: str) -> bool:
-    normalized = mime_type.strip().lower()
+    normalized = mime_type.split(";", 1)[0].strip().lower()
     if not normalized or normalized == "application/octet-stream":
         return True
     if kind in ("image", "pdf"):
@@ -174,6 +181,7 @@ def _mime_is_compatible(mime_type: str, expected_mime: str, kind: str, extension
             ".wav": {"audio/x-wav"},
             ".ogg": {"application/ogg"},
             ".oga": {"application/ogg"},
+            ".opus": {"audio/opus"},
         }
         return normalized == expected_mime or normalized in aliases.get(extension, set())
     if kind == "video":
@@ -194,13 +202,13 @@ def _save_attachment_bytes(
     folder = _workspace_folder(root, configured_folder)
     stem, extension = _attachment_leaf(filename, extension)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    resolved_root = root.resolve(strict=True)
+    if not folder.resolve(strict=True).is_relative_to(resolved_root):
+        raise ValueError("Attachment folder must stay inside the workspace")
 
     for index in range(1, 10_000):
         suffix = "" if index == 1 else f"-{index}"
         candidate = folder / f"{stem}{suffix}{extension}"
-        resolved_root = root.resolve(strict=True)
-        if not candidate.parent.resolve(strict=True).is_relative_to(resolved_root):
-            raise ValueError("Attachment folder must stay inside the workspace")
         try:
             descriptor = os.open(candidate, flags, 0o600)
         except FileExistsError:
@@ -281,9 +289,10 @@ def save_workspace_attachment(
     extension = Path(leaf).suffix.lower()
     image_mime = IMAGE_MIME_BY_EXTENSION.get(extension)
     if not extension:
+        normalized_mime = mime_type.split(";", 1)[0].strip().lower()
         image_extension_by_mime = {mime: ext for ext, mime in IMAGE_MIME_BY_EXTENSION.items()}
-        extension = image_extension_by_mime.get(mime_type.strip().lower(), "")
-        image_mime = mime_type.strip().lower() if extension else None
+        extension = image_extension_by_mime.get(normalized_mime, "")
+        image_mime = normalized_mime if extension else None
     audio_mime = AUDIO_TYPES.get(extension)
     video_mime = VIDEO_TYPES.get(extension)
     if image_mime:
@@ -307,12 +316,17 @@ def save_workspace_attachment(
 
     if not _mime_is_compatible(mime_type, expected_mime, kind, extension):
         raise ValueError("Attachment MIME type does not match its filename")
-    data = _decode_attachment_data(encoded_data)
+    if kind == "text":
+        data = _decode_attachment_data(
+            encoded_data,
+            max_bytes=MAX_TEXT_ATTACHMENT_BYTES,
+            error_message="Text attachments must be 2 MiB or smaller",
+        )
+    else:
+        data = _decode_attachment_data(encoded_data)
     if kind == "pdf" and not data.startswith(b"%PDF-"):
         raise ValueError("PDF data does not match its filename")
     if kind == "text":
-        if len(data) > MAX_TEXT_ATTACHMENT_BYTES:
-            raise ValueError("Text attachments must be 2 MiB or smaller")
         text_data = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
         if b"\0" in text_data:
             raise ValueError("Text attachments cannot contain NUL bytes")

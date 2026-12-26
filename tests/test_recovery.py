@@ -259,6 +259,74 @@ class RecoveryStorageTests(unittest.TestCase):
             [{"path": "Notes/good.md", "text": "good", "version": "v2"}],
         )
 
+    def test_unreadable_or_directory_draft_does_not_hide_other_drafts(self) -> None:
+        from backend.app import recovery
+
+        good_rev = save_draft(
+            self.data_dir, self.workspace, "Notes/good.md", "good", "v1"
+        )
+        identity = recovery._workspace_identity(self.workspace)
+        bad_dir = recovery._draft_path(
+            self.data_dir, identity, "Notes/dir.md"
+        ).with_suffix(f".{'a' * 32}.json")
+        bad_dir.mkdir(parents=True)
+        locked = recovery._draft_path(
+            self.data_dir, identity, "Notes/locked.md"
+        ).with_suffix(f".{'b' * 32}.json")
+        locked.write_text("{}", encoding="utf-8")
+
+        original_open = Path.open
+
+        def fail_locked(candidate: Path, *args: object, **kwargs: object) -> object:
+            if candidate == locked:
+                raise PermissionError(13, "Access is denied", str(candidate))
+            return original_open(candidate, *args, **kwargs)  # type: ignore[arg-type]
+
+        with patch.object(Path, "open", fail_locked):
+            drafts = list_drafts(self.data_dir, self.workspace)
+
+        self.assertEqual([d["revision"] for d in drafts], [good_rev])
+        self.assertIsNone(
+            load_draft(self.data_dir, self.workspace, "Notes/dir.md", "a" * 32)
+        )
+
+    def test_list_and_load_draft_skip_linked_directories(self) -> None:
+        revision = save_draft(
+            self.data_dir, self.workspace, "note.md", "secret", "v1"
+        )
+        drafts_dir = self.data_dir / "drafts"
+        path_type = type(self.data_dir)
+        original_is_junction = path_type.is_junction
+
+        for target in (self.data_dir, drafts_dir):
+            with self.subTest(target=target.name):
+
+                def fake_junction(candidate: Path, blocked: Path = target) -> bool:
+                    return candidate == blocked or original_is_junction(candidate)
+
+                with patch.object(path_type, "is_junction", fake_junction):
+                    self.assertEqual(list_drafts(self.data_dir, self.workspace), [])
+                    self.assertIsNone(
+                        load_draft(self.data_dir, self.workspace, "note.md", revision)
+                    )
+
+    def test_list_drafts_sorts_sub_millisecond_mtimes_chronologically(self) -> None:
+        drafts_dir = self.data_dir / "drafts"
+        base_ns = 1_700_000_000_000_000_000
+        created: list[tuple[str, str]] = []
+        for idx in range(5):
+            rev = save_draft(
+                self.data_dir, self.workspace, "same.md", f"edit-{idx}", "v1"
+            )
+            created.append((rev, f"edit-{idx}"))
+            candidate = next(drafts_dir.glob(f"*.{rev}.json"))
+            stamp_ns = base_ns + (idx + 1) * 100_000
+            os.utime(candidate, ns=(stamp_ns, stamp_ns))
+
+        listed = list_drafts(self.data_dir, self.workspace, "same.md")
+        self.assertEqual(len({d["savedAt"] for d in listed}), 1)
+        self.assertEqual([d["text"] for d in listed], [t for _, t in reversed(created)])
+
     def test_failed_draft_replacement_preserves_previous_file(self) -> None:
         save_draft(self.data_dir, self.workspace, "note.md", "original", "v1")
         draft_file = next((self.data_dir / "drafts").glob("*.json"))

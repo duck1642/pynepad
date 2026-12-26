@@ -412,6 +412,37 @@ class LocalHistoryStoreTests(unittest.TestCase):
             _path_identity("folder/ss.md", windows=True),
         )
 
+    def test_path_identity_canonicalizes_relative_variants(self) -> None:
+        canonical_win = _path_identity("folder/note.md", windows=True)
+        for variant in ("./folder/note.md", "folder//note.md", r"folder\note.md", r".\folder\\note.md"):
+            self.assertEqual(_path_identity(variant, windows=True), canonical_win)
+        canonical_posix = _path_identity("folder/note.md", windows=False)
+        for variant in ("./folder/note.md", "folder//note.md"):
+            self.assertEqual(_path_identity(variant, windows=False), canonical_posix)
+
+    def test_noncanonical_saves_share_one_history_bucket(self) -> None:
+        (self.root / "folder").mkdir()
+        path = self.root / "folder" / "note.md"
+        path.write_bytes(b"v1")
+        save_note(
+            self.root,
+            "./folder/note.md",
+            "v2",
+            hashlib.sha256(b"v1").hexdigest(),
+            history=self.store,
+        )
+        save_note(
+            self.root,
+            "folder//note.md",
+            "v3",
+            hashlib.sha256(b"v2").hexdigest(),
+            history=self.store,
+        )
+        self.assertEqual(
+            [item["data"] for item in self.store.list_snapshots(self.root, "folder/note.md")],
+            [b"v1", b"v2"],
+        )
+
     def test_prune_failure_after_commit_keeps_saved_file_and_history(self) -> None:
         path = self.root / "note.md"
         retained = LocalHistoryStore(self.data / "prune-failure", keep=2)
@@ -1364,6 +1395,117 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             )
 
         self.assertEqual(path.read_bytes(), b"current")
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_save_retries_transient_windows_sharing_violation_32(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        actual_replace = os.replace
+        attempts = 0
+
+        def deny_once_32(source: object, destination: object) -> None:
+            nonlocal attempts
+            if os.path.normcase(str(Path(destination).resolve(strict=False))) == os.path.normcase(
+                str(path.resolve(strict=False))
+            ):
+                attempts += 1
+                if attempts == 1:
+                    raise PermissionError(
+                        errno.EACCES, "simulated sharing violation", str(destination), 32
+                    )
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=deny_once_32):
+            saved = self.bridge.save_note(
+                self.workspace, "note.md", "after", initial["version"]
+            )
+
+        self.assertGreaterEqual(attempts, 2)
+        self.assertLessEqual(attempts, 6)
+        self.assertEqual(path.read_bytes(), b"after")
+        self.assertEqual(saved["version"], hashlib.sha256(b"after").hexdigest())
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_move_entry_retries_transient_windows_sharing_violation_32(self) -> None:
+        source = self.root / "old.md"
+        destination = self.root / "new.md"
+        source.write_bytes(b"content")
+        tree = self.bridge._require_tree(self.workspace)
+        actual_rename = Path.rename
+        attempts = 0
+
+        def deny_once_32(self_path: Path, target: Path):
+            nonlocal attempts
+            if self_path == source.resolve():
+                attempts += 1
+                if attempts == 1:
+                    raise PermissionError(
+                        errno.EACCES, "simulated sharing violation", str(self_path), 32
+                    )
+            return actual_rename(self_path, target)
+
+        with patch.object(Path, "rename", deny_once_32):
+            result = tree.move_entry("old.md", "new.md")
+
+        self.assertEqual(result, "new.md")
+        self.assertGreaterEqual(attempts, 2)
+        self.assertLessEqual(attempts, 6)
+        self.assertFalse(source.exists())
+        self.assertEqual(destination.read_bytes(), b"content")
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_move_entry_retry_stops_if_destination_appears(self) -> None:
+        source = self.root / "old.md"
+        destination = self.root / "new.md"
+        source.write_bytes(b"source")
+        tree = self.bridge._require_tree(self.workspace)
+        created = False
+
+        def deny_and_create(self_path: Path, _target: Path):
+            nonlocal created
+            if self_path == source.resolve() and not created:
+                created = True
+                destination.write_bytes(b"existing")
+                raise PermissionError(
+                    errno.EACCES, "simulated sharing violation", str(self_path), 32
+                )
+            raise AssertionError("Rename must not run after destination appears")
+
+        with patch.object(Path, "rename", deny_and_create):
+            with self.assertRaisesRegex(FileExistsError, "destination already exists"):
+                tree.move_entry("old.md", "new.md")
+
+        self.assertEqual(source.read_bytes(), b"source")
+        self.assertEqual(destination.read_bytes(), b"existing")
+
+    def test_list_previous_drafts_rejects_linked_recovery_directory(self) -> None:
+        original_is_junction = Path.is_junction
+        recovery_dir = self.bridge._recovery_directory
+
+        def fake_is_junction(candidate: Path) -> bool:
+            return candidate == recovery_dir or original_is_junction(candidate)
+
+        with patch.object(Path, "is_junction", fake_is_junction):
+            with self.assertRaisesRegex(OSError, "cannot follow a link or junction"):
+                self.bridge.list_previous_drafts(str(self.root))
+
+    def test_get_local_history_usage_does_not_hold_bridge_lock(self) -> None:
+        acquired_inside = False
+
+        def fake_usage(_root: Path):
+            nonlocal acquired_inside
+            acquired_inside = self.bridge._lock.acquire(blocking=False)
+            if acquired_inside:
+                self.bridge._lock.release()
+            return {"snapshot_count": 0, "size_bytes": 0}
+
+        with patch.object(self.bridge._history, "workspace_usage", side_effect=fake_usage):
+            self.assertEqual(
+                self.bridge.get_local_history_usage(self.workspace),
+                {"snapshot_count": 0, "size_bytes": 0},
+            )
+        self.assertTrue(acquired_inside)
 
 
 if __name__ == "__main__":

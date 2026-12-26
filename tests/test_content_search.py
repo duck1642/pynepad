@@ -174,6 +174,8 @@ class ContentSearchTests(unittest.TestCase):
         self.assertEqual(len(response["results"]), 2)
 
     def test_disk_candidates_use_one_no_follow_stat_and_skip_unsafe_files(self) -> None:
+        import os
+
         candidates = ["plain.md", "symlink.md", "denied.md"]
         allowed = {"plain.md"}
         if sys.platform == "win32":
@@ -182,26 +184,51 @@ class ContentSearchTests(unittest.TestCase):
         for name in candidates:
             (self.root / name).write_text("needle", encoding="utf-8")
 
-        original_stat = Path.stat
+        original_scandir = os.scandir
         calls: list[str] = []
 
-        def metadata(path: Path, *, follow_symlinks: bool = True) -> object:
-            if path.parent != self.root or path.name not in candidates:
-                return original_stat(path, follow_symlinks=follow_symlinks)
-            self.assertFalse(follow_symlinks)
-            calls.append(path.name)
-            if path.name == "denied.md":
-                raise PermissionError("metadata unavailable")
-            mode = stat.S_IFLNK if path.name == "symlink.md" else stat.S_IFREG
-            tag = 0
-            if path.name == "junction.md":
-                tag = stat.IO_REPARSE_TAG_MOUNT_POINT
-            elif path.name == "cloud.md":
-                tag = 0x9000001A
-            return SimpleNamespace(st_mode=mode, st_size=6, st_reparse_tag=tag)
+        class _FakeEntry:
+            def __init__(self, real: os.DirEntry[str]) -> None:
+                self._real = real
+                self.name = real.name
+                self.path = real.path
+
+            def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+                return self._real.is_dir(follow_symlinks=follow_symlinks)
+
+            def stat(self, *, follow_symlinks: bool = True) -> object:
+                assert not follow_symlinks
+                calls.append(self.name)
+                if self.name == "denied.md":
+                    raise PermissionError("metadata unavailable")
+                mode = stat.S_IFLNK if self.name == "symlink.md" else stat.S_IFREG
+                tag = 0
+                if self.name == "junction.md":
+                    tag = stat.IO_REPARSE_TAG_MOUNT_POINT
+                elif self.name == "cloud.md":
+                    tag = 0x9000001A
+                return SimpleNamespace(st_mode=mode, st_size=6, st_reparse_tag=tag)
+
+        class _FakeScan:
+            def __init__(self, inner: object) -> None:
+                self._inner = inner
+
+            def __enter__(self) -> list[_FakeEntry]:
+                with self._inner as entries:  # type: ignore[attr-defined]
+                    return [_FakeEntry(entry) for entry in entries]
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        def fake_scandir(path: str | os.PathLike[str] = ".") -> object:
+            inner = original_scandir(path)
+            if Path(path) == self.root:
+                return _FakeScan(inner)
+            return inner
 
         with (
-            patch.object(Path, "stat", metadata),
+            patch("backend.services.content_search._find_ripgrep", return_value="rg"),
+            patch("backend.services.content_search.os.scandir", fake_scandir),
             patch(
                 "backend.services.content_search._run_rg",
                 return_value=(False, False, None),
@@ -211,6 +238,37 @@ class ContentSearchTests(unittest.TestCase):
         self.assertCountEqual(calls, candidates)
         self.assertEqual(set(run.call_args.kwargs["paths"]), allowed)
         self.assertEqual(result["error"], "metadata unavailable")
+
+    def test_read_searchable_content_avoids_resolve_and_rejects_links(self) -> None:
+        from backend.services.content_search import _read_searchable_content
+
+        sub = self.root / "sub"
+        sub.mkdir()
+        (sub / "ok.md").write_text("hello", encoding="utf-8")
+        (self.root / "root.md").write_text("world", encoding="utf-8")
+
+        with patch.object(
+            Path, "resolve", side_effect=AssertionError("unexpected resolve()")
+        ):
+            self.assertEqual(_read_searchable_content(self.root, "root.md"), "world")
+            self.assertEqual(_read_searchable_content(self.root, "sub/ok.md"), "hello")
+            self.assertIsNone(_read_searchable_content(self.root, "../outside.md"))
+
+        original_stat = Path.stat
+
+        def fake_stat(candidate: Path, *, follow_symlinks: bool = True) -> object:
+            if candidate == sub:
+                self.assertFalse(follow_symlinks)
+                if sys.platform == "win32":
+                    return SimpleNamespace(
+                        st_mode=stat.S_IFDIR,
+                        st_reparse_tag=stat.IO_REPARSE_TAG_MOUNT_POINT,
+                    )
+                return SimpleNamespace(st_mode=stat.S_IFLNK)
+            return original_stat(candidate, follow_symlinks=follow_symlinks)
+
+        with patch.object(Path, "stat", fake_stat):
+            self.assertIsNone(_read_searchable_content(self.root, "sub/ok.md"))
 
     def test_snapshot_path_must_remain_inside_workspace(self) -> None:
         with self.assertRaises(ValueError):

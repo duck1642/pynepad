@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount } from 'svelte'
 
   let {
     folder,
@@ -25,7 +25,7 @@
 
   onMount(() => { requestAnimationFrame(() => dialogEl?.focus()) })
 
-  async function handleKeys(event: KeyboardEvent) {
+  function handleKeys(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault()
       onClose()
@@ -34,7 +34,6 @@
     if (event.key !== 'Tab' || !dialogEl) return
     const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'))
     if (!focusable.length) return
-    await tick()
     if (event.shiftKey && document.activeElement === focusable[0]) {
       event.preventDefault()
       focusable.at(-1)?.focus()

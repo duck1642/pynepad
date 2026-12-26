@@ -46,6 +46,7 @@
   let copying = $state(false)
   let loading = $state(false)
   let message = $state('')
+  let messageKind = $state<'info' | 'error'>('error')
   let usageExpanded = $state(false)
   let usageLoading = $state(false)
   let usageError = $state('')
@@ -79,15 +80,18 @@
     return `${(size / (1024 * 1024)).toFixed(1)} MB`
   }
 
-  async function selectEntry(entry: LocalHistoryEntry, token = generation) {
+  async function selectEntry(entry: LocalHistoryEntry, token = generation, force = false) {
+    if (!force && (busy || copying)) return
     selectedId = entry.id
     selected = null
     copyOpen = false
     copyTargetPath = ''
     message = ''
+    messageKind = 'error'
     const api = window.pywebview?.api
     if (!api?.get_local_history_snapshot) {
       message = 'Local History is unavailable in this app session.'
+      messageKind = 'error'
       return
     }
     try {
@@ -97,6 +101,7 @@
     } catch (error) {
       if (token === generation) {
         message = error instanceof Error ? error.message : 'Could not read this version.'
+        messageKind = 'error'
       }
     }
   }
@@ -109,6 +114,7 @@
     selectedId = ''
     currentVersion = ''
     message = ''
+    messageKind = 'error'
     usageExpanded = false
     usageLoading = false
     usageError = ''
@@ -118,6 +124,7 @@
     if (!api?.list_local_history) {
       loading = false
       message = 'Local History is unavailable in this app session.'
+      messageKind = 'error'
       return
     }
     try {
@@ -125,10 +132,11 @@
       if (token !== generation) return
       currentVersion = result.current_version
       entries = [...result.entries].reverse()
-      if (entries.length) await selectEntry(entries[0], token)
+      if (entries.length) await selectEntry(entries[0], token, true)
     } catch (error) {
       if (token === generation) {
         message = error instanceof Error ? error.message : 'Could not list local history.'
+        messageKind = 'error'
       }
     } finally {
       if (token === generation) loading = false
@@ -211,10 +219,12 @@
     const api = window.pywebview?.api
     if (!api?.copy_local_history_snapshot) {
       message = 'Restore as copy is unavailable in this app session.'
+      messageKind = 'error'
       return
     }
     copying = true
     message = ''
+    messageKind = 'error'
     try {
       const result = await api.copy_local_history_snapshot(
         workspaceId,
@@ -223,12 +233,14 @@
         copyTargetPath.trim(),
       )
       message = `Copy created at ${result.path}. Your current file and edits were not changed.`
+      messageKind = 'info'
       copyOpen = false
       await onCopyCreated?.(result.path)
       await tick()
       dialogEl?.focus()
     } catch (error) {
       message = error instanceof Error ? error.message : 'Could not create the copy.'
+      messageKind = 'error'
     } finally {
       copying = false
     }
@@ -242,12 +254,14 @@
     const api = window.pywebview?.api
     if (!api?.restore_local_history_snapshot) {
       message = 'Local History restore is unavailable in this app session.'
+      messageKind = 'error'
       return
     }
     const restoreCallback = onRestored
     const restoreErrorCallback = onRestoreError
     busy = true
     message = ''
+    messageKind = 'error'
     try {
       const restored = await api.restore_local_history_snapshot(
         workspaceId,
@@ -263,12 +277,13 @@
       await restoreErrorCallback?.()
       await load()
       message = errorMessage
+      messageKind = 'error'
     } finally {
       busy = false
     }
   }
 
-  async function handleKeys(event: KeyboardEvent) {
+  function handleKeys(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault()
       onClose()
@@ -276,13 +291,14 @@
     }
     if (event.key !== 'Tab' || !dialogEl) return
     const focusable = Array.from(
-      dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+      dialogEl.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), [href], select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
     )
     if (!focusable.length) return
-    await tick()
     const first = focusable[0]
     const last = focusable[focusable.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogEl)) {
       event.preventDefault()
       last.focus()
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -325,6 +341,7 @@
                   class="history-entry"
                   class:selected={entry.id === selectedId}
                   aria-pressed={entry.id === selectedId}
+                  disabled={busy || copying}
                   onclick={() => void selectEntry(entry)}
                 >
                   <strong>{timeLabel(entry.created_ns)}</strong>
@@ -378,7 +395,7 @@
         </div>
       </div>
 
-      {#if message}<p class="history-message" role="alert">{message}</p>{/if}
+      {#if message}<p class="history-message" class:info={messageKind === 'info'} role={messageKind === 'info' ? 'status' : 'alert'}>{message}</p>{/if}
       {#if copyOpen}
         <form class="history-copy-form" onsubmit={(event) => { event.preventDefault(); void copySelected() }}>
           <label for="history-copy-target">Copy target path inside this workspace</label>
@@ -417,12 +434,12 @@
   .history-close{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:var(--ink-muted);font:inherit;font-size:20px;cursor:pointer}.history-close:hover{background:var(--bg-elevated);color:var(--ink)}
   .history-content{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);flex:1;min-height:0}
   .history-list-column,.history-preview-column{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px}.history-list-column{border-right:1px solid var(--border)}.history-content h3{margin:0 0 10px;font-size:.82rem;font-weight:600;color:var(--ink-muted)}
-  .history-list{display:flex;flex-direction:column;gap:4px;overflow:auto}.history-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.history-entry:hover{background:var(--bg-elevated)}.history-entry.selected{border-color:var(--border);background:var(--bg-elevated)}.history-entry strong{font-size:.82rem;font-weight:550}.history-entry span,.history-muted,.history-version-meta{font-size:.75rem;color:var(--ink-muted)}
+  .history-list{display:flex;flex-direction:column;gap:4px;overflow:auto}.history-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.history-entry:hover:not(:disabled){background:var(--bg-elevated)}.history-entry:disabled{opacity:.55;cursor:default}.history-entry.selected{border-color:var(--border);background:var(--bg-elevated)}.history-entry strong{font-size:.82rem;font-weight:550}.history-entry span,.history-muted,.history-version-meta{font-size:.75rem;color:var(--ink-muted)}
   .history-usage{margin-top:auto;padding-top:10px}.history-usage-toggle{padding:5px 0;border:0;background:transparent;color:var(--link);font:inherit;font-size:.76rem;text-align:left;cursor:pointer}.history-usage-toggle:hover{text-decoration:underline}.history-usage-toggle:disabled{opacity:.6;cursor:wait}.history-usage-result p{margin:5px 0 0;font-size:.75rem;color:var(--ink-muted);overflow-wrap:anywhere}.history-usage-result [role=alert]{color:var(--error)}
   .history-version-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.history-version-meta span+span::before{content:'·';margin-right:8px;color:var(--ink-faint)}
   .history-preview{flex:1;min-height:120px;margin:0;padding:12px;overflow:auto;border:1px solid var(--border);border-radius:7px;background:var(--bg-app);color:var(--ink);font:12px/1.5 var(--font-mono);white-space:pre;tab-size:4}
   .history-copy-form{display:grid;grid-template-columns:minmax(180px,auto) minmax(0,1fr);align-items:center;gap:8px 12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-app)}.history-copy-form label{font-size:.8rem;color:var(--ink-muted)}.history-copy-form input{min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-sheet);color:var(--ink);font:inherit;font-size:.82rem}.history-copy-form p{grid-column:1/-1;margin:0;color:var(--ink-muted);font-size:.76rem}.history-copy-form>div{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}.history-copy-form button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-copy-form button:disabled{opacity:.45;cursor:default}.history-copy-form .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}
-  .history-warning{margin:10px 0 0;padding:9px 10px;border:1px solid color-mix(in srgb,var(--warning) 38%,var(--border));border-radius:6px;color:var(--ink-muted);font-size:.78rem}.history-message{margin:0;padding:9px 16px;color:var(--error);font-size:.82rem}
+  .history-warning{margin:10px 0 0;padding:9px 10px;border:1px solid color-mix(in srgb,var(--warning) 38%,var(--border));border-radius:6px;color:var(--ink-muted);font-size:.78rem}.history-message{margin:0;padding:9px 16px;color:var(--error);font-size:.82rem}.history-message.info{color:var(--ink-muted)}
   .history-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-sidebar)}.history-actions>span{color:var(--ink-muted);font-size:.76rem}.history-actions>div{display:flex;gap:8px}.history-actions button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-actions button:disabled{opacity:.45;cursor:default}.history-actions .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}
   @media(max-width:680px){.history-backdrop{padding:0}.history-dialog{width:100vw;height:100vh;border-radius:0}.history-content{grid-template-columns:1fr;grid-template-rows:minmax(120px,30%) minmax(0,1fr)}.history-list-column{border-right:0;border-bottom:1px solid var(--border)}.history-list{flex-direction:row;overflow:auto}.history-entry{min-width:190px}.history-copy-form{grid-template-columns:1fr}.history-copy-form input,.history-copy-form p,.history-copy-form>div{grid-column:1}.history-actions{align-items:stretch;flex-direction:column}.history-actions>div{justify-content:flex-end;flex-wrap:wrap}}
 </style>

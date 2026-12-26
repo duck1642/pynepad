@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import os
 import re
 import stat
@@ -109,13 +110,21 @@ def _apply_to_text(
 
 def _replace_file_path(root: Path, relative: str) -> Path:
     """Resolve an eligible path only after checking its original components."""
-    resolved = workspace_file_path(root, relative)
+    if not isinstance(relative, str) or not relative:
+        raise ValueError("File path must be a non-empty string")
+    if "\x00" in relative or ":" in relative:
+        raise ValueError("Invalid workspace file path")
+    path = Path(relative)
+    if path.anchor or not path.parts or ".." in path.parts:
+        raise ValueError("File must be a workspace-relative path")
+    if any(ntpath.isreserved(part) for part in path.parts):
+        raise ValueError("Reserved file name is not allowed")
     current = root
-    for part in Path(relative).parts:
+    for part in path.parts:
         current = current / part
         if current.is_symlink() or current.is_junction():
             raise ValueError("Cannot replace inside a linked workspace file")
-    return resolved
+    return workspace_file_path(root, relative)
 
 
 def _read_versioned_text(root: Path, relative: str) -> tuple[str, str, bool] | None:

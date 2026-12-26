@@ -152,7 +152,7 @@ class WorkspaceImageAttachmentTests(unittest.TestCase):
         )
         href = quote(saved["relative_href"], safe="/.-_~")
         resolved = self.bridge._resolve_media(self.workspace_id, "notes/topic.md", href)
-        self.assertEqual(resolved, self.workspace / saved["path"])
+        self.assertEqual(resolved, self.workspace.resolve() / saved["path"])
         self.assertEqual(resolved.read_bytes(), PNG)
 
     def test_rejects_traversal_and_absolute_attachment_folders(self) -> None:
@@ -336,6 +336,47 @@ class WorkspaceImageAttachmentTests(unittest.TestCase):
         with patch("backend.services.attachments.MAX_ATTACHMENT_BYTES", 3):
             with self.assertRaisesRegex(ValueError, "20 MiB"):
                 save_workspace_attachment(self.workspace, "assets", "file.txt", "text/plain", content)
+        self.assertFalse((self.workspace / "assets").exists())
+
+    def test_mime_parameters_and_opus_alias_are_accepted(self) -> None:
+        cases = [
+            ("clip.ogg", "audio/ogg; codecs=opus", b"OggS1234"),
+            ("clip.opus", "audio/opus", b"OggS1234"),
+            ("clip.opus", "audio/ogg", b"OggS1234"),
+            ("video.webm", "video/webm; codecs=vp9", b"\x1a\x45\xdf\xa3"),
+            ("data.json", "application/json; charset=utf-8", b"{}"),
+            ("doc.pdf", "application/pdf; charset=binary", b"%PDF-1.4\n"),
+            ("pic.png", "image/png; charset=binary", PNG),
+            ("blob", "image/png; charset=binary", PNG),
+        ]
+        for fname, mime, payload in cases:
+            with self.subTest(fname=fname, mime=mime):
+                saved = save_workspace_attachment(
+                    self.workspace,
+                    "assets",
+                    fname,
+                    mime,
+                    base64.b64encode(payload).decode("ascii"),
+                )
+                self.assertEqual((self.workspace / saved["path"]).read_bytes(), payload)
+
+    def test_safe_stem_prefixes_windows_extended_reserved_names(self) -> None:
+        for fname in ("CONIN$.txt", "CONOUT$.txt", "COM\u00b9.txt"):
+            with self.subTest(fname=fname):
+                saved = save_workspace_attachment(
+                    self.workspace,
+                    "assets",
+                    fname,
+                    "text/plain",
+                    base64.b64encode(b"ok").decode("ascii"),
+                )
+                self.assertTrue(saved["name"].startswith("_"), f"expected '_' prefix for {saved['name']}")
+
+    def test_text_attachment_rejects_oversized_base64_before_decoding(self) -> None:
+        oversized = "A" * (4 * ((2 * 1024 * 1024 + 2) // 3) + 4)
+        with patch("backend.services.attachments.base64.b64decode", side_effect=AssertionError("should not decode")):
+            with self.assertRaisesRegex(ValueError, "2 MiB"):
+                save_workspace_attachment(self.workspace, "assets", "huge.txt", "text/plain", oversized)
         self.assertFalse((self.workspace / "assets").exists())
 
 

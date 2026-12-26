@@ -3,9 +3,76 @@ export type LineChange =
   | { kind: 'delete'; oldLine: string; oldNumber: number }
   | { kind: 'insert'; newLine: string; newNumber: number }
 
-const MAX_DIFF_CELLS = 1_000_000
+const MAX_EDIT_DISTANCE = 2048
 
-/** A small, dependency-free LCS diff. Large changed regions are grouped as remove/add. */
+function myersMatchPairs(
+  oldLines: string[],
+  newLines: string[],
+): Array<[number, number]> | null {
+  const n = oldLines.length
+  const m = newLines.length
+  const maxD = Math.min(n + m, MAX_EDIT_DISTANCE)
+  const v = new Int32Array(2 * maxD + 1)
+  const trace: Int32Array[] = []
+  let foundD = -1
+
+  for (let d = 0; d <= maxD; d++) {
+    trace.push(v.slice(maxD - d, maxD + d + 1))
+    for (let k = -d; k <= d; k += 2) {
+      const idx = maxD + k
+      let x: number
+      if (k === -d || (k !== d && v[idx - 1] < v[idx + 1])) {
+        x = v[idx + 1]
+      } else {
+        x = v[idx - 1] + 1
+      }
+      let y = x - k
+      while (x < n && y < m && oldLines[x] === newLines[y]) {
+        x++
+        y++
+      }
+      v[idx] = x
+      if (x >= n && y >= m) {
+        foundD = d
+        break
+      }
+    }
+    if (foundD >= 0) break
+  }
+
+  if (foundD < 0) return null
+
+  const pairs: Array<[number, number]> = []
+  let x = n
+  let y = m
+  for (let d = foundD; d >= 0; d--) {
+    const snap = trace[d]
+    const k = x - y
+    let prevK: number
+    if (d === 0) {
+      prevK = 0
+    } else if (k === -d || (k !== d && snap[d + k - 1] < snap[d + k + 1])) {
+      prevK = k + 1
+    } else {
+      prevK = k - 1
+    }
+    const prevX = d === 0 ? 0 : snap[d + prevK]
+    const prevY = prevX - prevK
+    while (x > prevX && y > prevY) {
+      x--
+      y--
+      if (x < n && y < m) pairs.push([x, y])
+    }
+    if (d > 0) {
+      x = prevX
+      y = prevY
+    }
+  }
+  pairs.reverse()
+  return pairs
+}
+
+/** A small, dependency-free Myers O((N+M)D) diff. Very large edit distances fall back to remove/add. */
 export function diffLines(before: string, after: string): LineChange[] {
   const oldLines = before.split(/\r?\n/)
   const newLines = after.split(/\r?\n/)
@@ -17,27 +84,9 @@ export function diffLines(before: string, after: string): LineChange[] {
 
   const oldMiddle = oldLines.slice(prefix, oldLines.length - suffix)
   const newMiddle = newLines.slice(prefix, newLines.length - suffix)
-  const cells = (oldMiddle.length + 1) * (newMiddle.length + 1)
-  const pairs: Array<[number, number]> = []
-  if (cells <= MAX_DIFF_CELLS) {
-    const width = newMiddle.length + 1
-    const table = new Uint32Array(cells)
-    for (let i = oldMiddle.length - 1; i >= 0; i--) {
-      for (let j = newMiddle.length - 1; j >= 0; j--) {
-        const at = i * width + j
-        table[at] = oldMiddle[i] === newMiddle[j]
-          ? table[(i + 1) * width + j + 1] + 1
-          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1])
-      }
-    }
-    let i = 0
-    let j = 0
-    while (i < oldMiddle.length && j < newMiddle.length) {
-      if (oldMiddle[i] === newMiddle[j]) { pairs.push([i++, j++]); continue }
-      if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i++
-      else j++
-    }
-  }
+  const pairs = oldMiddle.length > 0 && newMiddle.length > 0
+    ? (myersMatchPairs(oldMiddle, newMiddle) ?? [])
+    : []
 
   const changes: LineChange[] = []
   let i = 0

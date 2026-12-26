@@ -344,6 +344,34 @@ try {
   assert.equal(scrollDOM.scrollLeft, 48)
   assert.equal(outerScroll.scrollTop, 510)
   assert.equal(outerScroll.scrollLeft, 12)
+  // 6. relocate() on an unedited restored draft must not publish a duplicate draft under the old path.
+  const relocateSaved = []
+  const relocateSession = new FileSession({
+    initialPath: 'old.md',
+    initialSnapshot: { path: 'old.md', content: 'disk', version: 'v1', has_bom: false },
+    draftId: 'relocate-workspace',
+    getDraft: async () => [{ path: 'old.md', text: 'recovered', version: 'v1', revision: 'orig' }],
+    saveDraft: async (...args) => { relocateSaved.push(args); return 'dup' },
+    discardDraft: async () => {},
+    read: async (path) => ({ ok: true, file: { path, content: 'disk', version: 'v1', has_bom: false } }),
+    save: async (path, content) => ({ path, content, version: 'v2', has_bom: false }),
+    getPreferences: () => ({ autosave: false, auto_reload: true, reload_notice: true }),
+    getFreezeEditors: () => false,
+    onDocumentLoaded: () => {},
+  })
+  relocateSession.start()
+  await relocateSession.waitForLoad()
+  assert.equal(relocateSession.draftRecovery.status, 'restored')
+  assert.equal(relocateSession.dirty, true)
+  relocateSession.relocate('new.md')
+  await delay(0)
+  assert.equal(relocateSaved.length, 0)
+  relocateSession.onEditorTextChange('edited after restore')
+  relocateSession.relocate('newer.md')
+  await delay(0)
+  assert.equal(relocateSaved.length, 1)
+  assert.equal(relocateSaved[0][1], 'new.md')
+  relocateSession.dispose()
 } finally {
   await server.close()
 }

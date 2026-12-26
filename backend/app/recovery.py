@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -278,18 +279,29 @@ def _revision_path(base: Path, revision: str) -> Path:
     return base.with_suffix(f".{revision}.json")
 
 
-def _read_revision(candidate: Path, identity: str) -> DraftRevision | None:
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True for a symlink or Windows directory junction."""
+    is_junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (callable(is_junction) and bool(is_junction()))
+
+
+def _read_revision(candidate: Path, identity: str) -> tuple[DraftRevision, int] | None:
     """Read one file handle so even a concurrent legacy replace has a stable ID."""
     try:
-        if candidate.is_symlink():
+        if _is_link_or_junction(candidate):
+            return None
+        candidate_stat = candidate.stat(follow_symlinks=False)
+        if not stat.S_ISREG(candidate_stat.st_mode):
             return None
         with candidate.open("rb") as stream:
-            stat = os.fstat(stream.fileno())
+            file_stat = os.fstat(stream.fileno())
+            if not stat.S_ISREG(file_stat.st_mode):
+                return None
             raw = stream.read()
         draft = _stored_draft(json.loads(raw.decode("utf-8")), identity=identity)
         base = _draft_path(candidate.parent.parent, identity, draft["path"])
         if candidate == base:
-            digest = hashlib.sha256(str(stat.st_mtime_ns).encode() + b":" + raw)
+            digest = hashlib.sha256(str(file_stat.st_mtime_ns).encode() + b":" + raw)
             revision = "legacy-" + digest.hexdigest()
             if (candidate.parent / f"{revision}.dismissed").is_file():
                 return None
@@ -297,8 +309,11 @@ def _read_revision(candidate: Path, identity: str) -> DraftRevision | None:
             revision = candidate.stem.rsplit(".", 1)[-1]
             if candidate != _revision_path(base, revision):
                 return None
-        return {**draft, "revision": revision, "savedAt": stat.st_mtime_ns // 10**6}
-    except (FileNotFoundError, TypeError, ValueError, RecursionError):
+        return (
+            {**draft, "revision": revision, "savedAt": file_stat.st_mtime_ns // 10**6},
+            file_stat.st_mtime_ns,
+        )
+    except (OSError, TypeError, ValueError, RecursionError):
         return None
 
 
@@ -308,11 +323,13 @@ def list_drafts(
     """Find every recovery choice, including interrupted rotations."""
     identity = _workspace_identity(workspace_root)
     directory = data_dir / "drafts"
+    if _is_link_or_junction(data_dir) or _is_link_or_junction(directory):
+        return []
     if path is None:
         prefix = f"{_hash(identity)}-"
     else:
         prefix = _draft_path(data_dir, identity, _validate_relative_path(path)).stem
-    drafts: list[DraftRevision] = []
+    entries: list[tuple[int, DraftRevision]] = []
     # iterdir surfaces access errors which glob can silently suppress.
     try:
         candidates = list(directory.iterdir())
@@ -321,12 +338,14 @@ def list_drafts(
     for candidate in candidates:
         if not candidate.name.startswith(prefix) or candidate.suffix != ".json":
             continue
-        draft = _read_revision(candidate, identity)
-        if draft and (
-            path is None or _path_identity(path) == _path_identity(draft["path"])
-        ):
-            drafts.append(draft)
-    return sorted(drafts, key=lambda item: (-item["savedAt"], item["revision"]))
+        loaded = _read_revision(candidate, identity)
+        if loaded is None:
+            continue
+        draft, mtime_ns = loaded
+        if path is None or _path_identity(path) == _path_identity(draft["path"]):
+            entries.append((mtime_ns, draft))
+    entries.sort(key=lambda item: (-item[0], item[1]["revision"]))
+    return [draft for _, draft in entries]
 
 
 def load_draft(
@@ -338,9 +357,14 @@ def load_draft(
         return drafts[0] if len(drafts) == 1 else None
     identity = _workspace_identity(workspace_root)
     base = _draft_path(data_dir, identity, _validate_relative_path(path))
+    if _is_link_or_junction(data_dir) or _is_link_or_junction(base.parent):
+        return None
     candidate = base if _is_legacy(revision) else _revision_path(base, revision)
-    draft = _read_revision(candidate, identity)
-    return draft if draft and draft["revision"] == revision else None
+    loaded = _read_revision(candidate, identity)
+    if loaded is None:
+        return None
+    draft, _ = loaded
+    return draft if draft["revision"] == revision else None
 
 
 def _is_legacy(revision: str) -> bool:

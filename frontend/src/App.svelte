@@ -598,7 +598,7 @@
         return
       }
       if (matchesShortcut(event, effectiveShortcuts.open_settings)) {
-        if (!event.repeat && !(bulkClose || movePrompt || deletePrompt || inputPrompt)) {
+        if (!event.repeat && !(bulkClose || movePrompt || deletePrompt || inputPrompt) && (!modalOpen || settingsTabOpen)) {
           event.preventDefault()
           if (settingsTabOpen) closeSettingsTab()
           else openSettingsTab()
@@ -2796,12 +2796,16 @@
     templateSettingsMessage = ''
     const dateFormatError = validateTemplateDateFormat(dateFormat)
     if (dateFormatError) {
-      templateSettingsMessage = `Date format: ${dateFormatError}`
+      const message = `Date format: ${dateFormatError}`
+      templateSettingsMessage = message
+      if (!settingsTabOpen) setWorkspaceMessage(message, 'error')
       return false
     }
     const timeFormatError = validateTemplateDateFormat(timeFormat)
     if (timeFormatError) {
-      templateSettingsMessage = `Time format: ${timeFormatError}`
+      const message = `Time format: ${timeFormatError}`
+      templateSettingsMessage = message
+      if (!settingsTabOpen) setWorkspaceMessage(message, 'error')
       return false
     }
     templateSettingsSaving = true
@@ -2815,9 +2819,11 @@
       return true
     } catch (error) {
       if (id === workspaceId) {
-        templateSettingsMessage = error instanceof Error
+        const message = error instanceof Error
           ? error.message
           : 'Could not save template settings. Check the folder and date/time formats.'
+        templateSettingsMessage = message
+        if (!settingsTabOpen) setWorkspaceMessage(message, 'error')
       }
       console.error(error)
       return false

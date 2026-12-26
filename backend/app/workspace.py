@@ -20,6 +20,7 @@ def validate_template_date_format(value: object) -> None:
     if (
         not isinstance(value, str)
         or not value
+        or not value.strip()
         or len(value) > 100
         or any(char in value for char in ("\n", "\r", "\x00"))
     ):

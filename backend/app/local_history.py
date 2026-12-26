@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import ntpath
 import os
+import posixpath
 import re
 import secrets
 import stat
@@ -68,7 +69,9 @@ def _workspace_identity(workspace_root: Path) -> str:
 
 def _path_identity(relative_path: str, *, windows: bool | None = None) -> str:
     is_windows = os.name == "nt" if windows is None else windows
-    return ntpath.normcase(relative_path) if is_windows else relative_path
+    if is_windows:
+        return ntpath.normcase(posixpath.normpath(relative_path.replace("\\", "/")))
+    return posixpath.normpath(relative_path)
 
 
 class LocalHistoryStore:
@@ -457,15 +460,18 @@ class LocalHistoryStore:
                     for snapshot_entry in snapshots:
                         if _SNAPSHOT_NAME.fullmatch(snapshot_entry.name) is None:
                             continue
-                        snapshot_path = bucket_path / snapshot_entry.name
-                        if snapshot_entry.is_symlink() or getattr(
-                            snapshot_path, "is_junction", lambda: False
-                        )():
+                        if snapshot_entry.is_symlink():
                             raise OSError("Local History usage cannot follow a link or junction")
                         snapshot_info = snapshot_entry.stat(follow_symlinks=False)
                         if stat.S_ISREG(snapshot_info.st_mode):
                             snapshot_count += 1
                             size_bytes += snapshot_info.st_size
+                        elif getattr(
+                            bucket_path / snapshot_entry.name,
+                            "is_junction",
+                            lambda: False,
+                        )():
+                            raise OSError("Local History usage cannot follow a link or junction")
         return {"snapshot_count": snapshot_count, "size_bytes": size_bytes}
 
     def _previous_directory(self, previous_root: Path, relative_path: str) -> Path:

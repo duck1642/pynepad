@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 import shutil
 import stat
@@ -281,39 +282,52 @@ def search_content(
     ):
         batch: list[str] = []
         batch_length = _rg_command_length(rg, query, case_mode, path_count=0, regex=regex)
-        for directory, folders, files in os.walk(
-            root, followlinks=False, onerror=on_walk_error
-        ):
+        pending: list[tuple[str, str]] = [(str(root), "")]
+        while pending:
             if cancel_event.is_set():
                 response["cancelled"] = True
                 break
             if workspace_ignore.revision != ignore_revision:
                 response["error"] = _VISIBILITY_CHANGED
                 break
-            parent = Path(directory)
-            retained_folders: list[str] = []
-            for name in folders:
-                folder = parent / name
-                relative = folder.relative_to(root).as_posix()
-                try:
-                    is_link = folder.is_symlink() or folder.is_junction()
-                    excluded = workspace_ignore.is_excluded(relative, is_directory=True)
-                except OSError as error:
-                    on_walk_error(error)
-                    continue
-                if not is_link and not excluded:
-                    retained_folders.append(name)
-            folders[:] = retained_folders
+            directory, prefix = pending.pop()
+            try:
+                with os.scandir(directory) as entries:
+                    items = list(entries)
+            except OSError as error:
+                on_walk_error(error)
+                continue
 
-            for name in files:
+            subfolders: list[tuple[str, str]] = []
+            for entry in items:
                 if cancel_event.is_set():
                     response["cancelled"] = True
                     break
                 if workspace_ignore.revision != ignore_revision:
                     response["error"] = _VISIBILITY_CHANGED
                     break
-                path = parent / name
-                relative = path.relative_to(root).as_posix()
+                name = entry.name
+                relative = f"{prefix}{name}"
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError as error:
+                    on_walk_error(error)
+                    continue
+                if is_dir:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        if not _is_real_directory(info):
+                            continue
+                        excluded = workspace_ignore.is_excluded(
+                            relative, is_directory=True
+                        )
+                    except OSError as error:
+                        on_walk_error(error)
+                        continue
+                    if not excluded:
+                        subfolders.append((entry.path, f"{relative}/"))
+                    continue
+
                 key = _path_key(relative)
                 if key in superseded:
                     continue
@@ -324,19 +338,16 @@ def search_content(
                 try:
                     if workspace_ignore.is_excluded(relative):
                         continue
-                    info = path.stat(follow_symlinks=False)
+                    info = entry.stat(follow_symlinks=False)
                 except OSError as error:
                     on_walk_error(error)
                     continue
                 # A single no-follow stat supplies type, junction tag and size.
                 # Keep cloud-backed regular files with unrelated reparse tags.
-                if not stat.S_ISREG(info.st_mode) or (
-                    sys.platform == "win32"
-                    and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
-                ):
+                if not _is_regular_non_junction(info):
                     continue
                 if (
-                    not relative.lower().endswith(".md")
+                    not name.lower().endswith(".md")
                     and info.st_size > TEXT_FILE_MAX_BYTES
                 ):
                     continue
@@ -406,6 +417,7 @@ def search_content(
                 or response["error"] is not None
             ):
                 break
+            pending.extend(reversed(subfolders))
 
         if (
             batch
@@ -514,16 +526,45 @@ def _path_key(relative: str) -> str:
     return os.path.normcase(relative.replace("\\", "/")).casefold()
 
 
+def _is_mount_point(info: os.stat_result) -> bool:
+    return sys.platform == "win32" and (
+        info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    )
+
+
+def _is_regular_non_junction(info: os.stat_result) -> bool:
+    """Return True for regular files, keeping non-junction cloud files."""
+    return stat.S_ISREG(info.st_mode) and not _is_mount_point(info)
+
+
+def _is_real_directory(info: os.stat_result) -> bool:
+    """Return True for directories that are not Windows mount-point junctions."""
+    return stat.S_ISDIR(info.st_mode) and not _is_mount_point(info)
+
+
 def _read_searchable_content(root: Path, relative: str) -> str | None:
-    """Read a result file only when its current bytes satisfy editor rules."""
+    """Read a result file under an already-resolved root using no-follow stats."""
+    if not isinstance(relative, str) or not relative:
+        return None
+    if "\x00" in relative or ":" in relative:
+        return None
+    rel_path = Path(relative)
+    if rel_path.anchor or not rel_path.parts or ".." in rel_path.parts:
+        return None
+    if any(ntpath.isreserved(part) for part in rel_path.parts):
+        return None
     try:
-        path = workspace_file_path(root, relative)
-        if path.is_symlink() or path.is_junction():
-            return None
+        path = root
+        parts = rel_path.parts
+        for part in parts[:-1]:
+            path = path / part
+            if not _is_real_directory(path.stat(follow_symlinks=False)):
+                return None
+        path = path / parts[-1]
         info = path.stat(follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode):
+        if not _is_regular_non_junction(info):
             return None
-        is_markdown = relative.lower().endswith(".md")
+        is_markdown = parts[-1].lower().endswith(".md")
         if not is_markdown and info.st_size > TEXT_FILE_MAX_BYTES:
             return None
         with path.open("rb") as file:

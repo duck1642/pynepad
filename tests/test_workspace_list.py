@@ -49,8 +49,8 @@ class WorkspaceListTests(unittest.TestCase):
         self.assertEqual(load_settings(self.settings)["workspaces"], [new, old])
 
     def test_previous_location_is_read_only_and_separate_after_relocation(self) -> None:
-        old = self.workspace
-        target = self.root / "replacement"
+        old = self.workspace.resolve()
+        target = (self.root / "replacement").resolve()
         target.mkdir()
         self.bridge.add_workspace(str(old))
         for root, text in ((old, "old"), (target, "different")):
@@ -93,6 +93,19 @@ class WorkspaceListTests(unittest.TestCase):
         snapshot.write_bytes(b"damaged fixture")
         with self.assertRaisesRegex(OSError, "snapshot is damaged"):
             self.bridge.read_previous_history(str(old), "keep.txt", entry["id"])
+
+    def test_relocate_matches_resolved_alias_for_registered_workspace(self) -> None:
+        other = self.root / "other"
+        other.mkdir()
+        registered = str(self.workspace.resolve())
+        replacement = str(other.resolve())
+        self.bridge.add_workspace(registered)
+        # Pass the un-resolved path (an 8.3 short alias on Windows temp dirs).
+        self.assertEqual(
+            self.bridge.relocate_workspace(str(self.workspace), replacement),
+            [replacement],
+        )
+        self.assertEqual(load_settings(self.settings)["workspaces"], [replacement])
 
     def test_invalid_directory_does_not_change_list(self) -> None:
         self.bridge.add_workspace(str(self.workspace))

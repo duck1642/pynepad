@@ -33,7 +33,12 @@
   let dialogEl = $state<HTMLDivElement>()
   let firstPane = $state<HTMLDivElement>()
   let secondPane = $state<HTMLDivElement>()
-  let syncing = false
+  let activeScrollSource: HTMLDivElement | null = null
+  let scrollSyncFrame = 0
+  let applyingScroll = false
+  let lastSyncedTarget: HTMLDivElement | null = null
+  let lastSyncedTop = 0
+  let lastSyncedLeft = 0
   let changes = $derived(diffLines(beforeText, afterText))
 
   function createRows(input: LineChange[]): DiffRow[] {
@@ -93,25 +98,50 @@
   }
 
   function syncScroll(source: HTMLDivElement, target?: HTMLDivElement) {
-    if (!target || syncing) return
-    syncing = true
-    target.scrollTop = source.scrollTop
-    target.scrollLeft = source.scrollLeft
-    requestAnimationFrame(() => { syncing = false })
+    if (!target || applyingScroll) return
+    if (
+      source === lastSyncedTarget
+      && Math.abs(source.scrollTop - lastSyncedTop) < 1
+      && Math.abs(source.scrollLeft - lastSyncedLeft) < 1
+    ) {
+      return
+    }
+    activeScrollSource = source
+    if (scrollSyncFrame) return
+    scrollSyncFrame = requestAnimationFrame(() => {
+      scrollSyncFrame = 0
+      const from = activeScrollSource
+      activeScrollSource = null
+      if (!from) return
+      const to = from === firstPane ? secondPane : firstPane
+      if (!to) return
+      applyingScroll = true
+      try {
+        to.scrollTop = from.scrollTop
+        to.scrollLeft = from.scrollLeft
+        lastSyncedTarget = to
+        lastSyncedTop = to.scrollTop
+        lastSyncedLeft = to.scrollLeft
+      } finally {
+        applyingScroll = false
+      }
+    })
   }
 
   function parts(value: string | undefined, other: string | undefined) {
     if (value === undefined) return { head: '', changed: '', tail: '' }
     if (other === undefined) return { head: '', changed: value, tail: '' }
+    const a = Array.from(value)
+    const b = Array.from(other)
     let start = 0
-    while (start < value.length && start < other.length && value[start] === other[start]) start++
+    while (start < a.length && start < b.length && a[start] === b[start]) start++
     let end = 0
-    while (end < value.length - start && end < other.length - start
-      && value[value.length - 1 - end] === other[other.length - 1 - end]) end++
+    while (end < a.length - start && end < b.length - start
+      && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
     return {
-      head: value.slice(0, start),
-      changed: value.slice(start, value.length - end),
-      tail: end ? value.slice(value.length - end) : '',
+      head: a.slice(0, start).join(''),
+      changed: a.slice(start, a.length - end).join(''),
+      tail: end ? a.slice(a.length - end).join('') : '',
     }
   }
 

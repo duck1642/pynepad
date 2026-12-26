@@ -521,21 +521,91 @@ function createSmartListKeymap(): KeyBinding[] {
     return indent.slice(0, indent.length - take)
   }
 
-  const isInsideFencedCode = (state: EditorState, pos: number): boolean => {
-    const tree = ensureSyntaxTree(state, pos, 50) ?? syntaxTree(state)
-    for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
-      if (node.name === 'FencedCode') return true
+  const countBlockquotePrefix = (line: string): { depth: number; rest: string } => {
+    let depth = 0
+    let i = 0
+    while (i < line.length) {
+      let j = i
+      let spaces = 0
+      while (j < line.length && (line[j] === ' ' || line[j] === '\t')) {
+        spaces += line[j] === '\t' ? 4 - (spaces % 4) : 1
+        j++
+        if (spaces > 3) break
+      }
+      if (spaces <= 3 && line[j] === '>') {
+        depth++
+        j++
+        if (line[j] === ' ' || line[j] === '\t') j++
+        i = j
+      } else {
+        break
+      }
     }
-    return false
+    return { depth, rest: line.slice(i) }
   }
 
-  const selectedLines = (state: EditorState, from: number, to: number) => {
-    const first = state.doc.lineAt(from)
-    let last = state.doc.lineAt(to)
-    if (to > from && to === last.from) last = state.doc.line(last.number - 1)
+  const isInsideFencedCodeFallback = (state: EditorState, pos: number): boolean => {
+    const targetLineNum = state.doc.lineAt(pos).number
+    let open: { char: string; len: number; quoteDepth: number } | null = null
+    const iter = state.doc.iterLines(1, targetLineNum)
+    while (!iter.next().done) {
+      const line = iter.value
+      if (!open && !line.includes('```') && !line.includes('~~~')) continue
+      if (open && open.quoteDepth === 0 && !line.includes(open.char === '`' ? '```' : '~~~')) continue
+
+      const { depth, rest } = countBlockquotePrefix(line)
+      if (open && depth < open.quoteDepth) open = null
+
+      const match = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(rest)
+      if (!match) continue
+      const marker = match[2]
+      const info = match[3]
+      const char = marker[0]
+      if (!open) {
+        if (char === '`' && info.includes('`')) continue
+        open = { char, len: marker.length, quoteDepth: depth }
+      } else if (depth === open.quoteDepth && char === open.char && marker.length >= open.len && /^[ \t]*$/.test(info)) {
+        open = null
+      }
+    }
+    if (!open) return false
+    if (open.quoteDepth > 0 && countBlockquotePrefix(state.doc.line(targetLineNum).text).depth < open.quoteDepth) {
+      return false
+    }
+    return true
+  }
+
+  const isInsideFencedCode = (state: EditorState, pos: number): boolean => {
+    const tree = ensureSyntaxTree(state, pos, 50)
+    if (tree) {
+      for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
+        if (node.name === 'FencedCode') return true
+      }
+      return false
+    }
+    return isInsideFencedCodeFallback(state, pos)
+  }
+
+  const selectedUniqueListLines = (state: EditorState) => {
+    const lineNums = new Set<number>()
     const lines = []
-    for (let n = first.number; n <= last.number; n++) lines.push(state.doc.line(n))
-    return lines
+    for (const range of state.selection.ranges) {
+      const first = state.doc.lineAt(range.from)
+      let last = state.doc.lineAt(range.to)
+      if (range.to > range.from && range.to === last.from) last = state.doc.line(last.number - 1)
+      for (let n = first.number; n <= last.number; n++) {
+        if (!lineNums.has(n)) {
+          lineNums.add(n)
+          lines.push(state.doc.line(n))
+        }
+      }
+    }
+    lines.sort((a, b) => a.number - b.number)
+    const nonBlank = lines.filter(line => line.text.trim() !== '')
+    if (!nonBlank.length) return null
+    const entries = nonBlank.map(line => ({ line, info: getListLineInfo(line.text) }))
+    if (entries.some(entry => !entry.info)) return null
+    return entries as Array<{ line: typeof nonBlank[number]; info: NonNullable<ReturnType<typeof getListLineInfo>> }>
   }
 
   return [
@@ -593,16 +663,17 @@ function createSmartListKeymap(): KeyBinding[] {
       run(view) {
         if (view.state.readOnly) return false
         const { state } = view
-        const sel = state.selection.main
-        const lines = selectedLines(state, sel.from, sel.to)
-        const infos = lines.map(line => getListLineInfo(line.text))
-        if (infos.some(info => !info)) return false
+        const entries = selectedUniqueListLines(state)
+        if (!entries) return false
         const unit = ' '.repeat(state.tabSize)
-        const changes = lines.map(line => ({ from: line.from, insert: unit }))
+        const changes = entries.map(({ line }) => ({ from: line.from, insert: unit }))
         const changeSet = state.changes(changes)
+        const nextRanges = state.selection.ranges.map(range =>
+          EditorSelection.range(changeSet.mapPos(range.anchor, 1), changeSet.mapPos(range.head, 1)),
+        )
         view.dispatch({
           changes: changeSet,
-          selection: EditorSelection.range(changeSet.mapPos(sel.anchor, 1), changeSet.mapPos(sel.head, 1)),
+          selection: EditorSelection.create(nextRanges, state.selection.mainIndex),
           userEvent: 'input.indent',
         })
         return true
@@ -613,20 +684,20 @@ function createSmartListKeymap(): KeyBinding[] {
       run(view) {
         if (view.state.readOnly) return false
         const { state } = view
-        const sel = state.selection.main
-        const lines = selectedLines(state, sel.from, sel.to)
-        const infos = lines.map(line => getListLineInfo(line.text))
-        if (infos.some(info => !info) || infos.every(info => info!.indent.length === 0)) return false
-        const changes = lines.flatMap((line, index) => {
-          const info = infos[index]!
+        const entries = selectedUniqueListLines(state)
+        if (!entries || entries.every(({ info }) => info.indent.length === 0)) return false
+        const changes = entries.flatMap(({ line, info }) => {
           if (!info.indent.length) return []
           const nextIndent = outdentOne(info.indent, state.tabSize)
           return [{ from: line.from, to: line.from + info.indent.length, insert: nextIndent }]
         })
         const changeSet = state.changes(changes)
+        const nextRanges = state.selection.ranges.map(range =>
+          EditorSelection.range(changeSet.mapPos(range.anchor, 1), changeSet.mapPos(range.head, 1)),
+        )
         view.dispatch({
           changes: changeSet,
-          selection: EditorSelection.range(changeSet.mapPos(sel.anchor, 1), changeSet.mapPos(sel.head, 1)),
+          selection: EditorSelection.create(nextRanges, state.selection.mainIndex),
           userEvent: 'delete.dedent',
         })
         return true

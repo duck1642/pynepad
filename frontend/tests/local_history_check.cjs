@@ -308,7 +308,7 @@ const net = require('node:net');
       'A collision must be reported without recording a copy operation.');
     await copyInput.fill('history-restored.md');
     await dirtyDialog.getByRole('button', { name: 'Create copy' }).click();
-    await dirtyDialog.getByRole('alert').getByText(/current file and edits were not changed/).waitFor();
+    await dirtyDialog.getByRole('status').getByText(/current file and edits were not changed/).waitFor();
     const selectedHistoryId = await page.evaluate(() => window.historyTest.historyEntry.id);
     assert.deepEqual(await page.evaluate(() => window.historyTest.copyCalls), [{
       filePath: 'history.md',

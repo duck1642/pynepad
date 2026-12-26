@@ -48,7 +48,9 @@ export function attachmentKindForFile(filename: string, mimeType: string): Attac
   const kind = attachmentKind(filename)
   if (kind) return kind
   const leaf = filename.replace(/\\/g, '/').split('/').pop() ?? ''
-  if (!leaf.includes('.') && IMAGE_ATTACHMENT_MIME_TYPES.has(mimeType.toLowerCase())) return 'image'
+  const dot = leaf.lastIndexOf('.')
+  const normalizedMime = mimeType.split(';', 1)[0].trim().toLowerCase()
+  if ((dot === -1 || dot === 0) && IMAGE_ATTACHMENT_MIME_TYPES.has(normalizedMime)) return 'image'
   return null
 }
 

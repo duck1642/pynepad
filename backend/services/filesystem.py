@@ -316,7 +316,26 @@ class FileTree:
         if source == destination:
             return destination
         # The Windows rename also fails if another process creates the destination.
-        source_path.rename(destination_path)
+        # Retry transient access-denied / sharing violations while keeping the
+        # destination-absence check before each retry.
+        for attempt in range(6):
+            try:
+                source_path.rename(destination_path)
+                break
+            except PermissionError as error:
+                if (
+                    os.name != "nt"
+                    or getattr(error, "winerror", None) not in (5, 32)
+                    or attempt == 5
+                ):
+                    raise
+                time.sleep(0.01)
+                if destination_path != source_path and (
+                    destination_path.exists() or destination_path.is_symlink()
+                ):
+                    raise FileExistsError(
+                        f"The destination already exists: {destination}"
+                    ) from error
         if is_directory:
             self.ignore.invalidate()
             with self._condition:

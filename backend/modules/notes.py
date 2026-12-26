@@ -461,7 +461,11 @@ def _save_workspace_bytes(
                 os.replace(temporary, path)
                 break
             except PermissionError as error:
-                if os.name != "nt" or getattr(error, "winerror", None) != 5 or attempt == 5:
+                if (
+                    os.name != "nt"
+                    or getattr(error, "winerror", None) not in (5, 32)
+                    or attempt == 5
+                ):
                     raise
                 time.sleep(0.01)
                 current_version, _current_mode = _file_version_and_mode(path, label)

@@ -34,10 +34,12 @@ export function boundTextEmbedPreview(content: string): { content: string; trunc
   let end = Math.min(content.length, TEXT_EMBED_PREVIEW_MAX_CHARS)
   let lineStart = 0
   for (let line = 0; line < TEXT_EMBED_PREVIEW_MAX_LINES; line++) {
-    const newline = content.indexOf('\n', lineStart)
+    const lf = content.indexOf('\n', lineStart)
+    const cr = content.indexOf('\r', lineStart)
+    const newline = lf >= 0 && cr >= 0 ? Math.min(lf, cr) : lf >= 0 ? lf : cr
     if (newline < 0 || newline >= end) break
-    lineStart = newline + 1
-    if (line === TEXT_EMBED_PREVIEW_MAX_LINES - 1) end = lineStart
+    lineStart = content[newline] === '\r' && content[newline + 1] === '\n' ? newline + 2 : newline + 1
+    if (line === TEXT_EMBED_PREVIEW_MAX_LINES - 1) end = Math.min(end, lineStart)
   }
   const last = content.charCodeAt(end - 1)
   const next = content.charCodeAt(end)

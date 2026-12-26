@@ -495,7 +495,19 @@ class Bridge:
         if not isinstance(new_path, str) or not new_path.strip():
             raise ValueError("A replacement directory is required")
         with self._lock:
-            if self._is_active_workspace(old_path):
+            def _resolved_key(value: str) -> str:
+                try:
+                    resolved = str(Path(value).expanduser().resolve(strict=False))
+                except OSError:
+                    resolved = value
+                return self._workspace_path_key(resolved)
+
+            old_raw_key = self._workspace_path_key(old_path)
+            old_resolved_key = _resolved_key(old_path)
+            if self._is_active_workspace(old_path) or (
+                self._tree is not None
+                and _resolved_key(str(self._tree.root)) == old_resolved_key
+            ):
                 raise ValueError("Close or switch workspaces before changing this path")
             root = Path(new_path).expanduser().resolve(strict=True)
             if not root.is_dir():
@@ -504,13 +516,19 @@ class Bridge:
             paths = settings["workspaces"]
             if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
                 raise ValueError("Invalid workspace list")
-            old_key = self._workspace_path_key(old_path)
-            new_key = self._workspace_path_key(str(root))
-            if not any(self._workspace_path_key(p) == old_key for p in paths):
+
+            def _matches_old(entry: str) -> bool:
+                return (
+                    self._workspace_path_key(entry) == old_raw_key
+                    or _resolved_key(entry) == old_resolved_key
+                )
+
+            new_key = _resolved_key(str(root))
+            if not any(_matches_old(p) for p in paths):
                 raise ValueError("Workspace is not registered")
-            if any(self._workspace_path_key(p) == new_key and self._workspace_path_key(p) != old_key for p in paths):
+            if any(_resolved_key(p) == new_key and not _matches_old(p) for p in paths):
                 raise ValueError("Workspace is already registered")
-            result = [str(root) if self._workspace_path_key(p) == old_key else p for p in paths]
+            result = [str(root) if _matches_old(p) else p for p in paths]
             settings["workspaces"] = result
             save_settings(SETTINGS_PATH, settings)
             return result
@@ -518,9 +536,9 @@ class Bridge:
     def list_previous_drafts(self, previous_path: str) -> list[recovery.DraftRevision]:
         """Review a previous location without opening or associating a workspace."""
         root = recovery.previous_location(previous_path)
-        directory = self._recovery_directory / "drafts"
-        if directory.is_symlink() or directory.is_junction():
-            raise OSError("Previous drafts cannot follow a link or junction")
+        for candidate in (self._recovery_directory, self._recovery_directory / "drafts"):
+            if candidate.is_symlink() or candidate.is_junction():
+                raise OSError("Previous drafts cannot follow a link or junction")
         return recovery.list_drafts(self._recovery_directory, root)
 
     def list_previous_history(
@@ -1219,7 +1237,7 @@ class Bridge:
         """Count retained snapshots for the active workspace on demand."""
         with self._lock:
             root = self._require_tree(workspace_id).root
-            return self._history.workspace_usage(root)
+        return self._history.workspace_usage(root)
 
     def get_local_history_snapshot(
         self, workspace_id: str, path: str, snapshot_id: str

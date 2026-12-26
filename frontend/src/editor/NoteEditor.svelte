@@ -1024,6 +1024,7 @@
   function livePreviewExtensions() {
     return createLivePreviewExtensions({
       resolveImageSrc: (src) => resolveMediaSrc(src),
+      getMediaUrl: () => effectiveMediaUrl,
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
       loadTextEmbed: loadTextEmbedInFlight,

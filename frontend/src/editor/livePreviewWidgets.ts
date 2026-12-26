@@ -336,12 +336,18 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
     readonly load: () => Promise<MarkdownNoteEmbedData>,
     readonly render: (data: MarkdownNoteEmbedData) => HTMLElement,
     readonly onMounted: (node: HTMLElement) => void,
+    readonly mediaUrl = '',
   ) {
     super()
   }
 
   eq(other: MarkdownNoteEmbedWidget): boolean {
-    return other.source === this.source && other.label === this.label && other.notePath === this.notePath
+    return (
+      other.source === this.source
+      && other.label === this.label
+      && other.notePath === this.notePath
+      && other.mediaUrl === this.mediaUrl
+    )
   }
 
   override get estimatedHeight(): number { return 260 }

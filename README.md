@@ -1,6 +1,6 @@
 # pynepad
 
-`pynepad` is a local Windows desktop workspace under active development for organizing Markdown notes and project files with linked pages and backlinks.
+`pynepad` is a local desktop workspace under active development for organizing Markdown notes and project files with linked pages and backlinks. Windows is the current validated baseline; macOS is planned and Linux is under consideration (neither macOS nor Linux is validated yet).
 
 ## Current Features
 
@@ -39,7 +39,9 @@ Pop-Location
 python start.py
 ```
 
-For manual testing on Windows with an isolated test workspace and settings under `tmp/interface-iteration`, run `start-test.bat` or `python start_test.py` from the repository root; existing test files are preserved.
+On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
+
+For manual testing with an isolated test workspace and settings under `tmp/interface-iteration`, run `python start_test.py` (or `start-test.bat` on Windows) from the repository root; existing test files are preserved.
 
 ## Windows Package
 

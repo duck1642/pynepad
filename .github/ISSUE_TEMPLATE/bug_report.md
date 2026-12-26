@@ -27,7 +27,7 @@ What happened instead? Include the exact error message when available.
 ## Environment
 
 - pynepad version or commit:
-- Windows version:
+- OS and version:
 - Python version, if relevant:
 - Run mode: development / packaged:
 - Reproduction frequency: always / sometimes / once

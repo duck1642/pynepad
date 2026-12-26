@@ -1,6 +1,6 @@
 # Security Policy
 
-pynepad is a local Windows desktop application under active development. Reports about the code and project setup are welcome.
+pynepad is a local desktop application under active development (Windows is currently validated; macOS is planned and Linux is under consideration). Reports about the code and project setup are welcome.
 
 ## Reporting a Vulnerability
 
@@ -11,7 +11,7 @@ Use GitHub's private vulnerability reporting for this repository when it is avai
 When safe to share, include:
 
 - the affected commit or version;
-- the Windows and Python versions involved;
+- the OS and Python versions involved;
 - reproducible steps;
 - the potential impact; and
 - sanitized logs or screenshots.

@@ -29,6 +29,8 @@ npm ci
 Pop-Location
 ```
 
+On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
+
 ## Local Checks
 
 Run the Python checks and unit tests from the repository root:
@@ -55,7 +57,7 @@ Additional targeted Playwright/Node checks live under `frontend/tests/` (for exa
 
 ## Issues and Pull Requests
 
-- For bugs, include reproduction steps, expected behavior, actual behavior, and relevant Windows and Python version details.
+- For bugs, include reproduction steps, expected behavior, actual behavior, and relevant OS and Python version details.
 - Remove personal data, credentials, tokens, and local paths from diagnostics before sharing them.
 - Keep pull requests focused and describe what changed, why, and which checks were run.
 - Update relevant project documentation when behavior or setup instructions change.

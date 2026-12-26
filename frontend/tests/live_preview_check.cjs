@@ -1151,6 +1151,55 @@ async function maybeScreenshot(page, filename) {
       view.dispatch({ selection: { anchor: view.state.doc.length, head: view.state.doc.length } });
       view.focus();
     });
+
+    // Tab and Shift-Tab operate on every selected list row, while leaving the row at the selection end untouched.
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const doc = '- First\n- Second\n- Third';
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc },
+        selection: { anchor: 0, head: doc.lastIndexOf('- Third') } });
+      view.focus();
+    });
+    await page.keyboard.press('Tab');
+    assert.equal((await readEditorSnapshot(uxPanel)).doc, '    - First\n    - Second\n- Third', 'Tab should indent each selected list row');
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.line(3).from } });
+      view.focus();
+    });
+    await page.keyboard.press('Shift+Tab');
+    assert.equal((await readEditorSnapshot(uxPanel)).doc, '- First\n- Second\n- Third', 'Shift-Tab should outdent each selected list row');
+
+    // Enter inside a fenced code block must use CodeMirror's ordinary newline behavior.
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const doc = '```text\n- sample\n```';
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc },
+        selection: { anchor: doc.indexOf('- sample') + '- sample'.length, head: doc.indexOf('- sample') + '- sample'.length } });
+      view.focus();
+    });
+    await page.keyboard.press('Enter');
+    assert.equal((await readEditorSnapshot(uxPanel)).doc, '```text\n- sample\n\n```', 'Enter in fenced code must not insert a list marker');
+
+    await uxPanel.evaluate(() => {
+      const content = document.querySelector('.note-panel[data-note-path="list_cont.md"] .cm-content');
+      let t = content.cmTile || null;
+      while (t && t.parent) t = t.parent;
+      const view = t.view;
+      const doc = '```js\nconst arr = [1, 2]\n```\n\n';
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc },
+        selection: { anchor: doc.length, head: doc.length } });
+      view.focus();
+    });
     await page.keyboard.type('- Root');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(40);
@@ -1161,7 +1210,8 @@ async function maybeScreenshot(page, filename) {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter'); // outdent empty nested -> '- '
     await page.waitForTimeout(40);
-    assert.ok((await readEditorSnapshot(uxPanel)).doc.endsWith('- Root\n    - Child\n- '), 'Empty nested Enter must outdent');
+    const afterNestedEnter = (await readEditorSnapshot(uxPanel)).doc;
+    assert.ok(afterNestedEnter.endsWith('- Root\n    - Child\n- '), 'Empty nested Enter must outdent');
     await page.keyboard.press('Enter'); // exit root -> ''
     await page.waitForTimeout(40);
     assert.ok((await readEditorSnapshot(uxPanel)).doc.endsWith('- Root\n    - Child\n'), 'Empty root Enter must exit list');

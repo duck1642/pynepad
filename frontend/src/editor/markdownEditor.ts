@@ -521,6 +521,23 @@ function createSmartListKeymap(): KeyBinding[] {
     return indent.slice(0, indent.length - take)
   }
 
+  const isInsideFencedCode = (state: EditorState, pos: number): boolean => {
+    const tree = ensureSyntaxTree(state, pos, 50) ?? syntaxTree(state)
+    for (let node: SyntaxNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
+      if (node.name === 'FencedCode') return true
+    }
+    return false
+  }
+
+  const selectedLines = (state: EditorState, from: number, to: number) => {
+    const first = state.doc.lineAt(from)
+    let last = state.doc.lineAt(to)
+    if (to > from && to === last.from) last = state.doc.line(last.number - 1)
+    const lines = []
+    for (let n = first.number; n <= last.number; n++) lines.push(state.doc.line(n))
+    return lines
+  }
+
   return [
     {
       key: 'Enter',
@@ -529,6 +546,7 @@ function createSmartListKeymap(): KeyBinding[] {
         const { state } = view
         const sel = state.selection.main
         if (!sel.empty) return false
+        if (isInsideFencedCode(state, sel.head)) return false
         const line = state.doc.lineAt(sel.head)
         const info = getListLineInfo(line.text)
         if (!info) return false
@@ -576,13 +594,15 @@ function createSmartListKeymap(): KeyBinding[] {
         if (view.state.readOnly) return false
         const { state } = view
         const sel = state.selection.main
-        const line = state.doc.lineAt(sel.head)
-        const info = getListLineInfo(line.text)
-        if (!info) return false
+        const lines = selectedLines(state, sel.from, sel.to)
+        const infos = lines.map(line => getListLineInfo(line.text))
+        if (infos.some(info => !info)) return false
         const unit = ' '.repeat(state.tabSize)
+        const changes = lines.map(line => ({ from: line.from, insert: unit }))
+        const changeSet = state.changes(changes)
         view.dispatch({
-          changes: { from: line.from, to: line.from, insert: unit },
-          selection: EditorSelection.range(sel.anchor + unit.length, sel.head + unit.length),
+          changes: changeSet,
+          selection: EditorSelection.range(changeSet.mapPos(sel.anchor, 1), changeSet.mapPos(sel.head, 1)),
           userEvent: 'input.indent',
         })
         return true
@@ -594,17 +614,19 @@ function createSmartListKeymap(): KeyBinding[] {
         if (view.state.readOnly) return false
         const { state } = view
         const sel = state.selection.main
-        const line = state.doc.lineAt(sel.head)
-        const info = getListLineInfo(line.text)
-        if (!info || info.indent.length === 0) return false
-        const nextIndent = outdentOne(info.indent, state.tabSize)
-        const delta = info.indent.length - nextIndent.length
+        const lines = selectedLines(state, sel.from, sel.to)
+        const infos = lines.map(line => getListLineInfo(line.text))
+        if (infos.some(info => !info) || infos.every(info => info!.indent.length === 0)) return false
+        const changes = lines.flatMap((line, index) => {
+          const info = infos[index]!
+          if (!info.indent.length) return []
+          const nextIndent = outdentOne(info.indent, state.tabSize)
+          return [{ from: line.from, to: line.from + info.indent.length, insert: nextIndent }]
+        })
+        const changeSet = state.changes(changes)
         view.dispatch({
-          changes: { from: line.from, to: line.from + info.indent.length, insert: nextIndent },
-          selection: EditorSelection.range(
-            Math.max(line.from, sel.anchor - delta),
-            Math.max(line.from, sel.head - delta),
-          ),
+          changes: changeSet,
+          selection: EditorSelection.range(changeSet.mapPos(sel.anchor, 1), changeSet.mapPos(sel.head, 1)),
           userEvent: 'delete.dedent',
         })
         return true

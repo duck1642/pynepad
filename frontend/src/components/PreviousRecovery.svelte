@@ -47,6 +47,7 @@
 <details>
   <summary>Review previous location</summary>
   <p class="setting-desc">Enter the full previous folder path manually after restarting. The folder can be missing. Records belong to the path, which may have been reused.</p>
+  <p class="setting-desc">Copying recovers text only; the original BOM and line endings may not be preserved.</p>
   <fieldset disabled={busy}>
     <label>Previous workspace path<input bind:value={root} oninput={reset} /></label>
     <button class="text-button" disabled={!root} onclick={() => void read(async () => {

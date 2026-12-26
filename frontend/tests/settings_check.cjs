@@ -269,6 +269,7 @@ const net = require('node:net');
     await page.locator('.settings-modal').getByRole('button', { name: 'Change path for extra' }).click();
     await page.locator('.settings-modal').getByText('relocated', { exact: true }).waitFor();
     await page.getByText('Review previous location', { exact: true }).click();
+    await page.getByText('Copying recovers text only; the original BOM and line endings may not be preserved.').waitFor();
     assert.equal(await page.getByLabel('Previous workspace path').inputValue(), 'extra');
     await page.getByRole('button', { name: 'Find drafts' }).click();
     await page.getByRole('button', { name: /#1 .*test.md/ }).click();

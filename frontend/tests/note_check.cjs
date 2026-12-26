@@ -67,16 +67,16 @@ const net = require('node:net');
       window.holdAppearanceSave = () => { holdAppearance = true; };
       window.releaseAppearanceSave = () => { holdAppearance = false; releaseAppearance?.(); releaseAppearance = undefined; };
       window.failNextAppearanceSave = () => { failNextAppearance = true; };
-      window.pywebview = {state,api:{create_note:async(id,dir,name)=>{const file=name.endsWith('.md')?name:`${name}.md`;create(dir,file,false);return file},create_directory:async(id,dir,name)=>{create(dir,name,true);return name},set_directory_visible:async()=>snap(),media_url:async()=> 'http://127.0.0.1:12345/image',resolve_note_link:async(id,note,href)=>{const [path,fragment='']=href.split('#');return {path,fragment}},open_workspace_file:async(id,path)=>{window.openedFile = {id,path};return true},open_external_link:async()=>{},finish_close:async()=>{window.didClose=true},get_settings:async()=>({workspaces:['test'],blocked_extensions:[],editor:{autosave:false,auto_reload:true,reload_notice:true}}),set_editor_preference:async()=>{},set_new_items_folder:async()=>{},set_template_settings:async(id,folder,dateFormat,timeFormat)=>{window.templateSettings={folder,dateFormat,timeFormat};return {templates_folder:folder,template_date_format:dateFormat,template_time_format:timeFormat}},list_templates:async()=>[...templates.keys()],read_template:async(id,path)=>{const content=templates.get(path);if(content===undefined)throw Error('missing');return {path,content,version:'template-v1'}},search_workspace:async()=>({items:[{path:'Created/Draft.md',is_directory:false}],truncated:false,error:null}),set_open_notes:async(id,paths)=>{window.openNoteRegistrations.push([...paths])},get_workspace_settings:async()=>({automatic_link_update:true,new_notes_folder:'.',templates_folder:window.templateSettings.folder,template_date_format:window.templateSettings.dateFormat,template_time_format:window.templateSettings.timeFormat,appearance:window.appearance}),set_workspace_appearance:async(id,patch)=>{if(holdAppearance){holdAppearance=false;await new Promise(r=>releaseAppearance=r);}if(failNextAppearance){failNextAppearance=false;throw Error('disk error');}Object.assign(window.appearance,patch)},open_workspace:async()=>snap(),get_tree:async()=>snap(),refresh_tree:async()=>snap(),read_note:async(id,path)=>{const note=notes.get(path); if(!note || note.content===null) throw Error('missing'); return {path,content:note.content,version:note.version}},save_note:async(id,path,text,expected)=>{if(hold) await new Promise(r=>release=r); const note=notes.get(path); if(!note || note.content===null || expected!==note.version) throw Error('conflict'); note.content=text; note.version=String(Number(note.version)+1); return {path,content:text,version:note.version}}}};
+      window.pywebview = {state,api:{create_note:async(id,dir,name)=>{const file=name.endsWith('.md')?name:`${name}.md`;create(dir,file,false);return file},create_directory:async(id,dir,name)=>{create(dir,name,true);return name},set_directory_visible:async()=>snap(),media_url:async()=> 'http://127.0.0.1:12345/image',resolve_note_link:async(id,note,href)=>{const [path,fragment='']=href.split('#');return {path,fragment}},read_text_file:async(id,path)=>({ok:true,path,content:'print("attached preview")',version:'1',has_bom:false,size_bytes:24}),open_workspace_file:async(id,path)=>{window.openedFile = {id,path};return true},open_external_link:async()=>{},finish_close:async()=>{window.didClose=true},get_settings:async()=>({workspaces:['test'],blocked_extensions:[],editor:{autosave:false,auto_reload:true,reload_notice:true}}),set_editor_preference:async()=>{},set_new_items_folder:async()=>{},set_template_settings:async(id,folder,dateFormat,timeFormat)=>{window.templateSettings={folder,dateFormat,timeFormat};return {templates_folder:folder,template_date_format:dateFormat,template_time_format:timeFormat}},list_templates:async()=>[...templates.keys()],read_template:async(id,path)=>{const content=templates.get(path);if(content===undefined)throw Error('missing');return {path,content,version:'template-v1'}},search_workspace:async()=>({items:[{path:'Created/Draft.md',is_directory:false}],truncated:false,error:null}),set_open_notes:async(id,paths)=>{window.openNoteRegistrations.push([...paths])},get_workspace_settings:async()=>({automatic_link_update:true,new_notes_folder:'.',templates_folder:window.templateSettings.folder,template_date_format:window.templateSettings.dateFormat,template_time_format:window.templateSettings.timeFormat,appearance:window.appearance}),set_workspace_appearance:async(id,patch)=>{if(holdAppearance){holdAppearance=false;await new Promise(r=>releaseAppearance=r);}if(failNextAppearance){failNextAppearance=false;throw Error('disk error');}Object.assign(window.appearance,patch)},open_workspace:async()=>snap(),get_tree:async()=>snap(),refresh_tree:async()=>snap(),read_note:async(id,path)=>{const note=notes.get(path); if(!note || note.content===null) throw Error('missing'); return {path,content:note.content,version:note.version}},save_note:async(id,path,text,expected)=>{if(hold) await new Promise(r=>release=r); const note=notes.get(path); if(!note || note.content===null || expected!==note.version) throw Error('conflict'); note.content=text; note.version=String(Number(note.version)+1); return {path,content:text,version:note.version}}}};
       let holdAttachmentSave = false; let releaseAttachmentSave; let failNextAttachment = false;
       window.attachmentCalls = [];
       window.holdAttachmentSave = () => { holdAttachmentSave = true; };
       window.releaseAttachmentSave = () => { holdAttachmentSave = false; releaseAttachmentSave?.(); releaseAttachmentSave = undefined; };
       window.failNextAttachmentSave = () => { failNextAttachment = true; };
-      window.pywebview.api.save_image_attachment = async (id, note, filename, mimeType, encodedData) => {
+      window.pywebview.api.save_attachment = async (id, note, filename, mimeType, encodedData) => {
         window.attachmentCalls.push({ id, note, filename, mimeType, encodedData });
         if (holdAttachmentSave) await new Promise(resolve => { releaseAttachmentSave = resolve; });
-        if (failNextAttachment) { failNextAttachment = false; throw Error(mimeType === 'image/svg+xml' ? 'This image format is not supported' : 'write failed'); }
+        if (failNextAttachment) { failNextAttachment = false; throw Error('write failed'); }
         return { path: `assets/${filename}`, relative_href: `../assets/${filename}`, name: filename };
       };
     });
@@ -467,8 +467,36 @@ const net = require('node:net');
     await otherEditor.press('Control+z');
     assert.equal(await otherEditor.innerText(), beforePastedImage, 'one undo removes the dropped image reference');
 
+    await otherEditor.focus();
+    await page.keyboard.press('Control+End');
     await page.evaluate(() => {
-      window.failNextAttachmentSave();
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['audio fixture'], 'Voice clip.mp3', { type: 'audio/mpeg' }));
+      transfer.items.add(new File(['video fixture'], 'Scene #1.mp4', { type: 'video/mp4' }));
+      transfer.items.add(new File(['%PDF-1.7\n%%EOF'], 'Reference.pdf', { type: 'application/pdf' }));
+      transfer.items.add(new File(['print("attached preview")\n'], 'Türkçe helper.py', { type: 'text/x-python' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.waitForFunction(() => window.attachmentCalls.length === 6);
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"] .cm-content')?.textContent?.includes('Reference.pdf'));
+    assert.match(await otherEditor.innerText(), /!\[Scene #1\.mp4\]\(\.\.\/assets\/Scene%20%231\.mp4\)/);
+    assert.match(await otherEditor.innerText(), /!\[Türkçe helper\.py\]\(\.\.\/assets\/T%C3%BCrk%C3%A7e%20helper\.py\)/);
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Live', exact: true }).click();
+    await notePanel('other.md').locator('.cm-lp-attachment-link').filter({ hasText: 'Reference.pdf' }).waitFor();
+    await notePanel('other.md').locator('.cm-lp-text-embed-code').filter({ hasText: 'attached preview' }).waitFor();
+    assert.ok(await notePanel('other.md').locator('.cm-lp-audio-block').count() === 1, 'audio attachments use the existing Live media control path');
+    assert.ok(await notePanel('other.md').locator('.cm-lp-video-block').count() === 1, 'video attachments use the existing Live media control path');
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Read', exact: true }).click();
+    await notePanel('other.md').locator('.read-pdf-attachment').filter({ hasText: 'Reference.pdf' }).waitFor();
+    assert.equal(await notePanel('other.md').locator('.note-read img[src$="Reference.pdf"]').count(), 0, 'PDF embeds show an accessible open link instead of a broken image');
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Source', exact: true }).click();
+    await otherEditor.press('Control+z');
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'one undo removes all pasted attachment references');
+
+    await page.evaluate(() => {
       const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
       const transfer = new DataTransfer();
       transfer.items.add(new File([Uint8Array.of(60,115,118,103,47,62)], 'vector.svg', { type: 'image/svg+xml' }));
@@ -476,8 +504,20 @@ const net = require('node:net');
       Object.defineProperty(event, 'clipboardData', { value: transfer });
       editor.dispatchEvent(event);
     });
-    await page.getByText('This image format is not supported yet.', { exact: true }).waitFor();
-    assert.equal(await otherEditor.innerText(), beforePastedImage, 'a rejected image leaves the note unchanged');
+    await page.getByText('This file type cannot be added as an attachment.', { exact: true }).waitFor();
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'a rejected file leaves the note unchanged');
+
+    await page.evaluate(() => {
+      window.failNextAttachmentSave();
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['failed fixture'], 'Failed image.png', { type: 'image/png' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.getByText('Could not save an attachment. Check the file and workspace attachment folder.', { exact: true }).waitFor();
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'failed attachment save leaves the note unchanged');
 
     await page.evaluate(() => {
       window.holdAttachmentSave();
@@ -488,7 +528,7 @@ const net = require('node:net');
       Object.defineProperty(event, 'clipboardData', { value: transfer });
       editor.dispatchEvent(event);
     });
-    await page.waitForFunction(() => window.attachmentCalls.length === 4);
+    await page.waitForFunction(() => window.attachmentCalls.length === 8);
     await otherEditor.press('Control+Home');
     await page.evaluate(() => window.releaseAttachmentSave());
     await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"] .cm-content')?.textContent?.includes('Late image.png'));
@@ -505,7 +545,7 @@ const net = require('node:net');
       Object.defineProperty(event, 'clipboardData', { value: transfer });
       editor.dispatchEvent(event);
     });
-    await page.waitForFunction(() => window.attachmentCalls.length === 5);
+    await page.waitForFunction(() => window.attachmentCalls.length === 9);
     await page.getByRole('button', { name: 'note.md', exact: true }).first().click();
     await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"]')?.classList.contains('inactive'));
     await page.evaluate(() => window.releaseAttachmentSave());

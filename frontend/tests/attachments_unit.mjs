@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { history, undo } from '@codemirror/commands'
 import { EditorSelection, EditorState } from '@codemirror/state'
-import { createAttachmentInsertion, markdownImageReference } from '../src/app/attachments.ts'
+import {
+  attachmentKind,
+  attachmentKindForFile,
+  createAttachmentInsertion,
+  isPdfAttachmentPath,
+  markdownAttachmentReference,
+  markdownImageReference,
+} from '../src/app/attachments.ts'
 
 assert.equal(
   markdownImageReference('Diagram #1 [final].png', '../assets/Diagram #1 [final].png'),
@@ -11,6 +18,18 @@ assert.equal(
   markdownImageReference('Türkçe image.png', '../assets/Türkçe image (2026).png'),
   '![Türkçe image.png](../assets/T%C3%BCrk%C3%A7e%20image%20%282026%29.png)',
 )
+assert.equal(
+  markdownAttachmentReference('Short clip.mp4', '../assets/Short clip.mp4'),
+  '![Short clip.mp4](../assets/Short%20clip.mp4)',
+)
+assert.equal(attachmentKind('Türkçe code.py'), 'text')
+assert.equal(attachmentKind('audio.MP3'), 'audio')
+assert.equal(attachmentKind('report.PDF'), 'pdf')
+assert.equal(attachmentKind('unsafe.exe'), null)
+assert.equal(attachmentKindForFile('blob', 'image/png'), 'image')
+assert.equal(attachmentKindForFile('blob', 'image/svg+xml'), null)
+assert.equal(isPdfAttachmentPath('../assets/Rel%20notes.pdf'), true)
+assert.equal(isPdfAttachmentPath('https://example.test/notes.pdf'), false)
 
 const typed = EditorState.create({
   doc: 'note',

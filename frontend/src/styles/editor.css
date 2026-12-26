@@ -730,6 +730,22 @@
   color: var(--ink-muted);
   font-size: 0.85em;
 }
+.note-content.live-preview .cm-lp-attachment-link,
+.note-read .read-pdf-attachment {
+  display: inline-flex;
+  align-items: center;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--link);
+  font: inherit;
+  text-decoration: none;
+}
+.note-content.live-preview .cm-lp-attachment-link { cursor: pointer; }
+.note-content.live-preview .cm-lp-attachment-link:hover,
+.note-read .read-pdf-attachment:hover { border-color: var(--border-strong); }
 .note-read .read-media { display: block; max-width: 100%; margin: 8px 0; }
 .note-read .read-audio { width: min(100%, 540px); }
 .note-read .read-video { max-height: 460px; border: 1px solid var(--border); border-radius: 6px; }

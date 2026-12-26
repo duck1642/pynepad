@@ -253,6 +253,37 @@ export class MediaWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+export class AttachmentLinkWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly label: string,
+    readonly onOpen: (source: string) => void | Promise<void>,
+  ) {
+    super()
+  }
+
+  eq(other: AttachmentLinkWidget): boolean {
+    return other.source === this.source && other.label === this.label
+  }
+
+  toDOM(): HTMLElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'cm-lp-attachment-link'
+    button.setAttribute('aria-label', `Open PDF: ${this.label || this.source.split(/[\\/]/).pop() || 'attachment'}`)
+    button.textContent = `PDF: ${this.label || this.source.split(/[\\/]/).pop() || 'attachment'}`
+    button.addEventListener('mousedown', (event) => event.preventDefault())
+    button.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      void this.onOpen(this.source)
+    })
+    return button
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
 export class TextEmbedWidget extends WidgetType {
   constructor(
     readonly source: string,

@@ -16,6 +16,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
+import { isPdfAttachmentPath } from '../app/attachments'
 import { localMediaKind } from '../app/media'
 import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
@@ -26,6 +27,7 @@ import {
 } from './frontmatterLive'
 import {
   BulletWidget,
+  AttachmentLinkWidget,
   CodeHeaderWidget,
   ImageWidget,
   MediaWidget,
@@ -130,7 +132,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-link:not(.cm-lp-link-editing)')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-link:not(.cm-lp-link-editing)')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -619,7 +621,7 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
       if (!parsed) return
       const line = state.doc.lineAt(nodeRef.from)
       const mediaKind = localMediaKind(parsed.src)
-      let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget
+      let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget | AttachmentLinkWidget
       if (isMarkdownNoteEmbedPath(parsed.src)) {
         widget = new MarkdownNoteEmbedWidget(
           parsed.src,
@@ -637,6 +639,8 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
           () => options.loadTextEmbed(parsed.src, parsed.alt, options.notePath),
           options.onOpenTextFile,
         )
+      } else if (isPdfAttachmentPath(parsed.src)) {
+        widget = new AttachmentLinkWidget(parsed.src, parsed.alt, (source) => options.onOpenLink(source, { newTab: false }))
       } else {
         const resolved = options.resolveImageSrc(parsed.src)
         if (!resolved) return

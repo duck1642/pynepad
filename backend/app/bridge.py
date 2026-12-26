@@ -79,7 +79,11 @@ from backend.services.content_search import (
     SearchSnapshot,
     search_content,
 )
-from backend.services.attachments import save_image_attachment, validate_attachment_folder
+from backend.services.attachments import (
+    save_image_attachment,
+    save_workspace_attachment,
+    validate_attachment_folder,
+)
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
 from backend.services.indexing import (
@@ -1624,6 +1628,37 @@ class Bridge:
             if not isinstance(folder, str):
                 raise ValueError("Workspace attachment folder setting is invalid")
             saved = save_image_attachment(
+                root, folder, filename, mime_type, encoded_data
+            )
+            note_relative = Path(note).as_posix()
+            relative_href = posixpath.relpath(
+                saved["path"], posixpath.dirname(note_relative) or "."
+            )
+            self._tree_changed()
+            return {
+                "path": saved["path"],
+                "relative_href": relative_href,
+                "name": saved["name"],
+            }
+
+    def save_attachment(
+        self,
+        workspace_id: str,
+        note: str,
+        filename: str,
+        mime_type: str,
+        encoded_data: str,
+    ) -> ImageAttachmentResult:
+        """Save an allowlisted workspace attachment without replacing an existing file."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            root = tree.root.resolve(strict=True)
+            note_path(root, note)
+            settings = load_workspace_settings(root)
+            folder = settings["attachment_folder"]
+            if not isinstance(folder, str):
+                raise ValueError("Workspace attachment folder setting is invalid")
+            saved = save_workspace_attachment(
                 root, folder, filename, mime_type, encoded_data
             )
             note_relative = Path(note).as_posix()

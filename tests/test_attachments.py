@@ -1,4 +1,4 @@
-"""Isolated tests for safe workspace image attachment creation."""
+"""Isolated tests for safe workspace attachment creation."""
 
 import base64
 import tempfile
@@ -9,7 +9,8 @@ from urllib.parse import quote
 
 from backend.app.bridge import Bridge
 from backend.app.workspace import load_workspace_settings, save_workspace_settings
-from backend.services.attachments import save_image_attachment
+from backend.modules.notes import read_text_file
+from backend.services.attachments import save_image_attachment, save_workspace_attachment
 
 
 PNG = bytes.fromhex(
@@ -205,6 +206,137 @@ class WorkspaceImageAttachmentTests(unittest.TestCase):
                 self.workspace, ".attachments", "image.png", "image/png", "not_base64!"
             )
         self.assertFalse((self.workspace / ".attachments").exists())
+
+    def test_saves_pdf_text_and_media_with_relative_links_and_exact_bytes(self) -> None:
+        self.set_attachment_folder("assets")
+        pdf = b"%PDF-1.7\r\nfixture bytes\r\n%%EOF"
+        text = b"#!/usr/bin/env python3\r\nprint('hello')\r\n"
+        media = b"fake media bytes"
+
+        pdf_result = self.bridge.save_attachment(
+            self.workspace_id,
+            "notes/topic.md",
+            "Gorsel referans #1.PDF",
+            "application/pdf",
+            base64.b64encode(pdf).decode("ascii"),
+        )
+        text_result = self.bridge.save_attachment(
+            self.workspace_id,
+            "notes/topic.md",
+            "Türkçe code.py",
+            "text/x-python",
+            base64.b64encode(text).decode("ascii"),
+        )
+        media_result = self.bridge.save_attachment(
+            self.workspace_id,
+            "notes/topic.md",
+            "Short clip.MP4",
+            "video/mp4",
+            base64.b64encode(media).decode("ascii"),
+        )
+
+        self.assertEqual(pdf_result["path"], "assets/Gorsel referans #1.pdf")
+        self.assertEqual(pdf_result["relative_href"], "../assets/Gorsel referans #1.pdf")
+        self.assertEqual((self.workspace / pdf_result["path"]).read_bytes(), pdf)
+        self.assertEqual((self.workspace / text_result["path"]).read_bytes(), text)
+        self.assertEqual((self.workspace / media_result["path"]).read_bytes(), media)
+        self.assertEqual(
+            self.bridge.resolve_note_link(
+                self.workspace_id,
+                "notes/topic.md",
+                quote(text_result["relative_href"], safe="/.-_~"),
+            )["path"],
+            text_result["path"],
+        )
+        self.assertEqual(
+            self.bridge._resolve_media(
+                self.workspace_id,
+                "notes/topic.md",
+                quote(media_result["relative_href"], safe="/.-_~"),
+            ).read_bytes(),
+            media,
+        )
+        self.assertEqual(
+            read_text_file(self.workspace, text_result["path"])["content"],
+            "#!/usr/bin/env python3\r\nprint('hello')\r\n",
+        )
+
+    def test_generic_attachment_collisions_never_replace_existing_bytes(self) -> None:
+        folder = self.workspace / ".attachments"
+        folder.mkdir()
+        original = b"original"
+        (folder / "reference.md").write_bytes(original)
+        content = b"uploaded text"
+        result = save_workspace_attachment(
+            self.workspace,
+            ".attachments",
+            "reference.md",
+            "text/markdown",
+            base64.b64encode(content).decode("ascii"),
+        )
+        self.assertEqual(result["name"], "reference-2.md")
+        self.assertEqual((folder / "reference.md").read_bytes(), original)
+        self.assertEqual((folder / "reference-2.md").read_bytes(), content)
+
+    def test_generic_attachment_rejects_unsupported_mime_binary_text_and_invalid_pdf(self) -> None:
+        valid = base64.b64encode(b"text").decode("ascii")
+        invalid_utf8 = base64.b64encode(b"\xff\xfeinvalid").decode("ascii")
+        invalid_pdf = base64.b64encode(b"not a pdf").decode("ascii")
+        with self.assertRaisesRegex(ValueError, "not supported"):
+            save_workspace_attachment(self.workspace, "assets", "program.exe", "application/octet-stream", valid)
+        with self.assertRaisesRegex(ValueError, "MIME type"):
+            save_workspace_attachment(self.workspace, "assets", "file.pdf", "video/mp4", invalid_pdf)
+        with self.assertRaisesRegex(ValueError, "MIME type"):
+            save_workspace_attachment(
+                self.workspace,
+                "assets",
+                "file.mp3",
+                "audio/wav",
+                base64.b64encode(b"fake audio").decode("ascii"),
+            )
+        with self.assertRaisesRegex(ValueError, "PDF data"):
+            save_workspace_attachment(self.workspace, "assets", "file.pdf", "application/pdf", invalid_pdf)
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            save_workspace_attachment(self.workspace, "assets", "file.py", "text/x-python", invalid_utf8)
+        self.assertFalse((self.workspace / "assets").exists())
+
+    def test_text_attachment_preview_limit_matches_text_file_reader(self) -> None:
+        content = base64.b64encode(b"four").decode("ascii")
+        with patch("backend.services.attachments.MAX_TEXT_ATTACHMENT_BYTES", 3):
+            with self.assertRaisesRegex(ValueError, "2 MiB"):
+                save_workspace_attachment(
+                    self.workspace, "assets", "file.py", "text/x-python", content
+                )
+        self.assertFalse((self.workspace / "assets").exists())
+
+    def test_generic_raster_extension_is_canonicalized_without_replacing_input(self) -> None:
+        jpeg = b"\xff\xd8\xfffixture"
+        saved = save_workspace_attachment(
+            self.workspace,
+            "assets",
+            "Photo.JPEG",
+            "image/jpeg",
+            base64.b64encode(jpeg).decode("ascii"),
+        )
+        self.assertEqual(saved["name"], "Photo.jpg")
+        self.assertEqual((self.workspace / saved["path"]).read_bytes(), jpeg)
+
+        unnamed = save_workspace_attachment(
+            self.workspace,
+            "assets",
+            "pasted-image",
+            "image/png",
+            self.encoded_png(),
+        )
+        self.assertEqual(unnamed["name"], "pasted-image.png")
+        self.assertEqual((self.workspace / unnamed["path"]).read_bytes(), PNG)
+
+    def test_generic_attachment_enforces_byte_limit_before_writing(self) -> None:
+        content = base64.b64encode(b"four").decode("ascii")
+        with patch("backend.services.attachments.MAX_ATTACHMENT_BYTES", 3):
+            with self.assertRaisesRegex(ValueError, "20 MiB"):
+                save_workspace_attachment(self.workspace, "assets", "file.txt", "text/plain", content)
+        self.assertFalse((self.workspace / "assets").exists())
 
 
 if __name__ == "__main__":

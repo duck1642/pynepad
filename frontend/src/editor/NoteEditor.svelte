@@ -19,7 +19,14 @@
     sameWorkspaceNotePath,
     type MarkdownNoteEmbedData,
   } from '../app/markdownNoteEmbeds'
-  import { createAttachmentInsertion, markdownImageReference } from '../app/attachments'
+  import {
+    attachmentKindForFile,
+    createAttachmentInsertion,
+    isPdfAttachmentPath,
+    MAX_ATTACHMENT_BYTES,
+    MAX_TEXT_ATTACHMENT_BYTES,
+    markdownAttachmentReference,
+  } from '../app/attachments'
   import { localMediaKind } from '../app/media'
   import { boundTextEmbedPreview, isSupportedTextEmbedPath, textEmbedLanguageName } from '../app/textEmbeds'
   import { createTemplateInsertion } from '../app/templates'
@@ -555,6 +562,15 @@
         image.replaceWith(embed)
         continue
       }
+      if (isPdfAttachmentPath(source)) {
+        const link = document.createElement('a')
+        link.className = 'read-pdf-attachment'
+        link.href = source
+        link.setAttribute('aria-label', `Open PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`)
+        link.textContent = `PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`
+        image.replaceWith(link)
+        continue
+      }
       const resolved = resolveMediaSrc(source, note, endpoint)
       if (!resolved) {
         image.removeAttribute('src')
@@ -1022,36 +1038,24 @@
     })
   }
 
-  const imageMimeByExtension: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.bmp': 'image/bmp',
-  }
-
-  function imageMimeType(file: File): string {
-    if (file.type.toLowerCase().startsWith('image/')) return file.type.toLowerCase()
-    const extension = file.name.match(/\.[^.]+$/)?.[0]?.toLowerCase() ?? ''
-    return imageMimeByExtension[extension] ?? ''
-  }
-
-  function imageFilesFromTransfer(transfer: DataTransfer | null): File[] {
-    if (!transfer) return []
+  function attachmentFilesFromTransfer(transfer: DataTransfer | null): { files: File[]; unsupportedCount: number } {
+    if (!transfer) return { files: [], unsupportedCount: 0 }
     const fromItems = Array.from(transfer.items)
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
       .filter((file): file is File => Boolean(file))
     const files = [...fromItems, ...Array.from(transfer.files)]
     const seen = new Set<string>()
-    return files.filter((file) => {
-      if (!imageMimeType(file)) return false
+    const supported: File[] = []
+    let unsupportedCount = 0
+    for (const file of files) {
       const key = `${file.name}\u0000${file.size}\u0000${file.type}`
-      if (seen.has(key)) return false
+      if (seen.has(key)) continue
       seen.add(key)
-      return true
-    })
+      if (!attachmentKindForFile(file.name, file.type)) unsupportedCount += 1
+      else supported.push(file)
+    }
+    return { files: supported, unsupportedCount }
   }
 
   function transferHasFiles(transfer: DataTransfer | null): boolean {
@@ -1061,8 +1065,12 @@
     ))
   }
 
-  async function encodeImage(file: File): Promise<string> {
-    if (file.size > 20 * 1024 * 1024) throw new Error('Images must be 20 MiB or smaller.')
+  async function encodeAttachment(file: File): Promise<string> {
+    const kind = attachmentKindForFile(file.name, file.type)
+    if (kind === 'text' && file.size > MAX_TEXT_ATTACHMENT_BYTES) {
+      throw new Error('Text attachments must be 2 MiB or smaller.')
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('Attachments must be 20 MiB or smaller.')
     const bytes = new Uint8Array(await file.arrayBuffer())
     let binary = ''
     for (let offset = 0; offset < bytes.length; offset += 32_768) {
@@ -1081,11 +1089,12 @@
       && !editorReadOnly
   }
 
-  async function addImageFiles(
+  async function addAttachmentFiles(
     files: File[],
     sourceView: EditorView,
     userEvent: 'input.paste' | 'input.drop',
     dropPosition?: number,
+    unsupportedCount = 0,
   ) {
     const sourcePath = session.path
     const sourceTabKey = tabKey
@@ -1096,8 +1105,8 @@
       : { from: dropPosition, to: dropPosition }
     const api = window.pywebview?.api
     if (!sourcePath || !attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
-    if (!api?.save_image_attachment) {
-      session.error = 'Image attachments are unavailable because the workspace backend is not connected.'
+    if (!api?.save_attachment) {
+      session.error = 'Attachments are unavailable because the workspace backend is not connected.'
       return
     }
 
@@ -1105,30 +1114,29 @@
     const errors: string[] = []
     for (const file of files.slice(0, 10)) {
       try {
-        const mimeType = imageMimeType(file)
-        const saved = await api.save_image_attachment(
+        const saved = await api.save_attachment(
           workspaceId,
           sourcePath,
-          file.name || 'pasted-image',
-          mimeType,
-          await encodeImage(file),
+          file.name || 'attachment',
+          file.type.toLowerCase(),
+          await encodeAttachment(file),
         )
-        const reference = markdownImageReference(saved.name, saved.relative_href)
+        const reference = markdownAttachmentReference(saved.name, saved.relative_href)
         if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) {
           if (!session.isDisposed && view === sourceView && tabKey === sourceTabKey) {
-            session.error = `The image was saved at ${saved.path}, but the editor changed before its link could be inserted.`
+            session.error = `The attachment was saved at ${saved.path}, but the editor changed before its link could be inserted.`
           }
           return
         }
         references.push(reference)
       } catch (reason) {
-        errors.push(reason instanceof Error ? reason.message : 'Could not save an image attachment.')
+        errors.push(reason instanceof Error ? reason.message : 'Could not save an attachment.')
       }
     }
 
     if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
     if (references.length && !sourceView.state.doc.eq(originalState.doc)) {
-      session.error = `The image was saved, but the note changed before its link could be inserted. Add this link manually: ${references.join(' ')}`
+      session.error = `The attachment was saved, but the note changed before its link could be inserted. Add this link manually: ${references.join(' ')}`
       return
     }
     const transaction = createAttachmentInsertion(sourceView.state, references, userEvent, insertionRange)
@@ -1136,25 +1144,40 @@
       sourceView.dispatch(transaction)
       sourceView.focus()
     }
+    const notices: string[] = []
     if (files.length > 10) {
-      session.error = 'Only the first 10 images were added. Paste or drop the remaining images separately.'
-    } else if (errors.length) {
-      session.error = errors[0] === 'This image format is not supported'
-        ? 'This image format is not supported yet.'
-        : errors[0].includes('20 MiB')
-          ? errors[0]
-          : 'Could not save an image attachment. Check the file and workspace attachment folder.'
+      notices.push('Only the first 10 supported files were added. Paste or drop the remaining files separately.')
     }
+    if (unsupportedCount > 0) {
+      notices.push(`Skipped ${unsupportedCount} unsupported file${unsupportedCount === 1 ? '' : 's'}. Supported files include images, audio, video, PDF, Markdown, and text/code.`)
+    }
+    if (errors.length) {
+      const message = errors[0] ?? ''
+      if (message.includes('20 MiB') || message.includes('2 MiB')) notices.push(message)
+      else if (message.includes('not supported')) notices.push('This attachment file type is not supported.')
+      else if (message.includes('MIME type') || message.includes('does not match')) {
+        notices.push('The file contents or declared type do not match its filename.')
+      } else if (message.includes('UTF-8') || message.includes('NUL')) {
+        notices.push('Text and Markdown attachments must be UTF-8 text without binary data.')
+      } else if (message.includes('empty')) notices.push('Empty files cannot be added as attachments.')
+      else notices.push('Could not save an attachment. Check the file and workspace attachment folder.')
+    }
+    if (notices.length) session.error = notices.join(' ')
   }
 
   function attachmentInputExtensions() {
     return EditorView.domEventHandlers({
       paste(event, currentView) {
         if (mode === 'read' || editorReadOnly || !active) return false
-        const files = imageFilesFromTransfer(event.clipboardData)
-        if (!files.length) return false
+        if (!transferHasFiles(event.clipboardData)) return false
+        const { files, unsupportedCount } = attachmentFilesFromTransfer(event.clipboardData)
+        if (!files.length) {
+          event.preventDefault()
+          session.error = 'This file type cannot be added as an attachment.'
+          return true
+        }
         event.preventDefault()
-        void addImageFiles(files, currentView, 'input.paste')
+        void addAttachmentFiles(files, currentView, 'input.paste', undefined, unsupportedCount)
         return true
       },
       dragover(event, currentView) {
@@ -1166,16 +1189,16 @@
       },
       drop(event, currentView) {
         if (mode === 'read' || editorReadOnly || !active) return false
-        const files = imageFilesFromTransfer(event.dataTransfer)
+        const { files, unsupportedCount } = attachmentFilesFromTransfer(event.dataTransfer)
         if (!files.length) {
           if (!transferHasFiles(event.dataTransfer)) return false
           event.preventDefault()
-          session.error = 'Only PNG, JPEG, GIF, WebP, and BMP files can be added as attachments.'
+          session.error = 'This file type cannot be added as an attachment. Supported files include images, audio, video, PDF, Markdown, and text/code.'
           return true
         }
         event.preventDefault()
         const position = currentView.posAtCoords({ x: event.clientX, y: event.clientY })
-        void addImageFiles(files, currentView, 'input.drop', position ?? currentView.state.selection.main.head)
+        void addAttachmentFiles(files, currentView, 'input.drop', position ?? currentView.state.selection.main.head, unsupportedCount)
         return true
       },
     })

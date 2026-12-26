@@ -9,8 +9,12 @@ import stat
 from pathlib import Path
 from typing import TypedDict
 
+from backend.services.media import AUDIO_TYPES, VIDEO_TYPES
+
 
 MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+MAX_TEXT_ATTACHMENT_BYTES = 2 * 1024 * 1024
 
 IMAGE_FORMATS: dict[str, tuple[str, tuple[bytes, ...]]] = {
     "image/png": ("png", (b"\x89PNG\r\n\x1a\n",)),
@@ -19,6 +23,29 @@ IMAGE_FORMATS: dict[str, tuple[str, tuple[bytes, ...]]] = {
     "image/webp": ("webp", (b"RIFF",)),
     "image/bmp": ("bmp", (b"BM",)),
 }
+
+IMAGE_MIME_BY_EXTENSION = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
+
+TEXT_ATTACHMENT_EXTENSIONS = frozenset({
+    ".md", ".markdown", ".txt", ".text", ".log", ".csv", ".tsv",
+    ".ini", ".conf", ".cfg", ".properties", ".py", ".pyw", ".c",
+    ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".js",
+    ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc",
+    ".html", ".htm", ".css", ".scss", ".sass", ".less", ".xml",
+    ".yaml", ".yml", ".toml", ".rs", ".go", ".java", ".kt", ".kts",
+    ".cs", ".sh", ".bash", ".zsh", ".sql", ".rb", ".php", ".swift",
+    ".dart", ".lua", ".r", ".pl", ".ex", ".exs", ".erl", ".hrl",
+    ".hs", ".lhs", ".clj", ".cljs", ".cljc", ".edn", ".scala",
+    ".sc", ".groovy", ".gradle", ".bat", ".cmd", ".ps1", ".psm1",
+    ".dockerfile", ".makefile", ".cmake", ".diff", ".patch",
+})
 
 
 class SavedAttachment(TypedDict):
@@ -92,7 +119,7 @@ def validate_attachment_folder(root: Path, configured: str) -> str:
 def _safe_stem(filename: str) -> str:
     """Keep a short portable leaf name and discard any submitted path."""
     if not isinstance(filename, str):
-        raise ValueError("Image filename must be text")
+        raise ValueError("Attachment filename must be text")
     leaf = filename.replace("\\", "/").rsplit("/", 1)[-1]
     stem = leaf.rsplit(".", 1)[0] if "." in leaf else leaf
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "-", stem)
@@ -105,6 +132,98 @@ def _safe_stem(filename: str) -> str:
     }:
         stem = f"_{stem}"
     return stem
+
+
+def _attachment_leaf(filename: str, extension: str) -> tuple[str, str]:
+    if not isinstance(filename, str):
+        raise ValueError("Attachment filename must be text")
+    leaf = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    suffix = Path(leaf).suffix.lower()
+    if not suffix or suffix != extension:
+        raise ValueError("Attachment filename extension is not supported")
+    return _safe_stem(leaf), suffix
+
+
+def _decode_attachment_data(encoded_data: str) -> bytes:
+    if not isinstance(encoded_data, str):
+        raise ValueError("Attachment data must be base64 text")
+    max_encoded_length = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
+    if len(encoded_data) > max_encoded_length:
+        raise ValueError("Attachments must be 20 MiB or smaller")
+    try:
+        data = base64.b64decode(encoded_data, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError("Attachment data is not valid base64") from error
+    if not data:
+        raise ValueError("Attachment data is empty")
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise ValueError("Attachments must be 20 MiB or smaller")
+    return data
+
+
+def _mime_is_compatible(mime_type: str, expected_mime: str, kind: str, extension: str) -> bool:
+    normalized = mime_type.strip().lower()
+    if not normalized or normalized == "application/octet-stream":
+        return True
+    if kind in ("image", "pdf"):
+        return normalized == expected_mime
+    if kind == "audio":
+        aliases = {
+            ".mp3": {"audio/mp3"},
+            ".m4a": {"audio/x-m4a"},
+            ".wav": {"audio/x-wav"},
+            ".ogg": {"application/ogg"},
+            ".oga": {"application/ogg"},
+        }
+        return normalized == expected_mime or normalized in aliases.get(extension, set())
+    if kind == "video":
+        return normalized == expected_mime
+    return normalized.startswith("text/") or normalized in {
+        "application/json", "application/javascript", "application/xml",
+        "application/x-yaml", "application/yaml", "application/toml",
+    }
+
+
+def _save_attachment_bytes(
+    root: Path,
+    configured_folder: str,
+    filename: str,
+    extension: str,
+    data: bytes,
+) -> SavedAttachment:
+    folder = _workspace_folder(root, configured_folder)
+    stem, extension = _attachment_leaf(filename, extension)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+
+    for index in range(1, 10_000):
+        suffix = "" if index == 1 else f"-{index}"
+        candidate = folder / f"{stem}{suffix}{extension}"
+        resolved_root = root.resolve(strict=True)
+        if not candidate.parent.resolve(strict=True).is_relative_to(resolved_root):
+            raise ValueError("Attachment folder must stay inside the workspace")
+        try:
+            descriptor = os.open(candidate, flags, 0o600)
+        except FileExistsError:
+            continue
+        created_info = os.fstat(descriptor)
+        try:
+            output = os.fdopen(descriptor, "wb")
+            descriptor = -1
+            with output:
+                output.write(data)
+                output.flush()
+        except OSError:
+            if descriptor >= 0:
+                os.close(descriptor)
+            try:
+                if os.path.samestat(created_info, candidate.lstat()):
+                    candidate.unlink()
+            except OSError:
+                pass
+            raise
+        return {"path": candidate.relative_to(resolved_root).as_posix(), "name": candidate.name}
+
+    raise FileExistsError("Could not choose a unique attachment filename")
 
 
 def _decode_image(mime_type: str, encoded_data: str) -> tuple[str, bytes]:
@@ -142,38 +261,63 @@ def save_image_attachment(
 ) -> SavedAttachment:
     """Save one raster image with exclusive creation and a collision-safe name."""
     extension, data = _decode_image(mime_type, encoded_data)
-    folder = _workspace_folder(root, configured_folder)
-    stem = _safe_stem(filename)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    canonical_name = f"{_safe_stem(filename)}.{extension}"
+    return _save_attachment_bytes(root, configured_folder, canonical_name, f".{extension}", data)
 
-    for index in range(1, 10_000):
-        suffix = "" if index == 1 else f"-{index}"
-        candidate = folder / f"{stem}{suffix}.{extension}"
-        # The checks above reject links/junctions. Recheck the resolved parent right
-        # before creation so a stale path cannot silently redirect an ordinary save.
-        resolved_root = root.resolve(strict=True)
-        if not candidate.parent.resolve(strict=True).is_relative_to(resolved_root):
-            raise ValueError("Attachment folder must stay inside the workspace")
-        try:
-            descriptor = os.open(candidate, flags, 0o600)
-        except FileExistsError:
-            continue
-        created_info = os.fstat(descriptor)
-        try:
-            output = os.fdopen(descriptor, "wb")
-            descriptor = -1
-            with output:
-                output.write(data)
-                output.flush()
-        except OSError:
-            if descriptor >= 0:
-                os.close(descriptor)
-            try:
-                if os.path.samestat(created_info, candidate.lstat()):
-                    candidate.unlink()
-            except OSError:
-                pass
-            raise
-        return {"path": candidate.relative_to(resolved_root).as_posix(), "name": candidate.name}
 
-    raise FileExistsError("Could not choose a unique attachment filename")
+def save_workspace_attachment(
+    root: Path,
+    configured_folder: str,
+    filename: str,
+    mime_type: str,
+    encoded_data: str,
+) -> SavedAttachment:
+    """Save an allowlisted image, media, PDF, Markdown, or text/code attachment."""
+    if not isinstance(mime_type, str):
+        raise ValueError("Attachment MIME type must be text")
+    if not isinstance(filename, str):
+        raise ValueError("Attachment filename must be text")
+    leaf = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    extension = Path(leaf).suffix.lower()
+    image_mime = IMAGE_MIME_BY_EXTENSION.get(extension)
+    if not extension:
+        image_extension_by_mime = {mime: ext for ext, mime in IMAGE_MIME_BY_EXTENSION.items()}
+        extension = image_extension_by_mime.get(mime_type.strip().lower(), "")
+        image_mime = mime_type.strip().lower() if extension else None
+    audio_mime = AUDIO_TYPES.get(extension)
+    video_mime = VIDEO_TYPES.get(extension)
+    if image_mime:
+        if not _mime_is_compatible(mime_type, image_mime, "image", extension):
+            raise ValueError("Attachment MIME type does not match its filename")
+        # Keep the raster signature checks from the existing image path.
+        image_extension, data = _decode_image(image_mime, encoded_data)
+        canonical_name = f"{_safe_stem(filename)}.{image_extension}"
+        return _save_attachment_bytes(root, configured_folder, canonical_name, f".{image_extension}", data)
+
+    if extension == ".pdf":
+        kind, expected_mime = "pdf", "application/pdf"
+    elif audio_mime:
+        kind, expected_mime = "audio", audio_mime
+    elif video_mime:
+        kind, expected_mime = "video", video_mime
+    elif extension in TEXT_ATTACHMENT_EXTENSIONS:
+        kind, expected_mime = "text", "text/plain"
+    else:
+        raise ValueError("This attachment file type is not supported")
+
+    if not _mime_is_compatible(mime_type, expected_mime, kind, extension):
+        raise ValueError("Attachment MIME type does not match its filename")
+    data = _decode_attachment_data(encoded_data)
+    if kind == "pdf" and not data.startswith(b"%PDF-"):
+        raise ValueError("PDF data does not match its filename")
+    if kind == "text":
+        if len(data) > MAX_TEXT_ATTACHMENT_BYTES:
+            raise ValueError("Text attachments must be 2 MiB or smaller")
+        text_data = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+        if b"\0" in text_data:
+            raise ValueError("Text attachments cannot contain NUL bytes")
+        try:
+            text_data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("Text attachments must use UTF-8 encoding") from error
+    return _save_attachment_bytes(root, configured_folder, filename, extension, data)

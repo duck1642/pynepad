@@ -24,6 +24,27 @@ assert.deepEqual(ranges.map(range => range.target), [
 ])
 for (const range of ranges) assert.equal(source.slice(range.from, range.to), range.target)
 
+const attachmentReferences = [
+  '![Raster](../attachments/%C3%A7ay%20%231.png)',
+  '![Audio](../attachments/voice%20%231.mp3)',
+  '![Video](../attachments/clip%20%231.mp4)',
+  '![PDF](../attachments/Report%20%231.pdf)',
+  '![Text](../attachments/%C4%B0%C5%9Flem%20%231.py)',
+  '![Markdown note](../attachments/Embedded%20note.md#section%20one)',
+  '[Ordinary note](../attachments/Ordinary%20note.md)',
+].join('\r\n')
+const attachmentRanges = markdownLinkRanges(attachmentReferences)
+assert.deepEqual(attachmentRanges.map(range => range.target), [
+  '../attachments/%C3%A7ay%20%231.png',
+  '../attachments/voice%20%231.mp3',
+  '../attachments/clip%20%231.mp4',
+  '../attachments/Report%20%231.pdf',
+  '../attachments/%C4%B0%C5%9Flem%20%231.py',
+  '../attachments/Embedded%20note.md#section%20one',
+  '../attachments/Ordinary%20note.md',
+])
+for (const range of attachmentRanges) assert.equal(attachmentReferences.slice(range.from, range.to), range.target)
+
 assert.deepEqual(markdownLinkRanges('[x](a\\(b\\).md)').map(range => range.target), ['a\\(b\\).md'])
 assert.deepEqual(markdownLinkRanges('[x](old.md)\n\n```\n[skip](no.md)').map(range => range.target), ['old.md'])
 assert.deepEqual(markdownLinkRanges('data\r\r    [code](old.md)\r\r[working](old.md)').map(range => range.target), ['old.md'])

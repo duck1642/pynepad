@@ -1,6 +1,7 @@
 """Index saved Markdown links for one workspace."""
 
 import hashlib
+import importlib
 import logging
 import os
 import queue
@@ -27,7 +28,8 @@ from backend.modules.notes import resolve_note_link
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
-INDEX_SCHEMA_VERSION = 4
+INDEX_SCHEMA_VERSION = 6
+LINK_EXTRACTOR_VERSION = 2
 _LEADING_WS_RE = re.compile(r"^[ \t]+")
 _YAML_PROPERTY_PREFIX_RE = re.compile(
     r"\A(?:(?:&[^\s,\[\]{}]+|!<[^>]*>|![^\s,\[\]{}]*)[ \t\r\n]+)+"
@@ -157,6 +159,7 @@ class WorkspaceIndex:
         return connection
 
     def _initialize_database(self) -> None:
+        _load_link_extractor()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
@@ -874,6 +877,7 @@ class WorkspaceIndex:
             connection.close()
 
     def _reconcile_path(self, relative: str) -> None:
+        _load_link_extractor()
         try:
             path = self._absolute_path(relative)
             is_directory = path.is_dir()
@@ -1147,13 +1151,7 @@ class WorkspaceIndex:
     @staticmethod
     def _extract_links(markdown: str) -> list[tuple[str, int, int]]:
         """Return normalized link destinations and source byte ranges."""
-        try:
-            from backend.services._markdown_links import extract_links
-        except ImportError as error:
-            raise RuntimeError(
-                "The Markdown link extension is not built; "
-                "build it with maturin before starting indexing."
-            ) from error
+        extract_links = _load_link_extractor()
         split = split_frontmatter(markdown)
         if split is None:
             return extract_links(markdown)
@@ -1231,6 +1229,7 @@ class WorkspaceIndex:
             )
         ]
         return frontmatter_links + body_links
+
 
     @staticmethod
     def _line_starts(source: bytes) -> list[int]:
@@ -1464,3 +1463,28 @@ class WorkspaceIndex:
             "highlight_start": int(row["highlight_start"]),
             "highlight_end": int(row["highlight_end"]),
         }
+
+
+def _load_link_extractor() -> Callable[[str], list[tuple[str, int, int]]]:
+    """Load only a link extractor new enough to build the current index schema."""
+    try:
+        _markdown_links = importlib.import_module("backend.services._markdown_links")
+    except ImportError as error:
+        raise RuntimeError(
+            "The Markdown link extension is not built. Rebuild it with "
+            "`maturin develop --release --locked` before indexing this workspace."
+        ) from error
+
+    version = getattr(_markdown_links, "EXTRACTOR_VERSION", 0)
+    extract_links = getattr(_markdown_links, "extract_links", None)
+    if (
+        not isinstance(version, int)
+        or version < LINK_EXTRACTOR_VERSION
+        or not callable(extract_links)
+    ):
+        raise RuntimeError(
+            "The Markdown link extension is outdated and cannot safely update "
+            f"index schema v{INDEX_SCHEMA_VERSION}. Rebuild it with "
+            "`maturin develop --release --locked` before indexing this workspace."
+        )
+    return extract_links

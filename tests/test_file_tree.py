@@ -240,6 +240,166 @@ class MoveCommitTests(unittest.TestCase):
         )
         self.assertEqual(note.read_bytes(), UTF8_BOM + b"[image](new.png)\r\n")
 
+    def test_folder_move_updates_embed_and_link_targets_across_source_folders(
+        self,
+    ) -> None:
+        attachments = self.root / "attachments"
+        attachments.mkdir()
+        (self.root / "archive").mkdir()
+        attachment_names = [
+            "çay #1.png",
+            "voice #1.mp3",
+            "clip #1.mp4",
+            "Report #1.pdf",
+            "İşlem #1.py",
+            "Embedded note.md",
+            "Ordinary note.md",
+        ]
+        for name in attachment_names:
+            (attachments / name).write_bytes(b"fixture bytes\n")
+
+        source_paths = ["notes/source.md", "research/deep/source.md"]
+        source_prefixes = {source_paths[0]: "../", source_paths[1]: "../../"}
+        relative_names = [
+            "%C3%A7ay%20%231.png",
+            "voice%20%231.mp3",
+            "clip%20%231.mp4",
+            "Report%20%231.pdf",
+            "%C4%B0%C5%9Flem%20%231.py",
+            "Embedded%20note.md#section%20one",
+            "Ordinary%20note.md",
+        ]
+        expected_path_by_name = {
+            encoded: f"attachments/{name}"
+            for encoded, name in zip(relative_names, attachment_names, strict=True)
+        }
+        contents: dict[str, str] = {}
+        for note_path, prefix in source_prefixes.items():
+            note = self.root / note_path
+            note.parent.mkdir(parents=True, exist_ok=True)
+            references = [
+                f"![Raster]({prefix}attachments/{relative_names[0]})",
+                f"![Audio]({prefix}attachments/{relative_names[1]})",
+                f"![Video]({prefix}attachments/{relative_names[2]})",
+                f"![PDF]({prefix}attachments/{relative_names[3]})",
+                f"![Text]({prefix}attachments/{relative_names[4]})",
+                f"![Markdown embed]({prefix}attachments/{relative_names[5]})",
+                f"[Ordinary note]({prefix}attachments/{relative_names[6]})",
+            ]
+            contents[note_path] = "\n".join(references) + "\n"
+        (self.root / source_paths[0]).write_bytes(
+            contents[source_paths[0]].encode("utf-8")
+        )
+        (self.root / source_paths[1]).write_bytes(
+            UTF8_BOM + contents[source_paths[1]].replace("\n", "\r\n").encode("utf-8")
+        )
+
+        for note_path, prefix in source_prefixes.items():
+            for encoded_name, expected_target in expected_path_by_name.items():
+                href = f"{prefix}attachments/{encoded_name}"
+                resolved = self.bridge.resolve_note_link(
+                    self.workspace, note_path, href
+                )
+                self.assertEqual(resolved["path"], expected_target)
+        self.assertEqual(
+            self.bridge.resolve_note_link(
+                self.workspace,
+                source_paths[0],
+                "../attachments/Embedded%20note.md#section%20one",
+            )["fragment"],
+            "section one",
+        )
+
+        plan_notes = [
+            {
+                "path": note_path,
+                "targets": [
+                    f"{prefix}attachments/{encoded_name}"
+                    for encoded_name in relative_names
+                ],
+            }
+            for note_path, prefix in source_prefixes.items()
+        ]
+        replacements = self.bridge.plan_link_targets_batch(
+            self.workspace, "attachments", "archive/attachments", plan_notes
+        )
+        expected_prefixes = {
+            source_paths[0]: "../archive/attachments/",
+            source_paths[1]: "../../archive/attachments/",
+        }
+        expected_replacements = [
+            f"{expected_prefixes[note_path]}{encoded_name}"
+            for note_path in source_paths
+            for encoded_name in relative_names
+        ]
+        self.assertEqual(
+            [target for group in replacements for target in group],
+            expected_replacements,
+        )
+
+        note_snapshots = {
+            path: self.bridge.read_note(self.workspace, path) for path in source_paths
+        }
+        rewrites: list[NoteSnapshot] = []
+        for note_path, targets, new_targets in zip(
+            source_paths,
+            (plan["targets"] for plan in plan_notes),
+            replacements,
+            strict=True,
+        ):
+            updated_content = note_snapshots[note_path]["content"]
+            for old_target, new_target in zip(targets, new_targets, strict=True):
+                self.assertIsNotNone(new_target)
+                updated_content = updated_content.replace(
+                    f"]({old_target})", f"]({new_target})"
+                )
+            rewrites.append({**note_snapshots[note_path], "content": updated_content})
+
+        result = self.bridge.commit_move(
+            self.workspace,
+            "attachments",
+            "archive/attachments",
+            self.versions(),
+            rewrites,
+        )
+
+        self.assertEqual(result["updated"], source_paths)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(result["history_failures"], [])
+        self.assertFalse(attachments.exists())
+        self.assertEqual(
+            self.bridge.read_note(self.workspace, source_paths[0])["content"],
+            contents[source_paths[0]].replace(
+                "../attachments/", "../archive/attachments/"
+            ),
+        )
+        moved_second = (self.root / source_paths[1]).read_bytes()
+        self.assertEqual(
+            moved_second,
+            UTF8_BOM
+            + contents[source_paths[1]]
+            .replace("\n", "\r\n")
+            .replace("../../attachments/", "../../archive/attachments/")
+            .encode("utf-8"),
+        )
+        self.assertTrue((self.root / "archive/attachments/Embedded note.md").is_file())
+        self.assertTrue((self.root / "archive/attachments/Report #1.pdf").is_file())
+
+        self.bridge.rebuild_backlink_index(self.workspace)
+        self.assertTrue(self.bridge._index.wait_until_ready())
+        embedded_backlinks = self.bridge.get_backlinks(
+            self.workspace, "archive/attachments/Embedded note.md"
+        )
+        self.assertEqual(
+            {item["source"] for item in embedded_backlinks}, set(source_paths)
+        )
+        ordinary_backlinks = self.bridge.get_backlinks(
+            self.workspace, "archive/attachments/Ordinary note.md"
+        )
+        self.assertEqual(
+            {item["source"] for item in ordinary_backlinks}, set(source_paths)
+        )
+
     def test_failure_after_rename_reports_the_note_and_continues(self) -> None:
         (self.root / "old.png").write_bytes(b"image")
         (self.root / "a.md").write_bytes(b"[image](old.png)")

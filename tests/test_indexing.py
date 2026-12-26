@@ -2,8 +2,10 @@
 
 import hashlib
 import sqlite3
+import sys
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -86,12 +88,13 @@ class WorkspaceIndexTests(unittest.TestCase):
         self._start()
 
         outgoing = self.index.outgoing("source.md")
-        self.assertEqual(len(outgoing), 3)
+        self.assertEqual(len(outgoing), 4)
         self.assertEqual(
             [(item["target"], item["line"], item["resolved"]) for item in outgoing],
             [
                 ("Team Plan.md", 1, True),
                 ("Missing.md", 2, False),
+                ("image.md", 3, False),
                 ("legacy&amp;name.md", 8, True),
             ],
         )
@@ -100,11 +103,55 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.assertEqual(outgoing[0]["column"], 4)
         self.assertEqual(outgoing[0]["byte_start"], 5)
         self.assertEqual(
-            [item["target"] for item in self.index.unresolved()], ["Missing.md"]
+            [item["target"] for item in self.index.unresolved()],
+            ["Missing.md", "image.md"],
         )
         self.assertEqual(self.index.backlinks("Team Plan.md")[0]["source"], "source.md")
         self.assertEqual(self.statuses[0]["state"], "scanning")
         self.assertEqual(self.statuses[-1]["state"], "ready")
+
+    def test_markdown_note_embeds_create_backlinks_without_indexing_binary_assets(
+        self,
+    ) -> None:
+        notes = self.root / "notes"
+        notes.mkdir()
+        (notes / "çay #1.md").write_text("# Embedded note\n", encoding="utf-8")
+        (notes / "ordinary.md").write_text("# Ordinary note\n", encoding="utf-8")
+        images = self.root / "images"
+        images.mkdir()
+        (images / "photo.png").write_bytes(b"fixture")
+        source = self.root / "source.md"
+        source.write_text(
+            "![Embedded note](notes/%C3%A7ay%20%231.md)\n"
+            "[Ordinary link](notes/ordinary.md)\n"
+            "![Binary image](images/photo.png)\n"
+            "![Outer [inner link](notes/ordinary.md)](notes/%C3%A7ay%20%231.md)\n",
+            encoding="utf-8",
+        )
+
+        self._start()
+
+        outgoing = self.index.outgoing("source.md")
+        self.assertCountEqual(
+            [(item["target"], item["line"]) for item in outgoing],
+            [
+                ("notes/çay #1.md", 1),
+                ("notes/ordinary.md", 2),
+                ("notes/ordinary.md", 4),
+                ("notes/çay #1.md", 4),
+            ],
+        )
+        source_bytes = source.read_bytes()
+        for item in outgoing:
+            with self.subTest(destination=item["destination"]):
+                source_range = source_bytes[item["byte_start"] : item["byte_end"]]
+                self.assertIn(item["destination"].encode("utf-8"), source_range)
+        embedded_backlinks = self.index.backlinks("notes/çay #1.md")
+        self.assertEqual(len(embedded_backlinks), 2)
+        self.assertEqual({item["source"] for item in embedded_backlinks}, {"source.md"})
+        ordinary_backlinks = self.index.backlinks("notes/ordinary.md")
+        self.assertEqual(len(ordinary_backlinks), 2)
+        self.assertEqual({item["source"] for item in ordinary_backlinks}, {"source.md"})
 
     def test_changed_targets_and_source_saves_update_results(self) -> None:
         source = self.root / "source.md"
@@ -479,7 +526,10 @@ class WorkspaceIndexTests(unittest.TestCase):
     def test_schema_version_upgrade_rebuilds_stale_index(self) -> None:
         (self.root / "Body.md").write_text("Body", encoding="utf-8")
         source = self.root / "note.md"
-        content = "---\n# [stale](Body.md)\n---\n[body](Body.md)\n"
+        content = (
+            "---\n# [stale](Body.md)\n---\n"
+            "![embed](Body.md)\n[body](Body.md)\n"
+        )
         source.write_text(content, encoding="utf-8")
         raw = source.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
@@ -488,7 +538,7 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.index._initialize_database()
         connection = sqlite3.connect(self.database_path)
         try:
-            connection.execute("PRAGMA user_version = 0")
+            connection.execute("PRAGMA user_version = 5")
             connection.execute(
                 """
                 INSERT INTO notes (path_key, path, version, size_bytes, modified_ns)
@@ -529,8 +579,41 @@ class WorkspaceIndexTests(unittest.TestCase):
             connection.close()
         self.assertEqual(version, INDEX_SCHEMA_VERSION)
         outgoing = self.index.outgoing("note.md")
-        self.assertEqual(len(outgoing), 1)
-        self.assertEqual(outgoing[0]["line"], 4)
+        self.assertEqual(
+            [(item["target"], item["line"]) for item in outgoing],
+            [("Body.md", 4), ("Body.md", 5)],
+        )
+
+    def test_old_extractor_cannot_advance_or_rewrite_schema_v5(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute("CREATE TABLE links (sentinel TEXT NOT NULL)")
+            connection.execute("INSERT INTO links VALUES ('keep-this-row')")
+            connection.execute("PRAGMA user_version = 5")
+            connection.commit()
+        finally:
+            connection.close()
+
+        old_extension = types.ModuleType("backend.services._markdown_links")
+        old_extension.extract_links = lambda _markdown: []  # type: ignore[attr-defined]
+        with patch.dict(
+            sys.modules,
+            {"backend.services._markdown_links": old_extension},
+        ):
+            self.index.start()
+            self.assertFalse(self.index.wait_until_ready())
+            status = self.index.status()
+            self.assertEqual(status["state"], "error")
+            self.assertRegex(status["error"] or "", "outdated.*schema v6")
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            rows = connection.execute("SELECT sentinel FROM links").fetchall()
+        finally:
+            connection.close()
+        self.assertEqual(version, 5)
+        self.assertEqual(rows, [("keep-this-row",)])
 
     def test_schema_v2_upgrade_recreates_metadata_tables(self) -> None:
         note = self.root / "meta.md"

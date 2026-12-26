@@ -10,6 +10,9 @@ export type ShortcutActionId =
   | 'toggle_outline_panel'
   | 'open_settings'
   | 'new_note'
+  | 'insert_template'
+  | 'insert_current_date'
+  | 'insert_current_time'
   | 'close_tab'
   | 'navigate_back'
   | 'navigate_forward'
@@ -33,6 +36,9 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'toggle_outline_panel', label: 'Toggle Contents panel', description: 'Show or hide the right Contents and Links sidebar', defaultBinding: 'Ctrl+Shift+O' },
   { id: 'open_settings', label: 'Open Settings', description: 'Open or close the Settings dialog', defaultBinding: 'Ctrl+,' },
   { id: 'new_note', label: 'New note', description: 'Create a new Markdown note', defaultBinding: 'Ctrl+N' },
+  { id: 'insert_template', label: 'Insert template', description: 'Choose a workspace Markdown template', defaultBinding: '' },
+  { id: 'insert_current_date', label: 'Insert current date', description: 'Insert the configured current date', defaultBinding: '' },
+  { id: 'insert_current_time', label: 'Insert current time', description: 'Insert the configured current time', defaultBinding: '' },
   { id: 'close_tab', label: 'Close tab', description: 'Close the active document tab', defaultBinding: 'Ctrl+W' },
   { id: 'navigate_back', label: 'Navigate back', description: 'Jump to the previous note in history', defaultBinding: 'Alt+ArrowLeft' },
   { id: 'navigate_forward', label: 'Navigate forward', description: 'Jump to the next note in history', defaultBinding: 'Alt+ArrowRight' },

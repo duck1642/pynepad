@@ -41,6 +41,7 @@
   import DraftRecovery from './components/DraftRecovery.svelte'
   import DiffViewer from './components/DiffViewer.svelte'
   import LocalHistory from './components/LocalHistory.svelte'
+  import TemplatePicker from './components/TemplatePicker.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
@@ -88,6 +89,7 @@
     isProtectedPath,
   } from './app/menus'
   import { formatShortcutDisplay, matchesShortcut, resolveShortcuts } from './app/shortcuts'
+  import { formatTemplateDate, interpolateTemplate } from './app/templates'
   import { resolvePalettePrefixes, type PaletteCommand } from './app/paletteModes'
   import type {
     AppearanceFonts,
@@ -396,6 +398,21 @@
   let defaultNoteMode = $state<NoteMode>('live')
   let defaultNoteModeSaving = $state(false)
   let defaultNoteModeError = $state('')
+  let templatesFolder = $state<string | null>(null)
+  let templateDateFormat = $state('YYYY-MM-DD')
+  let templateTimeFormat = $state('HH:mm')
+  let templateSettingsSaving = $state(false)
+  let templateSettingsMessage = $state('')
+  let templatePicker = $state<{
+    token: number
+    workspaceId: string
+    tabKey: string
+    folder: string
+    files: string[]
+    loading: boolean
+    error: string
+  } | null>(null)
+  let templatePickerGeneration = 0
   let deletionMode = $state<DeletionMode>('recycle_bin')
   let deletionModeSaving = $state(false)
   let deletionModeMessage = $state('')
@@ -405,7 +422,7 @@
   let moving = $state(false)
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let inputPromptResolve: ((value: string | null) => void) | undefined
-  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload))
+  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templatePicker))
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
@@ -649,6 +666,27 @@
         if (!event.repeat && !modalOpen && !moving && !creating && !tabsLocked && workspaceId) {
           event.preventDefault()
           void createEntry('note')
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.insert_template)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+          event.preventDefault()
+          void openTemplatePicker()
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.insert_current_date)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+          event.preventDefault()
+          insertCurrentTemplateValue('date')
+        }
+        return
+      }
+      if (matchesShortcut(event, effectiveShortcuts.insert_current_time)) {
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
+          event.preventDefault()
+          insertCurrentTemplateValue('time')
         }
         return
       }
@@ -1919,6 +1957,13 @@
       creationFolderInput = '.'
       defaultNoteMode = 'live'
       defaultNoteModeError = ''
+      templatesFolder = null
+      templateDateFormat = 'YYYY-MM-DD'
+      templateTimeFormat = 'HH:mm'
+      templateSettingsSaving = false
+      templateSettingsMessage = ''
+      templatePickerGeneration += 1
+      templatePicker = null
       deletionMode = 'recycle_bin'
       deletionModeSaving = false
       deletionModeMessage = ''
@@ -1949,6 +1994,9 @@
         creationFolder = !preferences.new_notes_folder || preferences.new_notes_folder === '.' ? '' : preferences.new_notes_folder
         creationFolderInput = preferences.new_notes_folder || '.'
         defaultNoteMode = preferences.default_note_mode ?? 'live'
+        templatesFolder = preferences.templates_folder ?? null
+        templateDateFormat = preferences.template_date_format || 'YYYY-MM-DD'
+        templateTimeFormat = preferences.template_time_format || 'HH:mm'
         deletionMode = preferences.deletion_mode === 'permanent' || preferences.deletion_mode === 'custom_folder'
           ? preferences.deletion_mode
           : 'recycle_bin'
@@ -2086,6 +2134,10 @@
     shortcuts: effectiveShortcuts,
     openSearch: handleOpenSearch,
     newNote: () => createEntry('note'),
+    insertTemplate: openTemplatePicker,
+    insertCurrentDate: () => insertCurrentTemplateValue('date'),
+    insertCurrentTime: () => insertCurrentTemplateValue('time'),
+    configureTemplateFolder: async () => { await configureTemplateFolder() },
     saveActiveFile: () => {
       const instance = activeTabKey ? editors[activeTabKey] : undefined
       if (!instance) return
@@ -2698,6 +2750,132 @@
       folderSettingsMessage = 'Default folder saved.'
     } catch (error) { folderSettingsMessage = 'Choose an existing folder inside the workspace.'; console.error(error) }
   }
+  async function saveTemplateSettings(folder: string, dateFormat: string, timeFormat: string): Promise<boolean> {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api?.set_template_settings || !id || templateSettingsSaving) return false
+    templateSettingsSaving = true
+    templateSettingsMessage = ''
+    try {
+      const result = await api.set_template_settings(id, folder.trim() || null, dateFormat, timeFormat)
+      if (id !== workspaceId) return false
+      templatesFolder = result.templates_folder
+      templateDateFormat = result.template_date_format
+      templateTimeFormat = result.template_time_format
+      templateSettingsMessage = 'Template settings saved.'
+      return true
+    } catch (error) {
+      if (id === workspaceId) templateSettingsMessage = 'Could not save template settings. Choose an existing folder inside the workspace and valid date/time formats.'
+      console.error(error)
+      return false
+    } finally {
+      if (id === workspaceId) templateSettingsSaving = false
+    }
+  }
+  async function configureTemplateFolder(): Promise<boolean> {
+    const id = workspaceId
+    if (!id) return false
+    const value = await askInputPrompt({
+      title: 'Templates folder',
+      placeholder: 'templates',
+      hint: 'Workspace-relative. Leave empty to disable template insertion.',
+      initialValue: templatesFolder ?? '',
+      confirmLabel: 'Save folder',
+      selectMode: 'all',
+    })
+    if (id !== workspaceId || value === null) return false
+    return await saveTemplateSettings(value, templateDateFormat, templateTimeFormat)
+  }
+  function closeTemplatePicker() {
+    const tabKey = templatePicker?.tabKey
+    templatePickerGeneration += 1
+    templatePicker = null
+    if (tabKey) void tick().then(() => editors[tabKey]?.focusEditor?.())
+  }
+  async function configureFolderFromPicker() {
+    closeTemplatePicker()
+    if (await configureTemplateFolder() && templatesFolder) await openTemplatePicker()
+  }
+  async function openTemplatePicker() {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    const tab = activeTab
+    if (!api?.list_templates || !id || !tab || tab.kind !== 'markdown' || tabsLocked || moving) return
+    if (!templatesFolder && !(await configureTemplateFolder())) return
+    if (!templatesFolder) return
+    if (id !== workspaceId || tab.key !== activeTabKey) return
+    const token = ++templatePickerGeneration
+    const picker = {
+      token,
+      workspaceId: id,
+      tabKey: tab.key,
+      folder: templatesFolder ?? '',
+      files: [] as string[],
+      loading: true,
+      error: '',
+    }
+    templatePicker = picker
+    try {
+      const files = await api.list_templates(id)
+      if (token !== templatePickerGeneration || id !== workspaceId || tab.key !== activeTabKey) return
+      templatePicker = {
+        ...picker,
+        files: files.filter((path) => notePathKey(path) !== notePathKey(tab.path)),
+        loading: false,
+      }
+    } catch (error) {
+      if (token === templatePickerGeneration) {
+        templatePicker = { ...picker, loading: false, error: error instanceof Error ? error.message : 'Could not list templates.' }
+      }
+    }
+  }
+  async function insertSelectedTemplate(path: string) {
+    const picker = templatePicker
+    const api = window.pywebview?.api
+    if (!picker || !api || !picker.files.includes(path)) return
+    const { token, workspaceId: id, tabKey } = picker
+    const tab = noteTabs.find((item) => item.key === tabKey)
+    const editor = editors[tabKey]
+    if (!tab || tab.kind !== 'markdown' || !editor?.insertTextAtCursor) return
+    if (notePathKey(path) === notePathKey(tab.path)) {
+      templatePicker = { ...picker, error: 'The current note cannot be inserted as its own template.' }
+      return
+    }
+    try {
+      const snapshot = await api.read_template(id, path)
+      if (templatePickerGeneration !== token || workspaceId !== id || activeTabKey !== tabKey) return
+      const title = tab.path.split(/[\\/]/).pop()?.replace(/\.md$/i, '') ?? tab.path
+      const text = interpolateTemplate(snapshot.content, {
+        title,
+        dateFormat: templateDateFormat,
+        timeFormat: templateTimeFormat,
+        now: new Date(),
+      })
+      if (text.length === 0) {
+        closeTemplatePicker()
+        return
+      }
+      if (!editor.insertTextAtCursor(text)) {
+        templatePicker = { ...picker, error: 'Switch to Live or Source mode before inserting a template.' }
+        return
+      }
+      closeTemplatePicker()
+    } catch (error) {
+      if (templatePickerGeneration === token) {
+        templatePicker = { ...picker, error: error instanceof Error ? error.message : 'Could not read the template.' }
+      }
+    }
+  }
+  function insertCurrentTemplateValue(kind: 'date' | 'time') {
+    if (activeTab?.kind !== 'markdown' || !activeTabKey) return
+    const editor = editors[activeTabKey]
+    if (!editor?.insertTextAtCursor) return
+    const now = new Date()
+    const format = kind === 'date' ? templateDateFormat : templateTimeFormat
+    if (!editor.insertTextAtCursor(formatTemplateDate(now, format))) {
+      setWorkspaceMessage('Switch to Live or Source mode before inserting the date or time.', 'warning')
+    }
+  }
   async function revealFolder(path: string): Promise<boolean> {
     const id = workspaceId
     const api = window.pywebview?.api
@@ -3084,6 +3262,17 @@
       onClose={() => closeLocalHistory(history.token)}
     />
   {/if}
+  {#if templatePicker}
+    <TemplatePicker
+      folder={templatePicker.folder}
+      files={templatePicker.files}
+      loading={templatePicker.loading}
+      error={templatePicker.error}
+      onSelect={insertSelectedTemplate}
+      onConfigureFolder={configureFolderFromPicker}
+      onClose={closeTemplatePicker}
+    />
+  {/if}
   {#if settingsTabOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="settings-modal-backdrop" onpointerdown={(event) => { if (event.target === event.currentTarget) closeSettingsTab() }}>
@@ -3120,6 +3309,11 @@
           {defaultNoteMode}
           {defaultNoteModeSaving}
           {defaultNoteModeError}
+          {templatesFolder}
+          {templateDateFormat}
+          {templateTimeFormat}
+          {templateSettingsSaving}
+          {templateSettingsMessage}
           {deletionMode}
           {deletionModeSaving}
           {deletionModeMessage}
@@ -3138,6 +3332,7 @@
           onSetTabSize={updateTabSize}
           onSaveCreationFolder={saveCreationFolder}
           onSetDefaultNoteMode={setDefaultNoteMode}
+          onSaveTemplateSettings={(folder, dateFormat, timeFormat) => { void saveTemplateSettings(folder, dateFormat, timeFormat) }}
           onSetDeletionMode={setDeletionMode}
           onSetAutomaticLinkUpdate={setAutomaticLinkUpdate}
           onSetLinkUpdateScope={setLinkUpdateScope}

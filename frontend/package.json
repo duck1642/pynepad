@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
-    "test:editor": "node tests/markdown_editor_shortcuts.mjs && node tests/note_line_endings.mjs && node tests/line_diff_check.mjs && node tests/note_check.cjs && node tests/shortcuts_check.cjs",
+    "test:editor": "node tests/markdown_editor_shortcuts.mjs && node tests/note_line_endings.mjs && node tests/line_diff_check.mjs && node tests/templates_unit.mjs && node tests/note_check.cjs && node tests/shortcuts_check.cjs",
     "test:text": "node tests/file_session_check.mjs && node tests/text_editor_check.cjs && node tests/local_history_check.cjs"
   },
   "devDependencies": {

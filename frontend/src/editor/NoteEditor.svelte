@@ -13,6 +13,7 @@
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
+  import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
     highlightCodeElement,
@@ -104,6 +105,7 @@
 
   let host: HTMLDivElement
   let panel: HTMLElement
+  let readSurfaceEl = $state<HTMLElement | undefined>()
   let view: EditorView
   let cursor = $state<DocumentInfo['cursor']>(null)
   const editableCompartment = new Compartment()
@@ -713,6 +715,21 @@
       lastEditMode = 'source'
     }
   }
+  export function insertTextAtCursor(text: string): boolean {
+    if (!view || mode === 'read' || editorReadOnly || !text) return false
+    const transaction = createTemplateInsertion(view.state, text)
+    if (!transaction) return false
+    view.dispatch(transaction)
+    view.focus()
+    return true
+  }
+  export function focusEditor() {
+    if (mode === 'read') {
+      readSurfaceEl?.focus()
+      return
+    }
+    if (view && !editorReadOnly) view.focus()
+  }
 </script>
 
 <section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath} data-editor-kind="markdown">
@@ -769,7 +786,7 @@
         </div>
       {/if}
       <div class="note-content" class:live-preview={mode === 'live'} hidden={!session.path || mode === 'read'} bind:this={host}></div>
-      {#if session.path && mode === 'read'}<article class="note-content note-read" use:linkHandler={rendered}>{@html rendered}</article>{/if}
+      {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>
   {#if session.message || session.error || session.draftError || session.draftRecovery.status === 'available' || session.conflict || session.prompt}

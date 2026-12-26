@@ -573,6 +573,145 @@ class Bridge:
                 raise ValueError("Folder must be inside the workspace")
             save_workspace_settings(tree.root, settings)
 
+    def set_template_settings(
+        self,
+        workspace_id: str,
+        folder: str | None,
+        date_format: str,
+        time_format: str,
+    ) -> dict[str, str | None]:
+        """Save the workspace's Markdown template folder and date/time formats."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            root = tree.root.resolve(strict=True)
+            settings = load_workspace_settings(tree.root)
+            if folder is not None:
+                if not isinstance(folder, str) or not folder.strip():
+                    raise ValueError("Template folder must be a workspace-relative path or null")
+                folder = folder.strip()
+                candidate = root / folder
+                resolved = candidate.resolve(strict=True)
+                if not resolved.is_relative_to(root) or not resolved.is_dir():
+                    raise ValueError("Template folder must be an existing folder inside the workspace")
+                folder = resolved.relative_to(root).as_posix() or "."
+            settings["templates_folder"] = folder
+            settings["template_date_format"] = date_format
+            settings["template_time_format"] = time_format
+            save_workspace_settings(tree.root, settings)
+            return {
+                "templates_folder": folder,
+                "template_date_format": str(settings["template_date_format"]),
+                "template_time_format": str(settings["template_time_format"]),
+            }
+
+    def list_templates(self, workspace_id: str) -> list[str]:
+        """List Markdown files under the configured workspace template folder."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            settings = load_workspace_settings(tree.root)
+            configured = settings["templates_folder"]
+            if configured is None:
+                return []
+            if not isinstance(configured, str):
+                raise ValueError("Workspace template folder setting is invalid")
+            root = tree.root.resolve(strict=True)
+            folder = (root / configured).resolve(strict=True)
+            if not folder.is_relative_to(root) or not folder.is_dir():
+                raise ValueError("Template folder must stay inside the workspace")
+
+            templates: list[str] = []
+            for directory, subdirectories, filenames in os.walk(
+                folder, topdown=True, followlinks=False
+            ):
+                current = Path(directory)
+                subdirectories[:] = [
+                    name
+                    for name in subdirectories
+                    if not (current / name).is_symlink() and not (current / name).is_junction()
+                ]
+                for filename in filenames:
+                    candidate = current / filename
+                    if (
+                        candidate.suffix.lower() != ".md"
+                        or candidate.is_symlink()
+                        or candidate.is_junction()
+                    ):
+                        continue
+                    try:
+                        resolved = candidate.resolve(strict=True)
+                    except OSError:
+                        continue
+                    if resolved.is_file() and resolved.is_relative_to(folder):
+                        templates.append(resolved.relative_to(root).as_posix())
+            return sorted(templates, key=str.casefold)
+
+    def read_template(self, workspace_id: str, path: str) -> NoteSnapshot:
+        """Read one Markdown template while checking its configured-folder boundary."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            settings = load_workspace_settings(tree.root)
+            configured = settings["templates_folder"]
+            if not isinstance(configured, str):
+                raise ValueError("No template folder is configured")
+            if not isinstance(path, str) or not path:
+                raise ValueError("Template path must be a workspace-relative Markdown file")
+            relative = Path(path)
+            if (
+                relative.anchor
+                or not relative.parts
+                or ".." in relative.parts
+                or ":" in path
+                or relative.suffix.lower() != ".md"
+            ):
+                raise ValueError("Template path must be a workspace-relative Markdown file")
+
+            root = tree.root.resolve(strict=True)
+            folder = (root / configured).resolve(strict=True)
+            candidate = root / relative
+            resolved = candidate.resolve(strict=True)
+            if not folder.is_dir() or not resolved.is_file() or not resolved.is_relative_to(folder):
+                raise ValueError("Template must stay inside the configured template folder")
+
+            current = root
+            for part in relative.parts:
+                current = current / part
+                if current.is_symlink() or current.is_junction():
+                    raise ValueError("Template path cannot pass through a symlink or junction")
+
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(candidate, flags)
+            try:
+                with os.fdopen(descriptor, "rb", closefd=False) as source:
+                    opened = os.fstat(source.fileno())
+                    if not stat.S_ISREG(opened.st_mode):
+                        raise ValueError("Template must be a regular file")
+                    data = source.read()
+                    after_read = os.fstat(source.fileno())
+                    current_path = candidate.stat()
+                    after_resolve = candidate.resolve(strict=True)
+                    if (
+                        (opened.st_dev, opened.st_ino) != (after_read.st_dev, after_read.st_ino)
+                        or (opened.st_dev, opened.st_ino) != (current_path.st_dev, current_path.st_ino)
+                        or not after_resolve.is_relative_to(folder)
+                    ):
+                        raise ValueError("Template changed while it was being read")
+                    current = root
+                    for part in relative.parts:
+                        current = current / part
+                        if current.is_symlink() or current.is_junction():
+                            raise ValueError("Template path cannot pass through a symlink or junction")
+            finally:
+                os.close(descriptor)
+
+            has_bom = data.startswith(UTF8_BOM)
+            content = data[len(UTF8_BOM):] if has_bom else data
+            return {
+                "path": relative.as_posix(),
+                "content": content.decode("utf-8"),
+                "version": hashlib.sha256(data).hexdigest(),
+                "has_bom": has_bom,
+            }
+
     def set_default_note_mode(self, workspace_id: str, mode: str) -> None:
         """Save the initial Markdown editor mode for the active workspace."""
         with self._lock:

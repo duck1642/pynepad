@@ -320,6 +320,21 @@
   margin-top: 9px;
 }
 .setting-control-wrap { flex-wrap: wrap; }
+.template-settings-fields {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.3fr) repeat(2, minmax(115px, 0.8fr)) auto;
+  align-items: end;
+  gap: 8px;
+}
+.template-settings-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+.template-settings-fields .setting-input { width: 100%; min-width: 0; }
+.template-settings-fields > .text-button { min-height: 30px; }
 
 /* Form controls on --bg-sheet for crisp contrast against --bg-app */
 .setting-select { position: relative; }
@@ -630,4 +645,5 @@
   .setting-row { padding: 11px 12px 14px; }
   .setting-input { width: 100%; }
   .color-token-list { max-width: 100%; }
+  .template-settings-fields { grid-template-columns: 1fr; }
 }

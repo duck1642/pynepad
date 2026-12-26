@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import {
@@ -69,6 +70,11 @@
     defaultNoteMode,
     defaultNoteModeSaving,
     defaultNoteModeError,
+    templatesFolder = null,
+    templateDateFormat = 'YYYY-MM-DD',
+    templateTimeFormat = 'HH:mm',
+    templateSettingsSaving = false,
+    templateSettingsMessage = '',
     deletionMode = 'recycle_bin',
     deletionModeSaving = false,
     deletionModeMessage = '',
@@ -87,6 +93,7 @@
     onSetTabSize,
     onSaveCreationFolder,
     onSetDefaultNoteMode,
+    onSaveTemplateSettings,
     onSetDeletionMode,
     onSetAutomaticLinkUpdate,
     onSetLinkUpdateScope,
@@ -126,6 +133,11 @@
     defaultNoteMode: NoteMode
     defaultNoteModeSaving: boolean
     defaultNoteModeError: string
+    templatesFolder?: string | null
+    templateDateFormat?: string
+    templateTimeFormat?: string
+    templateSettingsSaving?: boolean
+    templateSettingsMessage?: string
     deletionMode?: DeletionMode
     deletionModeSaving?: boolean
     deletionModeMessage?: string
@@ -144,6 +156,7 @@
     onSetTabSize?: (size: number) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
+    onSaveTemplateSettings?: (folder: string, dateFormat: string, timeFormat: string) => void | Promise<void>
     onSetDeletionMode?: (mode: SupportedDeletionMode) => void | Promise<void>
     onSetAutomaticLinkUpdate?: (enabled: boolean) => void | Promise<void>
     onSetLinkUpdateScope?: (scope: LinkUpdateScope) => void | Promise<void>
@@ -326,6 +339,17 @@
   let activeGroupId = $state('appearance')
   let scrollEl = $state<HTMLDivElement | null>(null)
   let query = $state('')
+  let templateFolderDraft = $state(untrack(() => templatesFolder ?? ''))
+  let templateDateFormatDraft = $state(untrack(() => templateDateFormat))
+  let templateTimeFormatDraft = $state(untrack(() => templateTimeFormat))
+  let templateDraftWorkspaceId = $state(untrack(() => workspaceId))
+  $effect(() => {
+    if (templateDraftWorkspaceId === workspaceId) return
+    templateDraftWorkspaceId = workspaceId
+    templateFolderDraft = templatesFolder ?? ''
+    templateDateFormatDraft = templateDateFormat
+    templateTimeFormatDraft = templateTimeFormat
+  })
   let newExtension = $state('')
   let themeMenuOpen = $state(false)
   let uiFontMenuOpen = $state(false)
@@ -416,6 +440,7 @@
   )
 
   let showNewItemsFolder = $derived(matches('new items folder', 'workspace files', 'default folder', 'create', 'root'))
+  let showTemplateSettings = $derived(matches('templates', 'template folder', 'template files', 'date format', 'time format', 'workspace files'))
   let showDeletionMode = $derived(matches('deletion mode', 'delete', 'recycle bin', 'trash', 'permanent', 'workspace files'))
   const noteModeLabels: Record<NoteMode, string> = { live: 'Live', source: 'Source', read: 'Read' }
   const noteModes: NoteMode[] = ['live', 'source', 'read']
@@ -423,7 +448,7 @@
   let showDefaultNoteMode = $derived(matches('default markdown note mode', 'live preview', 'source', 'read mode', 'workspace files'))
   let showAutomaticLinkUpdate = $derived(matches('automatic link update', 'markdown links', 'rename', 'move', 'rewrite', 'workspace files'))
   let showLinkUpdateScope = $derived(matches('link update scope', 'hidden notes', 'skip hidden', 'include hidden', 'markdown links', 'workspace files'))
-  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
+  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
@@ -610,7 +635,7 @@
       { id: 'typography', label: 'Typography', scope: 'workspace', count: (showUiFont ? 1 : 0) + (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
       { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 5 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
-      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
+      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
@@ -1253,6 +1278,21 @@
                 <button class="text-button" onclick={onSaveCreationFolder} disabled={!workspaceId}>Save folder</button>
               </div>
             </div>
+            {#if showTemplateSettings}
+              <div class="setting-row setting-row-stack">
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Templates:</span><span class="setting-label">Template folder and date/time formats</span></div>
+                  <span class="setting-desc">Choose a workspace folder containing Markdown templates. Use &#123;&#123;title&#125;&#125;, &#123;&#123;date&#125;&#125;, &#123;&#123;time&#125;&#125; or a custom date/time format such as &#123;&#123;date:YYYYMMDDHHmmss&#125;&#125; in a template. Supported tokens: YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s.</span>
+                  {#if templateSettingsMessage}<span role="status" class="setting-feedback">{templateSettingsMessage}</span>{/if}
+                </div>
+                <div class="template-settings-fields">
+                  <label>Folder<input class="setting-input" aria-label="Templates folder" type="text" placeholder="templates" bind:value={templateFolderDraft} disabled={!workspaceId || templateSettingsSaving} /></label>
+                  <label>Date format<input class="setting-input" aria-label="Template date format" type="text" placeholder="YYYY-MM-DD" bind:value={templateDateFormatDraft} disabled={!workspaceId || templateSettingsSaving} /></label>
+                  <label>Time format<input class="setting-input" aria-label="Template time format" type="text" placeholder="HH:mm" bind:value={templateTimeFormatDraft} disabled={!workspaceId || templateSettingsSaving} /></label>
+                  <button class="text-button" type="button" onclick={() => void onSaveTemplateSettings?.(templateFolderDraft, templateDateFormatDraft, templateTimeFormatDraft)} disabled={!workspaceId || templateSettingsSaving}>{templateSettingsSaving ? 'Saving…' : 'Save template settings'}</button>
+                </div>
+              </div>
+            {/if}
             {#if showDefaultNoteMode}
               <div class="setting-row" class:is-modified={modDefaultNoteMode}>
                 <div class="setting-info">

@@ -137,6 +137,10 @@ export type PaletteCommandsDeps = {
   shortcuts: ReturnType<typeof resolveShortcuts>
   openSearch: (mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) => void
   newNote: () => void
+  insertTemplate: () => void | Promise<void>
+  insertCurrentDate: () => void
+  insertCurrentTime: () => void
+  configureTemplateFolder: () => void | Promise<void>
   saveActiveFile: () => void
   compareWithSaved: () => void
   compareWithDisk: () => void
@@ -194,6 +198,39 @@ export function buildPaletteCommands(deps: PaletteCommandsDeps): PaletteCommand[
       disabled: !deps.workspaceId || deps.moving || deps.creating || deps.tabsLocked,
       opensOverlay: true,
       run: () => deps.newNote(),
+    },
+    {
+      id: 'insert-template',
+      label: 'Insert template',
+      category: 'File',
+      shortcut: s.insert_template ? formatShortcutDisplay(s.insert_template) : '',
+      disabled: !deps.workspaceId || deps.activeTab?.kind !== 'markdown' || deps.tabsLocked || deps.moving,
+      opensOverlay: true,
+      run: () => deps.insertTemplate(),
+    },
+    {
+      id: 'insert-current-date',
+      label: 'Insert current date',
+      category: 'File',
+      shortcut: s.insert_current_date ? formatShortcutDisplay(s.insert_current_date) : '',
+      disabled: !deps.workspaceId || deps.activeTab?.kind !== 'markdown' || deps.tabsLocked || deps.moving,
+      run: () => deps.insertCurrentDate(),
+    },
+    {
+      id: 'insert-current-time',
+      label: 'Insert current time',
+      category: 'File',
+      shortcut: s.insert_current_time ? formatShortcutDisplay(s.insert_current_time) : '',
+      disabled: !deps.workspaceId || deps.activeTab?.kind !== 'markdown' || deps.tabsLocked || deps.moving,
+      run: () => deps.insertCurrentTime(),
+    },
+    {
+      id: 'set-templates-folder',
+      label: 'Set templates folder',
+      category: 'Preferences',
+      disabled: !deps.workspaceId || deps.tabsLocked || deps.moving,
+      opensOverlay: true,
+      run: () => deps.configureTemplateFolder(),
     },
     {
       id: 'save-file',

@@ -95,6 +95,8 @@ export type DocumentEditorHandle = {
   navigateToLocation?: (line: number, column: number) => Promise<void>
   toggleReadMode?: () => void
   toggleSourceLiveMode?: () => void
+  insertTextAtCursor?: (text: string) => boolean
+  focusEditor?: () => void
 }
 
 export type WorkspaceAppearance = {
@@ -144,10 +146,20 @@ export type TreeApi = {
     link_update_scope?: LinkUpdateScope
     appearance: WorkspaceAppearance
     new_notes_folder: string
+    templates_folder: string | null
+    template_date_format: string
+    template_time_format: string
     default_note_mode: NoteMode
     deletion_mode?: DeletionMode
   }>
   set_new_items_folder: (id: string, folder: string) => Promise<void>
+  set_template_settings: (id: string, folder: string | null, dateFormat: string, timeFormat: string) => Promise<{
+    templates_folder: string | null
+    template_date_format: string
+    template_time_format: string
+  }>
+  list_templates: (id: string) => Promise<string[]>
+  read_template: (id: string, path: string) => Promise<NoteSnapshot>
   set_default_note_mode: (id: string, mode: NoteMode) => Promise<void>
   set_deletion_mode?: (id: string, mode: SupportedDeletionMode) => Promise<void>
   set_automatic_link_update?: (id: string, enabled: boolean) => Promise<void>

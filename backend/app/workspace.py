@@ -14,6 +14,9 @@ def default_workspace_settings() -> dict[str, object]:
         "appearance": default_workspace_appearance(),
         "attachment_folder": ".attachments",
         "new_notes_folder": ".",
+        "templates_folder": None,
+        "template_date_format": "YYYY-MM-DD",
+        "template_time_format": "HH:mm",
         "default_note_mode": "live",
         "deletion_mode": "recycle_bin",
         "trash_bin_folder": None,
@@ -127,6 +130,23 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
             path.anchor or ".." in path.parts
         ):
             raise ValueError(f"{key} must be workspace-relative")
+
+    templates_folder = settings["templates_folder"]
+    if templates_folder is not None:
+        if not isinstance(templates_folder, str) or not templates_folder:
+            raise ValueError("templates_folder must be a workspace-relative path or null")
+        templates_path = Path(templates_folder)
+        if templates_path.anchor or ".." in templates_path.parts:
+            raise ValueError("templates_folder must be workspace-relative")
+    for key in ("template_date_format", "template_time_format"):
+        value = settings[key]
+        if (
+            not isinstance(value, str)
+            or not value
+            or len(value) > 100
+            or any(char in value for char in ("\n", "\r", "\x00"))
+        ):
+            raise ValueError(f"{key} must be a non-empty format string of at most 100 characters")
 
     if settings["deletion_mode"] not in ("recycle_bin", "permanent", "custom_folder"):
         raise ValueError("Unknown deletion mode")
@@ -327,6 +347,9 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
     if settings is None:
         raise ValueError("Workspace settings must be a JSON object")
     settings.setdefault("link_update_scope", "skip_hidden")
+    settings.setdefault("templates_folder", None)
+    settings.setdefault("template_date_format", "YYYY-MM-DD")
+    settings.setdefault("template_time_format", "HH:mm")
     # Accept earlier settings files without carrying forward unused exclusions.
     for key in (
         "separate_excluded_from_index",

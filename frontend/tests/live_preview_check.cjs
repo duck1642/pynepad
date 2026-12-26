@@ -41,6 +41,28 @@ async function maybeScreenshot(page, filename) {
 
     const pendingVideoRoutes = [];
     const largeTextPreview = 'long preview line '.repeat(2400);
+    const embeddedChildMarkdown = [
+      '---',
+      'title: Hidden embedded frontmatter',
+      '---',
+      '',
+      '# Embedded child note',
+      '',
+      'This is **rendered** from the child note.',
+      '',
+      '[Sibling note](sibling.md)',
+      '',
+      '![Embedded image](../images/çay%20time.png)',
+      '',
+      '![Embedded audio](../media/voice.wav)',
+      '',
+      '![Nested note](../deep/grand.md)',
+      '',
+      '![Embedded code](../src/example.py)',
+      '',
+      '<script>window.__embeddedScriptRan = true</script>',
+      '',
+    ].join('\n') + largeTextPreview;
     let exampleBody = 'def greet(name):\n    return f"Hello, {name}"\n';
     let exampleReadCount = 0;
     let missingTextAvailable = false;
@@ -55,7 +77,7 @@ async function maybeScreenshot(page, filename) {
         await route.fulfill({ status: 404, body: 'missing media' });
         return;
       }
-      if (source === 'voice.wav') {
+      if (source === 'voice.wav' || source.endsWith('/voice.wav')) {
         const wav = Buffer.alloc(44 + 80);
         wav.write('RIFF', 0);
         wav.writeUInt32LE(wav.length - 8, 4);
@@ -119,6 +141,13 @@ async function maybeScreenshot(page, filename) {
           headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'too_large', 'X-Acorn-Size-Bytes': '2100000', 'X-Acorn-Max-Bytes': '2097152' },
           body: '',
         });
+      } else if (filePath === 'oversized.md') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'too_large', 'X-Acorn-Size-Bytes': '2100000', 'X-Acorn-Max-Bytes': '2097152' },
+          body: '',
+        });
       } else if (filePath === 'missing.py' && missingTextAvailable) {
         missingReadCount += 1;
         const body = 'def recovered():\n    return "now available"\n';
@@ -136,7 +165,7 @@ async function maybeScreenshot(page, filename) {
       }
     });
 
-    await page.addInitScript((mediaEndpoint) => {
+    await page.addInitScript(({ mediaEndpoint, embeddedChildMarkdown }) => {
       window.__copiedText = null;
       window.__clipboardShouldFail = false;
       window.__mediaPauseCount = 0;
@@ -201,6 +230,16 @@ async function maybeScreenshot(page, filename) {
               '',
               '![Missing source](missing.py)',
               '',
+              '![Embedded note](folder/child.md)',
+              '',
+              '![Self note](live.md)',
+              '',
+              '![Missing note](missing.md)',
+              '',
+              '![Outside note](../outside.md)',
+              '',
+              '![Oversized note](oversized.md)',
+              '',
               '| Name | Role |',
               '| --- | --- |',
               '| Alpha | Editor |',
@@ -219,6 +258,14 @@ async function maybeScreenshot(page, filename) {
             version: '1',
             has_bom: false,
           },
+        ],
+        [
+          'folder/child.md',
+          { content: embeddedChildMarkdown, version: '1', has_bom: false },
+        ],
+        [
+          'folder/sibling.md',
+          { content: '# Sibling Note\n\nOpened relative to the embedded note.\n', version: '1', has_bom: false },
         ],
         [
           'edge.md',
@@ -313,11 +360,22 @@ async function maybeScreenshot(page, filename) {
           items: [
             { name: 'live.md', is_directory: false, modified_time: null },
             { name: 'target.md', is_directory: false, modified_time: null },
+            { name: 'folder', is_directory: true, modified_time: null },
             { name: 'edge.md', is_directory: false, modified_time: null },
             { name: 'extra_table.md', is_directory: false, modified_time: null },
             { name: 'table_delete.md', is_directory: false, modified_time: null },
             { name: 'list_cont.md', is_directory: false, modified_time: null },
             { name: 'list_wrap.md', is_directory: false, modified_time: null },
+          ],
+          loading: false,
+          stale: false,
+          error: null,
+        }, {
+          workspace_id: 'w',
+          path: 'folder',
+          items: [
+            { name: 'child.md', is_directory: false, modified_time: null },
+            { name: 'sibling.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -354,6 +412,8 @@ async function maybeScreenshot(page, filename) {
           read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
           read_text_file: async (_id, p) => {
             if (p === 'src/example.py') return { ok: true, path: p, content: 'def greet(name):\n    return f"Hello, {name}"\n', version: '1', has_bom: false, size_bytes: 47 };
+            const note = notes.get(p);
+            if (note) return { ok: true, path: p, content: note.content, version: note.version, has_bom: note.has_bom, size_bytes: new TextEncoder().encode(note.content).length };
             throw new Error('fixture text file missing');
           },
           save_note: async (_id, p, content) => {
@@ -361,14 +421,30 @@ async function maybeScreenshot(page, filename) {
             notes.set(p, { content, version: nextVer, has_bom: false });
             return { ok: true, version: nextVer };
           },
-          resolve_note_link: async (_id, _from, href) => ({ path: href, fragment: '' }),
+          resolve_note_link: async (_id, from, href) => {
+            if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|[\\/])/i.test(href)) throw new Error('invalid workspace path');
+            const hash = href.indexOf('#');
+            const rawPath = hash < 0 ? href : href.slice(0, hash);
+            const fragment = hash < 0 ? '' : decodeURIComponent(href.slice(hash + 1));
+            const decoded = decodeURIComponent(rawPath);
+            if (decoded.includes('\\') || decoded.includes('?')) throw new Error('invalid workspace path');
+            const segments = from.split('/').slice(0, -1);
+            for (const segment of decoded.split('/')) {
+              if (!segment || segment === '.') continue;
+              if (segment === '..') {
+                if (segments.length === 0) throw new Error('outside workspace');
+                segments.pop();
+              } else segments.push(segment);
+            }
+            return { path: segments.join('/'), fragment };
+          },
           media_url: async () => mediaEndpoint,
           file_read_url: async () => mediaEndpoint.replace('/mock-media', '/mock-file'),
           get_index_status: async () => ({ state: 'ready', processed: 2, total: 2, error: null }),
           get_backlinks: async () => [],
         },
       };
-    }, `${baseUrl}/mock-media`);
+    }, { mediaEndpoint: `${baseUrl}/mock-media`, embeddedChildMarkdown });
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.locator('.workspace-picker > summary').click();
@@ -460,6 +536,36 @@ async function maybeScreenshot(page, filename) {
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
     await panel.locator('.note-content.live-preview .cm-content').waitFor();
 
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const pos = view.state.doc.toString().indexOf('![Embedded note]');
+      if (pos < 0) throw new Error('Markdown note embed fixture missing');
+      root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top;
+    });
+    const liveNoteEmbed = panel.locator('.cm-lp-note-embed').filter({ hasText: 'Embedded note' });
+    await liveNoteEmbed.locator('.cm-lp-note-embed-body h1', { hasText: 'Embedded child note' }).waitFor();
+    assert.ok(!(await liveNoteEmbed.locator('.cm-lp-note-embed-body').textContent()).includes('Hidden embedded frontmatter'));
+    assert.ok((await liveNoteEmbed.locator('.cm-lp-note-embed-body strong').textContent()).includes('rendered'));
+    assert.equal(await liveNoteEmbed.locator('.cm-lp-note-embed-body .cm-lp-note-embed').count(), 0, 'Nested note embeds remain links');
+    assert.equal(await liveNoteEmbed.locator('.note-embed-nested-link').textContent(), 'Nested note');
+    await liveNoteEmbed.locator('.cm-lp-note-embed-truncated').waitFor();
+    await liveNoteEmbed.locator('.cm-lp-text-embed-code code').waitFor();
+    const liveEmbeddedImage = liveNoteEmbed.locator('.cm-lp-note-embed-body img[alt="Embedded image"]');
+    await liveEmbeddedImage.waitFor();
+    assert.equal(await liveEmbeddedImage.evaluate((img) => new URL(img.src).searchParams.get('note')), 'folder/child.md');
+    assert.equal(await liveEmbeddedImage.evaluate((img) => new URL(img.src).searchParams.get('src')), '../images/%C3%A7ay%20time.png');
+    assert.equal(await liveEmbeddedImage.evaluate((img) => decodeURIComponent(new URL(img.src).searchParams.get('src'))), '../images/çay time.png');
+    const liveEmbeddedAudio = liveNoteEmbed.locator('.read-audio[aria-label="Embedded audio"]');
+    await liveEmbeddedAudio.waitFor();
+    assert.equal(await liveEmbeddedAudio.evaluate((audio) => audio.controls), true);
+    assert.equal(await liveEmbeddedAudio.evaluate((audio) => new URL(audio.src).searchParams.get('note')), 'folder/child.md');
+    assert.equal(await page.evaluate(() => Boolean(window.__embeddedScriptRan)), false, 'Embedded HTML is sanitized');
+    await panel.evaluate((root) => { root.querySelector('.cm-scroller').scrollTop = 0; });
+
     await maybeScreenshot(page, 'live_preview_idle.png');
 
     // 3. Node-level reveal: click inside "bold text"
@@ -524,6 +630,28 @@ async function maybeScreenshot(page, filename) {
     const readPythonEmbed = panel.locator('.note-read .read-text-embed').filter({ hasText: 'Python source' });
     await readPythonEmbed.locator('.read-text-embed-code code').waitFor();
     assert.ok((await readPythonEmbed.locator('.read-text-embed-code').textContent()).includes('def greet(name):'));
+    const readNoteEmbed = panel.locator('.read-note-embed').filter({ hasText: 'Embedded note' });
+    await readNoteEmbed.locator('.read-note-embed-body h1', { hasText: 'Embedded child note' }).waitFor();
+    assert.ok(!(await readNoteEmbed.locator('.read-note-embed-body').textContent()).includes('Hidden embedded frontmatter'));
+    assert.ok((await readNoteEmbed.locator('.read-note-embed-body strong').textContent()).includes('rendered'));
+    assert.equal(await readNoteEmbed.locator('.read-note-embed-body .read-note-embed').count(), 0, 'Nested note embeds remain links');
+    assert.equal(await readNoteEmbed.locator('.note-embed-nested-link').textContent(), 'Nested note');
+    await readNoteEmbed.locator('.read-note-embed-truncated').waitFor();
+    await readNoteEmbed.locator('.read-text-embed-code code').waitFor();
+    const readEmbeddedImage = readNoteEmbed.locator('.read-note-embed-body img[alt="Embedded image"]');
+    await readEmbeddedImage.waitFor();
+    assert.equal(await readEmbeddedImage.evaluate((img) => new URL(img.src).searchParams.get('note')), 'folder/child.md');
+    assert.equal(await readEmbeddedImage.evaluate((img) => new URL(img.src).searchParams.get('src')), '../images/%C3%A7ay%20time.png');
+    assert.equal(await readEmbeddedImage.evaluate((img) => decodeURIComponent(new URL(img.src).searchParams.get('src'))), '../images/çay time.png');
+    const readEmbeddedAudio = readNoteEmbed.locator('.read-audio[aria-label="Embedded audio"]');
+    await readEmbeddedAudio.waitFor();
+    assert.equal(await readEmbeddedAudio.evaluate((audio) => audio.controls), true);
+    assert.equal(await readEmbeddedAudio.evaluate((audio) => new URL(audio.src).searchParams.get('note')), 'folder/child.md');
+    await panel.locator('.read-note-embed').filter({ hasText: 'Self note' }).getByText('A note cannot embed itself.').waitFor();
+    await panel.locator('.read-note-embed').filter({ hasText: 'Missing note' }).getByText('Could not load this note preview.', { exact: false }).waitFor();
+    await panel.locator('.read-note-embed').filter({ hasText: 'Outside note' }).getByText('Could not load this note preview.', { exact: false }).waitFor();
+    await panel.locator('.read-note-embed').filter({ hasText: 'Oversized note' }).getByText('Markdown preview is limited to 2 MB.').waitFor();
+    assert.equal(await page.evaluate(() => Boolean(window.__embeddedScriptRan)), false, 'Embedded HTML is sanitized in Read');
     assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('binary data')));
     assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('limited to 2 MB')));
     assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('file may be missing')));
@@ -552,13 +680,22 @@ async function maybeScreenshot(page, filename) {
     await panel.getByRole('button', { name: 'Source', exact: true }).click();
     await panel.locator('.cm-content').waitFor();
     assert.equal(await panel.locator('.cm-lp-h1').count(), 0);
-    const sourceText = await panel.locator('.cm-content').innerText();
+    const sourceText = await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      if (!tile?.view) throw new Error('CodeMirror view unavailable');
+      return tile.view.state.doc.toString();
+    });
     assert.ok(sourceText.includes('![Audio](voice.wav)'));
     assert.ok(sourceText.includes('![Video](clip.mp4)'));
     assert.ok(sourceText.includes('![Missing](missing.mp4)'));
     assert.ok(sourceText.includes('![Python source](src/example.py)'));
     assert.ok(sourceText.includes('![Plain text](notes.txt)'));
     assert.ok(sourceText.includes('![Oversized preview](oversized.txt)'));
+    assert.ok(sourceText.includes('![Embedded note](folder/child.md)'));
+    assert.ok(sourceText.includes('![Self note](live.md)'));
+    assert.ok(sourceText.includes('![Oversized note](oversized.md)'));
     assert.equal(await panel.getByRole('button', { name: 'Source', exact: true }).getAttribute('aria-pressed'), 'true');
 
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
@@ -1526,6 +1663,15 @@ async function maybeScreenshot(page, filename) {
       while (t && t.parent) t = t.parent;
       t.view.dispatch({ changes: { from: 0, to: t.view.state.doc.length, insert: orig } });
     }, origUxDoc);
+
+    await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.getByRole('button', { name: 'Read', exact: true }).click();
+    const linkedReadEmbed = panel.locator('.read-note-embed').filter({ hasText: 'Embedded note' });
+    const siblingLink = linkedReadEmbed.locator('a[data-note-base="folder/child.md"]', { hasText: 'Sibling note' });
+    await siblingLink.waitFor();
+    await siblingLink.click();
+    await page.locator('.note-panel[data-note-path="folder/sibling.md"]:not(.inactive)').waitFor();
+    assert.ok(await page.locator('.note-panel[data-note-path="folder/sibling.md"] .note-read').count() === 0);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview V1 Playwright checks passed');

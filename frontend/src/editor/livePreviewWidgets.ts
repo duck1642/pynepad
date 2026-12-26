@@ -3,6 +3,7 @@ import { StateEffect } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { icons } from '../components/icons'
 import type { LocalMediaKind } from '../app/media'
+import type { MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
 import type { TextEmbedViewData } from './textEmbedView'
 import { createTextEmbedView } from './textEmbedView'
 
@@ -289,6 +290,65 @@ export class TextEmbedWidget extends WidgetType {
       }, 'live', this.onOpen))
     })
     return wrapper
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+export class MarkdownNoteEmbedWidget extends WidgetType {
+  private cleanup: (() => void) | null = null
+
+  constructor(
+    readonly source: string,
+    readonly label: string,
+    readonly notePath: string,
+    readonly load: () => Promise<MarkdownNoteEmbedData>,
+    readonly render: (data: MarkdownNoteEmbedData) => HTMLElement,
+    readonly onMounted: (node: HTMLElement) => void,
+  ) {
+    super()
+  }
+
+  eq(other: MarkdownNoteEmbedWidget): boolean {
+    return other.source === this.source && other.label === this.label && other.notePath === this.notePath
+  }
+
+  override get estimatedHeight(): number { return 260 }
+
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('div')
+    wrapper.className = 'cm-lp-note-embed-shell'
+    const loading = document.createElement('div')
+    loading.className = 'cm-lp-note-embed-loading'
+    loading.textContent = `Loading ${this.label || this.source}…`
+    loading.setAttribute('role', 'status')
+    wrapper.appendChild(loading)
+    void this.load().then((result) => {
+      if (!wrapper.isConnected) return
+      const view = this.render(result)
+      wrapper.replaceChildren(view)
+      this.cleanup = this.onMounted(view) ?? null
+    }).catch(() => {
+      if (!wrapper.isConnected) return
+      const view = this.render({
+        ok: false,
+        label: this.label,
+        message: 'Could not load this note preview.',
+      })
+      wrapper.replaceChildren(view)
+      this.cleanup = this.onMounted(view) ?? null
+    })
+    return wrapper
+  }
+
+  override destroy(dom: HTMLElement): void {
+    this.cleanup?.()
+    this.cleanup = null
+    dom.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
+      media.pause()
+      media.removeAttribute('src')
+      media.load()
+    })
   }
 
   ignoreEvent(): boolean { return true }

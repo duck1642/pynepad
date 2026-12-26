@@ -17,6 +17,7 @@ import {
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { localMediaKind } from '../app/media'
+import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
 import type { TextEmbedViewData } from './textEmbedView'
 import {
@@ -28,6 +29,7 @@ import {
   CodeHeaderWidget,
   ImageWidget,
   MediaWidget,
+  MarkdownNoteEmbedWidget,
   TextEmbedWidget,
   TaskCheckboxWidget,
   toggleCodeWrapEffect,
@@ -44,6 +46,9 @@ export type LivePreviewOptions = {
   notePath: string
   loadTextEmbed: (src: string, label: string, notePath: string) => Promise<TextEmbedViewData>
   onOpenTextFile: (path: string) => void | Promise<void>
+  loadMarkdownNoteEmbed: (src: string, label: string, notePath: string) => Promise<MarkdownNoteEmbedData>
+  renderMarkdownNoteEmbed: (data: MarkdownNoteEmbedData) => HTMLElement
+  onMarkdownNoteEmbedMounted: (node: HTMLElement) => void | (() => void)
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -614,8 +619,17 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
       if (!parsed) return
       const line = state.doc.lineAt(nodeRef.from)
       const mediaKind = localMediaKind(parsed.src)
-      let widget: ImageWidget | MediaWidget | TextEmbedWidget
-      if (isSupportedTextEmbedPath(parsed.src)) {
+      let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget
+      if (isMarkdownNoteEmbedPath(parsed.src)) {
+        widget = new MarkdownNoteEmbedWidget(
+          parsed.src,
+          parsed.alt,
+          options.notePath,
+          () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
+          options.renderMarkdownNoteEmbed,
+          options.onMarkdownNoteEmbedMounted,
+        )
+      } else if (isSupportedTextEmbedPath(parsed.src)) {
         widget = new TextEmbedWidget(
           parsed.src,
           parsed.alt,

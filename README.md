@@ -1,15 +1,17 @@
 # pynepad
 
-`pynepad` is a local desktop workspace under active development for organizing Markdown notes and project files with linked pages and backlinks. Windows is the current validated baseline; macOS is planned and Linux is under consideration (neither macOS nor Linux is validated yet).
+`pynepad` is a local, Markdown-first text editor and desktop workspace under active development. Windows is the current validated baseline; macOS is planned and Linux is under consideration (neither macOS nor Linux is validated yet).
 
 ## Current Features
 
 - Watched, virtualized file tree with `.pynepadignore` rules and in-place file and folder management (create, rename, move with automatic Markdown link updates, delete).
-- Markdown editor (CodeMirror 6 source mode + sanitized Marked read mode) and built-in text/code editor with external-change reload and conflict handling.
-- Two-pane split view, workspace session restore, and unsaved draft recovery.
-- Filename search and literal workspace content search via `ripgrep` (including unsaved editor buffers).
-- Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index with a sidebar backlinks panel.
-- Application and per-workspace settings for themes, fonts, and file handling.
+- Markdown editor (CodeMirror 6 Source and Live Preview modes plus sanitized Marked Read mode) with inline YAML frontmatter, editable GFM tables, task lists, named highlights (`==text==`, `==name:text==`), and a floating selection formatting toolbar.
+- Built-in text and code editor with syntax highlighting, line-ending/BOM preservation, external-change reload, and conflict handling.
+- Two-pane split view, workspace session restore, unsaved draft recovery, Local History (saved version snapshots and copy/in-place restore), and read-only Unified/Side-by-Side diff comparison.
+- Filename search, `ripgrep`-backed literal and regex workspace content search (including unsaved editor buffers), metadata filters, and guarded Replace All.
+- Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index with a sidebar Contents/Links panel.
+- Workspace-scoped templates (`{{title}}`, `{{date}}`, `{{time}}`) and local attachments/embeds (images, audio, video, bounded text/code, and 1-level Markdown notes; PDF attachments open externally until inline preview is added).
+- Application and per-workspace settings for themes, fonts, highlight colors, shortcuts, palette prefixes, and file handling.
 
 ## Stack
 
@@ -60,3 +62,5 @@ The portable package is written to `tmp/windows-package/dist/pynepad`. It includ
 ## Testing and Contributing
 
 See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for local checks, test commands, and contribution guidelines.
+
+**Development note:** This project is human-directed and developed with substantial AI coding assistance. Product direction, design decisions, code review, and testing are led by me.

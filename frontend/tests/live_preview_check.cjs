@@ -40,6 +40,11 @@ async function maybeScreenshot(page, filename) {
     page.on('console', (msg) => { if (msg.type() === 'error') console.error('CONSOLE_ERR:', msg.text()); });
 
     const pendingVideoRoutes = [];
+    const largeTextPreview = 'long preview line '.repeat(2400);
+    let exampleBody = 'def greet(name):\n    return f"Hello, {name}"\n';
+    let exampleReadCount = 0;
+    let missingTextAvailable = false;
+    let missingReadCount = 0;
     await page.route('**/mock-media*', async (route) => {
       const source = new URL(route.request().url()).searchParams.get('src');
       if (source === 'clip.mp4') {
@@ -74,8 +79,66 @@ async function maybeScreenshot(page, filename) {
       await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes });
     });
 
+    await page.route('**/mock-file*', async (route) => {
+      const filePath = new URL(route.request().url()).searchParams.get('path');
+      if (filePath === 'src/example.py') {
+        exampleReadCount += 1;
+        const body = exampleBody;
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          body,
+        });
+      } else if (filePath === 'notes.txt') {
+        const body = 'Plain text preview with <b>literal markup</b>.\n';
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          body,
+        });
+      } else if (filePath === 'large.txt') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '1', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(largeTextPreview)) },
+          body: largeTextPreview,
+        });
+      } else if (filePath === 'binary.txt') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'binary', 'X-Acorn-Size-Bytes': '256', 'X-Acorn-Max-Bytes': '2097152' },
+          body: '',
+        });
+      } else if (filePath === 'oversized.txt') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '0', 'X-Acorn-Reason': 'too_large', 'X-Acorn-Size-Bytes': '2100000', 'X-Acorn-Max-Bytes': '2097152' },
+          body: '',
+        });
+      } else if (filePath === 'missing.py' && missingTextAvailable) {
+        missingReadCount += 1;
+        const body = 'def recovered():\n    return "now available"\n';
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          headers: { 'X-Acorn-Ok': '1', 'X-Acorn-Version': '2', 'X-Acorn-Bom': '0', 'X-Acorn-Size-Bytes': String(Buffer.byteLength(body)) },
+          body,
+        });
+      } else if (filePath === 'missing.py') {
+        missingReadCount += 1;
+        await route.fulfill({ status: 404, body: 'missing source' });
+      } else {
+        await route.fulfill({ status: 404, body: 'missing file' });
+      }
+    });
+
     await page.addInitScript((mediaEndpoint) => {
       window.__copiedText = null;
+      window.__clipboardShouldFail = false;
       window.__mediaPauseCount = 0;
       const originalPause = HTMLMediaElement.prototype.pause;
       HTMLMediaElement.prototype.pause = function (...args) {
@@ -85,6 +148,7 @@ async function maybeScreenshot(page, filename) {
       Object.defineProperty(navigator, 'clipboard', {
         value: {
           writeText: async (text) => {
+            if (window.__clipboardShouldFail) throw new Error('clipboard denied');
             window.__copiedText = text;
           },
         },
@@ -124,6 +188,18 @@ async function maybeScreenshot(page, filename) {
               '![Missing](missing.mp4)',
               '',
               '[Video file](clip.mp4)',
+              '',
+              '![Python source](src/example.py)',
+              '',
+              '![Plain text](notes.txt)',
+              '',
+              '![Long preview](large.txt)',
+              '',
+              '![Binary preview](binary.txt)',
+              '',
+              '![Oversized preview](oversized.txt)',
+              '',
+              '![Missing source](missing.py)',
               '',
               '| Name | Role |',
               '| --- | --- |',
@@ -276,6 +352,10 @@ async function maybeScreenshot(page, filename) {
           refresh_tree: async () => treeSnapshot,
           set_open_files: async () => {},
           read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
+          read_text_file: async (_id, p) => {
+            if (p === 'src/example.py') return { ok: true, path: p, content: 'def greet(name):\n    return f"Hello, {name}"\n', version: '1', has_bom: false, size_bytes: 47 };
+            throw new Error('fixture text file missing');
+          },
           save_note: async (_id, p, content) => {
             const nextVer = String(Number(notes.get(p)?.version ?? '1') + 1);
             notes.set(p, { content, version: nextVer, has_bom: false });
@@ -283,6 +363,7 @@ async function maybeScreenshot(page, filename) {
           },
           resolve_note_link: async (_id, _from, href) => ({ path: href, fragment: '' }),
           media_url: async () => mediaEndpoint,
+          file_read_url: async () => mediaEndpoint.replace('/mock-media', '/mock-file'),
           get_index_status: async () => ({ state: 'ready', processed: 2, total: 2, error: null }),
           get_backlinks: async () => [],
         },
@@ -300,8 +381,16 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await panel.getByRole('button', { name: 'Live', exact: true }).getAttribute('aria-pressed'), 'true');
 
     // Move cursor to "Tail line" at the end so Heading One is idle
-    await panel.locator('.cm-content').click();
-    await page.keyboard.press('Control+End');
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const end = view.state.doc.length;
+      view.dispatch({ selection: { anchor: end } });
+      view.focus();
+    });
     await page.waitForTimeout(150);
 
     // 2. Idle Live Preview checks
@@ -329,6 +418,47 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await liveAudio.evaluate((el) => el.controls), true, 'Live audio uses native controls');
     assert.equal(await liveVideo.evaluate((el) => el.controls), true, 'Live video uses native controls');
     assert.ok((await panel.locator('.cm-lp-media-fallback').textContent()).includes('missing or format unsupported'));
+
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const pos = view.state.doc.toString().indexOf('![Python source]');
+      if (pos < 0) throw new Error('Python embed fixture missing');
+      root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top;
+    });
+    await page.waitForTimeout(120);
+    const livePythonEmbed = panel.locator('.cm-lp-text-embed').filter({ hasText: 'Python source' });
+    await livePythonEmbed.waitFor({ timeout: 3000 });
+    await livePythonEmbed.locator('.cm-lp-text-embed-code code').waitFor();
+    assert.ok((await livePythonEmbed.locator('.cm-lp-text-embed-code').textContent()).includes('def greet(name):'));
+    await page.waitForFunction(() => document.querySelectorAll('.cm-lp-text-embed-code code span').length > 0);
+    const plainEmbed = panel.locator('.cm-lp-text-embed').filter({ hasText: 'Plain text' });
+    await plainEmbed.locator('.cm-lp-text-embed-code').waitFor();
+    assert.equal(await plainEmbed.locator('.cm-lp-text-embed-code b').count(), 0, 'Embedded text is never interpreted as HTML');
+    assert.ok((await plainEmbed.locator('.cm-lp-text-embed-code').textContent()).includes('<b>literal markup</b>'));
+    const longEmbed = panel.locator('.cm-lp-text-embed').filter({ hasText: 'Long preview' });
+    await longEmbed.locator('.cm-lp-text-embed-code').waitFor();
+    assert.equal((await longEmbed.locator('.cm-lp-text-embed-code').textContent()).length, 32000, 'Preview content is capped at 32k characters');
+    assert.ok((await longEmbed.locator('.cm-lp-text-embed-truncated').textContent()).includes('Open the file'));
+    assert.ok((await panel.locator('.cm-lp-text-embed-status').allTextContents()).some((text) => text.includes('binary data')));
+    assert.ok((await panel.locator('.cm-lp-text-embed-status').allTextContents()).some((text) => text.includes('limited to 2 MB')));
+    assert.ok((await panel.locator('.cm-lp-text-embed-status').allTextContents()).some((text) => text.includes('file may be missing')));
+
+    await page.evaluate(() => { window.__copiedText = null; });
+    await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).click();
+    await page.waitForFunction(() => window.__copiedText?.includes('def greet(name):'));
+    await page.evaluate(() => { window.__clipboardShouldFail = true; });
+    await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).click();
+    await livePythonEmbed.getByText('Could not copy this preview.').waitFor();
+    assert.equal(await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).textContent(), 'Copy failed');
+    await page.evaluate(() => { window.__clipboardShouldFail = false; });
+    await livePythonEmbed.getByRole('button', { name: 'Open src/example.py' }).click();
+    await page.locator('.note-panel[data-note-path="src/example.py"][data-editor-kind="text"]').waitFor();
+    await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.locator('.note-content.live-preview .cm-content').waitFor();
 
     await maybeScreenshot(page, 'live_preview_idle.png');
 
@@ -391,6 +521,19 @@ async function maybeScreenshot(page, filename) {
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
     await panel.locator('.note-read .read-code-copy').waitFor();
+    const readPythonEmbed = panel.locator('.note-read .read-text-embed').filter({ hasText: 'Python source' });
+    await readPythonEmbed.locator('.read-text-embed-code code').waitFor();
+    assert.ok((await readPythonEmbed.locator('.read-text-embed-code').textContent()).includes('def greet(name):'));
+    assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('binary data')));
+    assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('limited to 2 MB')));
+    assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('file may be missing')));
+    const exampleReadsBeforeExternalChange = exampleReadCount;
+    const missingReadsBeforeExternalChange = missingReadCount;
+    exampleBody = 'def updated_from_disk():\n    return "fresh contents"\n';
+    missingTextAvailable = true;
+    await page.waitForTimeout(100);
+    assert.ok((await readPythonEmbed.locator('.read-text-embed-code').textContent()).includes('def greet(name):'), 'A mounted Read preview stays unchanged until it is remounted');
+    assert.ok((await panel.locator('.note-read .read-text-embed-status').allTextContents()).some((text) => text.includes('file may be missing')), 'A mounted error preview stays unchanged until it is remounted');
     const readAudio = panel.locator('.note-read audio[aria-label="Audio"]');
     const readVideo = panel.locator('.note-read video[aria-label="Video"]');
     await readAudio.waitFor();
@@ -413,10 +556,38 @@ async function maybeScreenshot(page, filename) {
     assert.ok(sourceText.includes('![Audio](voice.wav)'));
     assert.ok(sourceText.includes('![Video](clip.mp4)'));
     assert.ok(sourceText.includes('![Missing](missing.mp4)'));
+    assert.ok(sourceText.includes('![Python source](src/example.py)'));
+    assert.ok(sourceText.includes('![Plain text](notes.txt)'));
+    assert.ok(sourceText.includes('![Oversized preview](oversized.txt)'));
     assert.equal(await panel.getByRole('button', { name: 'Source', exact: true }).getAttribute('aria-pressed'), 'true');
 
+    await panel.getByRole('button', { name: 'Read', exact: true }).click();
+    const refreshedReadPython = panel.locator('.note-read .read-text-embed').filter({ hasText: 'Python source' });
+    await refreshedReadPython.getByText('def updated_from_disk()', { exact: false }).waitFor();
+    const recoveredReadEmbed = panel.locator('.note-read .read-text-embed').filter({ hasText: 'Missing source' });
+    await recoveredReadEmbed.getByText('def recovered()', { exact: false }).waitFor();
+    assert.ok(exampleReadCount > exampleReadsBeforeExternalChange, 'Remounting Read rereads a previously successful embed');
+    assert.ok(missingReadCount > missingReadsBeforeExternalChange, 'Remounting Read retries a previously failed embed');
+
+    const exampleReadsBeforeLiveRemount = exampleReadCount;
+    exampleBody = 'def refreshed_in_live():\n    return "visible again"\n';
+    await panel.getByRole('button', { name: 'Source', exact: true }).click();
+    await panel.locator('.cm-content').waitFor();
     await panel.getByRole('button', { name: 'Live', exact: true }).click();
     await panel.locator('.note-content.live-preview .cm-content').waitFor();
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const pos = view.state.doc.toString().indexOf('![Python source]');
+      if (pos < 0) throw new Error('Python embed fixture missing');
+      root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top;
+    });
+    const refreshedLivePython = panel.locator('.cm-lp-text-embed').filter({ hasText: 'Python source' });
+    await refreshedLivePython.getByText('def refreshed_in_live()', { exact: false }).waitFor();
+    assert.ok(exampleReadCount > exampleReadsBeforeLiveRemount, 'Remounting a visible Live embed rereads changed contents');
 
     // 8. Regression checks on edge.md: unclosed fenced code block & mid-typing emphasis
     await page.getByRole('button', { name: 'edge.md', exact: true }).click();
@@ -461,6 +632,17 @@ async function maybeScreenshot(page, filename) {
 
     // 9. Table checks on live.md: rounded content-fit grid, cell editing, hover-only + add row/col, wide scroll, Read parity
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      if (!view) throw new Error('CodeMirror view unavailable');
+      const pos = view.state.doc.toString().indexOf('| Name | Role |');
+      if (pos < 0) throw new Error('Table fixture missing');
+      root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top;
+    });
+    await page.waitForTimeout(100);
     await panel.locator('.cm-lp-table').waitFor();
     const tableMetrics = await panel.evaluate((root) => {
       const tbl = root.querySelector('.cm-lp-table');

@@ -3,6 +3,8 @@ import { StateEffect } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { icons } from '../components/icons'
 import type { LocalMediaKind } from '../app/media'
+import type { TextEmbedViewData } from './textEmbedView'
+import { createTextEmbedView } from './textEmbedView'
 
 export const toggleCodeWrapEffect = StateEffect.define<number>()
 
@@ -245,6 +247,48 @@ export class MediaWidget extends WidgetType {
     media.pause()
     media.removeAttribute('src')
     media.load()
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+export class TextEmbedWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly label: string,
+    readonly notePath: string,
+    readonly load: () => Promise<TextEmbedViewData>,
+    readonly onOpen: (path: string) => void | Promise<void>,
+  ) {
+    super()
+  }
+
+  eq(other: TextEmbedWidget): boolean {
+    return other.source === this.source && other.label === this.label && other.notePath === this.notePath
+  }
+
+  override get estimatedHeight(): number { return 190 }
+
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('div')
+    wrapper.className = 'cm-lp-text-embed-shell'
+    const loading = document.createElement('div')
+    loading.className = 'cm-lp-text-embed-loading'
+    loading.textContent = `Loading ${this.label || this.source}…`
+    loading.setAttribute('role', 'status')
+    wrapper.appendChild(loading)
+    void this.load().then((result) => {
+      if (!wrapper.isConnected) return
+      wrapper.replaceChildren(createTextEmbedView(result, 'live', this.onOpen))
+    }).catch(() => {
+      if (!wrapper.isConnected) return
+      wrapper.replaceChildren(createTextEmbedView({
+        ok: false,
+        label: this.label,
+        message: 'Could not load this text preview.',
+      }, 'live', this.onOpen))
+    })
+    return wrapper
   }
 
   ignoreEvent(): boolean { return true }

@@ -17,6 +17,8 @@ import {
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { localMediaKind } from '../app/media'
+import { isSupportedTextEmbedPath } from '../app/textEmbeds'
+import type { TextEmbedViewData } from './textEmbedView'
 import {
   extractFrontmatterPrefix,
   liveFrontmatterField,
@@ -26,6 +28,7 @@ import {
   CodeHeaderWidget,
   ImageWidget,
   MediaWidget,
+  TextEmbedWidget,
   TaskCheckboxWidget,
   toggleCodeWrapEffect,
 } from './livePreviewWidgets'
@@ -38,6 +41,9 @@ export { extractFrontmatterPrefix }
 export type LivePreviewOptions = {
   resolveImageSrc: (src: string) => string | null
   onOpenLink: (href: string, options: { newTab: boolean }) => void
+  notePath: string
+  loadTextEmbed: (src: string, label: string, notePath: string) => Promise<TextEmbedViewData>
+  onOpenTextFile: (path: string) => void | Promise<void>
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -606,15 +612,27 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
       if (fmBlockTo > 0 && nodeRef.from < fmBlockTo) return false
       const parsed = parseImageSyntax(state.sliceDoc(nodeRef.from, nodeRef.to))
       if (!parsed) return
-      const resolved = options.resolveImageSrc(parsed.src)
-      if (!resolved) return
       const line = state.doc.lineAt(nodeRef.from)
       const mediaKind = localMediaKind(parsed.src)
+      let widget: ImageWidget | MediaWidget | TextEmbedWidget
+      if (isSupportedTextEmbedPath(parsed.src)) {
+        widget = new TextEmbedWidget(
+          parsed.src,
+          parsed.alt,
+          options.notePath,
+          () => options.loadTextEmbed(parsed.src, parsed.alt, options.notePath),
+          options.onOpenTextFile,
+        )
+      } else {
+        const resolved = options.resolveImageSrc(parsed.src)
+        if (!resolved) return
+        widget = mediaKind
+          ? new MediaWidget(resolved, parsed.alt, mediaKind)
+          : new ImageWidget(resolved, parsed.alt)
+      }
       ranges.push(
         Decoration.widget({
-          widget: mediaKind
-            ? new MediaWidget(resolved, parsed.alt, mediaKind)
-            : new ImageWidget(resolved, parsed.alt),
+          widget,
           block: true,
           side: 1,
         }).range(line.to),

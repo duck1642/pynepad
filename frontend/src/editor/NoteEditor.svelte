@@ -12,9 +12,10 @@
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
-  import { readNoteFast } from '../app/fastFileRead'
+  import { readNoteFast, readTextFileResultFast } from '../app/fastFileRead'
   import { createAttachmentInsertion, markdownImageReference } from '../app/attachments'
   import { localMediaKind } from '../app/media'
+  import { boundTextEmbedPreview, isSupportedTextEmbedPath, textEmbedLanguageName } from '../app/textEmbeds'
   import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
@@ -24,6 +25,7 @@
     wordWrapExtension,
   } from './markdownEditor'
   import { noteLineEndings, noteText } from './noteLineEndings'
+  import { createTextEmbedView, type TextEmbedViewData } from './textEmbedView'
   import { documentCounts, editorCursor } from './documentInfo'
   import type {
     EditorPreferences,
@@ -116,6 +118,7 @@
   const wordWrapCompartment = new Compartment()
   const tabSizeCompartment = new Compartment()
   const livePreviewCompartment = new Compartment()
+  const textEmbedInFlight = new Map<string, Promise<TextEmbedViewData>>()
 
   let mode = $state<NoteMode>(untrack(() => defaultMode))
   let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
@@ -352,6 +355,69 @@
     return `${endpoint}?${params}`
   }
 
+  async function loadTextEmbed(source: string, label: string, note: string): Promise<TextEmbedViewData> {
+    if (!isSupportedTextEmbedPath(source)) {
+      return { ok: false, label, message: 'This file type does not support text previews.' }
+    }
+    const api = window.pywebview?.api
+    if (!api?.resolve_note_link || !api.read_text_file) {
+      return { ok: false, label, message: 'Text preview is unavailable.' }
+    }
+    let targetPath: string | undefined
+    try {
+      const target = await api.resolve_note_link(workspaceId, note, source)
+      targetPath = target.path
+      if (target.fragment) {
+        return { ok: false, path: targetPath, label, message: 'Text previews do not support fragments.' }
+      }
+      if (!isSupportedTextEmbedPath(targetPath)) {
+        return { ok: false, path: targetPath, label, message: 'This file type does not support text previews.' }
+      }
+      const result = await readTextFileResultFast(
+        workspaceFileReadUrl,
+        workspaceId,
+        targetPath,
+        () => api.read_text_file!(workspaceId, targetPath!),
+      )
+      if (!result.ok) {
+        const message = result.reason === 'too_large'
+          ? `Text preview is limited to ${Math.round(result.max_bytes / (1024 * 1024))} MB.`
+          : result.reason === 'binary'
+            ? 'This file contains binary data and cannot be previewed as text.'
+            : 'This file uses an unsupported text encoding.'
+        return { ok: false, path: targetPath, label, message }
+      }
+      const bounded = boundTextEmbedPreview(result.content.replace(/^\uFEFF/, ''))
+      return {
+        ok: true,
+        path: targetPath,
+        label,
+        language: textEmbedLanguageName(targetPath),
+        ...bounded,
+      }
+    } catch {
+      return {
+        ok: false,
+        path: targetPath,
+        label,
+        message: 'Could not load this text preview. The file may be missing or outside this workspace.',
+      }
+    }
+  }
+
+  function loadTextEmbedInFlight(source: string, label: string, note: string): Promise<TextEmbedViewData> {
+    const key = `${workspaceId}\0${note}\0${source}\0${label}`
+    const existing = textEmbedInFlight.get(key)
+    if (existing) return existing
+    const pending = loadTextEmbed(source, label, note)
+    textEmbedInFlight.set(key, pending)
+    const removeIfCurrent = () => {
+      if (textEmbedInFlight.get(key) === pending) textEmbedInFlight.delete(key)
+    }
+    void pending.then(removeIfCurrent, removeIfCurrent)
+    return pending
+  }
+
   function makeIconSvg(name: keyof typeof icons, size = 14): SVGSVGElement {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('width', String(size))
@@ -388,6 +454,16 @@
     }
     for (const image of template.content.querySelectorAll('img')) {
       const source = image.getAttribute('src') ?? ''
+      if (isSupportedTextEmbedPath(source)) {
+        const embed = document.createElement('section')
+        embed.className = 'read-text-embed-placeholder'
+        embed.dataset.embedSource = source
+        embed.dataset.embedNote = note ?? ''
+        embed.dataset.embedLabel = image.alt
+        embed.textContent = 'Loading text preview…'
+        image.replaceWith(embed)
+        continue
+      }
       const resolved = resolveMediaSrc(source, note, endpoint)
       if (!resolved) {
         image.removeAttribute('src')
@@ -626,6 +702,29 @@
     }
   }
 
+  function startReadTextEmbeds(node: HTMLElement) {
+    for (const placeholder of node.querySelectorAll<HTMLElement>('.read-text-embed-placeholder[data-embed-source]')) {
+      if (placeholder.dataset.embedLoading === 'true') continue
+      const source = placeholder.dataset.embedSource ?? ''
+      const note = placeholder.dataset.embedNote ?? ''
+      const label = placeholder.dataset.embedLabel ?? ''
+      if (!source || !note) continue
+      placeholder.dataset.embedLoading = 'true'
+      void loadTextEmbedInFlight(source, label, note).then((result) => {
+        if (!placeholder.isConnected || placeholder.dataset.embedSource !== source) return
+        if (placeholder.closest('.note-panel')?.getAttribute('data-note-path') !== note) return
+        placeholder.replaceWith(createTextEmbedView(result, 'read', (path) => onOpenFile(path)))
+      }).catch(() => {
+        if (!placeholder.isConnected) return
+        placeholder.replaceWith(createTextEmbedView({
+          ok: false,
+          label,
+          message: 'Could not load this text preview.',
+        }, 'read', (path) => onOpenFile(path)))
+      })
+    }
+  }
+
   function stopReadMedia(node: HTMLElement) {
     node.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
       media.pause()
@@ -639,11 +738,13 @@
     node.addEventListener('auxclick', handleReadClick)
     node.addEventListener('mousedown', linkMousedown)
     startReadMedia(node)
+    startReadTextEmbeds(node)
     let codeObserver = observeReadCodeBlocks(node)
     return {
       update() {
         codeObserver?.disconnect()
         startReadMedia(node)
+        startReadTextEmbeds(node)
         codeObserver = observeReadCodeBlocks(node)
       },
       destroy: () => {
@@ -687,6 +788,9 @@
     return createLivePreviewExtensions({
       resolveImageSrc: (src) => resolveMediaSrc(src),
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
+      notePath: session.path ?? notePath,
+      loadTextEmbed: loadTextEmbedInFlight,
+      onOpenTextFile: (path) => onOpenFile(path),
     })
   }
 
@@ -886,6 +990,7 @@
     return () => {
       if (outlineTimer !== undefined) clearTimeout(outlineTimer)
       panel?.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media.pause())
+      textEmbedInFlight.clear()
       session.dispose()
       view.destroy()
     }

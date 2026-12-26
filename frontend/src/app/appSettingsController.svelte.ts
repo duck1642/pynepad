@@ -1,5 +1,5 @@
 import { DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from '../editor/highlightSyntax'
-import type { EditorPreferences } from '../sharedTypes'
+import type { EditorPreferences, InterfaceFont } from '../sharedTypes'
 import { defaultEditorPreferences } from './appearance'
 import { resolvePalettePrefixes } from './paletteModes'
 import { resolveShortcuts } from './shortcuts'
@@ -35,6 +35,25 @@ export class AppSettingsController {
   effectivePalettePrefixes = $derived(resolvePalettePrefixes(this.palettePrefixOverrides))
 
   zoomPercent = $state(100)
+  interfaceFont = $state<InterfaceFont>({ family: ['system-ui'], size: 13, weight: 400 })
+  interfaceFontSaving = $state(false)
+
+  async setInterfaceFont(patch: Partial<InterfaceFont>) {
+    const api = window.pywebview?.api
+    if (!api?.set_interface_font || this.interfaceFontSaving) return
+    const next = { ...this.interfaceFont, ...patch }
+    this.interfaceFontSaving = true
+    this.deps.onSettingsMessage('')
+    try {
+      await api.set_interface_font(next)
+      this.interfaceFont = next
+    } catch {
+      this.deps.onSettingsMessage('Could not save interface font.')
+    } finally {
+      this.interfaceFontSaving = false
+    }
+  }
+
   tabSize = $state(4)
   tabSizeSaving = $state(false)
   tabSizeMessage = $state('')
@@ -63,6 +82,7 @@ export class AppSettingsController {
     this.shortcutOverrides = settings.shortcuts ?? {}
     this.palettePrefixOverrides = settings.palette_prefixes ?? {}
     this.zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
+    if (settings.interface_font) this.interfaceFont = settings.interface_font
     this.tabSize = typeof settings.tab_size === 'number' ? settings.tab_size : 4
     this.selectionToolbar = settings.selection_toolbar ?? { mode: 'off', delay: 500 }
     this.highlightColors = Array.isArray(settings.highlight_colors) && settings.highlight_colors.length > 0

@@ -1,15 +1,26 @@
 .note-content.live-preview .cm-lp-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; }
-.selection-format-toolbar { position: fixed; z-index: 1000; display: flex; align-items: center; gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-elevated, #302d28); box-shadow: 0 6px 20px #0006; }
+.selection-format-toolbar { position: fixed; z-index: 1000; display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-elevated, #302d28); box-shadow: 0 3px 10px #0004; }
 .selection-format-toolbar button { min-width: 30px; height: 30px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
 .selection-format-toolbar button:hover, .selection-format-toolbar button:focus-visible { background: var(--bg-chip, #4b463d); }
 .selection-format-toolbar svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
 .selection-format-toolbar svg.selection-toolbar-chevron { width: 11px; height: 11px; opacity: 0.72; }
-.selection-highlight-colors { position: absolute; top: calc(100% + 5px); left: 0; display: flex; align-items: center; gap: 6px; padding: 7px; max-width: min(240px, calc(100vw - 8px)); background: var(--bg-elevated, #302d28); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 6px 20px #0006; }
+.quick-highlight { position: relative; }
+.quick-highlight::after { content: ''; position: absolute; bottom: 2px; width: 15px; height: 2px; border-radius: 2px; background: var(--quick-color); }
+.selection-highlight-colors {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 3px -5px -5px;
+  padding: 0 5px;
+  min-height: 41px;
+  border-top: 1px solid var(--border);
+}
 .selection-highlight-colors[hidden] { display: none; }
-.selection-highlight-swatches { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 2px 1px; }
+.selection-highlight-swatches { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 4px 5px; }
 .selection-highlight-colors button { flex: 0 0 auto; min-width: 20px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); }
 .selection-highlight-colors button.is-active { outline: 2px solid var(--ink); outline-offset: 1px; }
-.selection-highlight-colors button.selection-highlight-clear { flex: 0 0 auto; background: transparent; color: var(--ink-muted); border: 0; border-left: 1px solid var(--border); border-radius: 0; padding-left: 6px; min-width: auto; width: auto; height: 22px; display: inline-flex; align-items: center; justify-content: center; }
+.selection-highlight-colors button.selection-highlight-clear { width: 30px; height: 30px; color: var(--ink-muted); border: 0; }
 .selection-highlight-colors button.selection-highlight-clear:hover, .selection-highlight-colors button.selection-highlight-clear:focus-visible { color: var(--ink); background: transparent; }
 
 .cm-lp-code-actions {
@@ -46,6 +57,13 @@
 
 /* Live Preview V1 (Obsidian-style inline & block decorations) */
 .note-content.live-preview .cm-editor {
+  /* Keep line numbers and fold controls aligned with the first heading line. */
+  --live-h1-size: 1.75em;
+  --live-h2-size: 1.5em;
+  --live-h3-size: 1.25em;
+  --live-h1-height: calc(1.75 * 1.375);
+  --live-h2-height: calc(1.5 * 1.4);
+  --live-h3-height: calc(1.25 * 1.45);
   font-family: var(--font-body);
   font-size: var(--font-size-body, 16px);
   font-weight: var(--font-weight-body, 400);
@@ -56,17 +74,6 @@
   font-size: 0.88em;
   color: var(--ink-faint);
 }
-.note-content.live-preview .cm-lp-heading {
-  font-family: var(--md-heading-font, var(--font-ui));
-  font-style: var(--md-heading-style, normal);
-  color: var(--ink);
-}
-.note-content.live-preview .cm-lp-h1 { font-size: 1.58em; font-weight: var(--md-heading-weight, 700); color: var(--md-h1-color, var(--ink)); line-height: 1.35; }
-.note-content.live-preview .cm-lp-h2 { font-size: 1.3em; font-weight: var(--md-heading-weight, 700); color: var(--md-h2-color, var(--ink)); line-height: 1.4; }
-.note-content.live-preview .cm-lp-h3 { font-size: 1.14em; font-weight: var(--md-heading-weight, 650); color: var(--md-h3-color, var(--ink)); line-height: 1.45; }
-.note-content.live-preview .cm-lp-h4 { font-size: 1.04em; font-weight: var(--md-heading-weight, 650); color: var(--md-h4-color, var(--ink-muted)); line-height: 1.5; }
-.note-content.live-preview .cm-lp-h5 { font-size: 1.04em; font-weight: var(--md-heading-weight, 650); color: var(--md-h5-color, var(--ink-muted)); line-height: 1.5; }
-.note-content.live-preview .cm-lp-h6 { font-size: 1.04em; font-weight: var(--md-heading-weight, 650); color: var(--md-h6-color, var(--ink-faint)); line-height: 1.5; }
 .note-content.live-preview .cm-lp-heading span:not(.cm-lp-inline-code):not(.cm-lp-syntax) {
   font-size: inherit;
   line-height: inherit;
@@ -154,6 +161,7 @@
   background: var(--list-guides);
   pointer-events: none;
 }
+.note-read li input[type="checkbox"],
 .note-content.live-preview .cm-lp-checkbox {
   appearance: none;
   -webkit-appearance: none;
@@ -167,10 +175,12 @@
   cursor: pointer;
   position: relative;
 }
+.note-read li input[type="checkbox"]:checked,
 .note-content.live-preview .cm-lp-checkbox:checked {
   background: var(--accent);
   border-color: var(--accent);
 }
+.note-read li input[type="checkbox"]:checked::after,
 .note-content.live-preview .cm-lp-checkbox:checked::after {
   content: '';
   position: absolute;
@@ -182,10 +192,12 @@
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
+.note-read .task-done,
 .note-content.live-preview .cm-lp-task-done {
   color: var(--ink-muted);
-  text-decoration: line-through;
+  text-decoration: var(--md-task-decoration, line-through);
 }
+.note-read blockquote,
 .note-content.live-preview .cm-lp-blockquote {
   border-left: 3px solid var(--accent);
   padding-left: 13px;
@@ -264,7 +276,7 @@
 .note-content.live-preview .cm-lp-code-lang {
   color: var(--ink-muted);
   font-family: var(--font-ui) !important;
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   font-weight: 500;
 }
 .note-content.live-preview .cm-lp-image-block {
@@ -333,7 +345,7 @@
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-text-embed-title {
   min-width: 0;
@@ -357,7 +369,7 @@
 .note-content.live-preview .cm-lp-text-embed-loading {
   padding: 8px 12px;
   color: var(--ink-muted);
-  font-size: 0.82rem;
+  font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-text-embed-code {
   max-height: 420px;
@@ -375,7 +387,7 @@
   padding: 6px 12px 9px;
   border-top: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-note-embed-shell { display: block; max-width: 100%; margin: 10px 0; }
 .note-content.live-preview .cm-lp-note-embed {
@@ -395,7 +407,7 @@
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-note-embed-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-content.live-preview .cm-lp-note-embed-open {
@@ -413,7 +425,7 @@
 .note-content.live-preview .cm-lp-note-embed-loading {
   padding: 8px 12px;
   color: var(--ink-muted);
-  font-size: 0.82rem;
+  font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-note-embed-body {
   max-height: 520px;
@@ -433,7 +445,7 @@
   padding: 6px 12px 9px;
   border-top: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 
 .note-content.live-preview .cm-lp-fm-line {
@@ -474,7 +486,7 @@
   top: 13px;
   color: var(--ink-faint);
   font-family: var(--font-ui);
-  font-size: 0.875rem;
+  font-size: 1rem;
   line-height: 1.4;
   pointer-events: none;
   user-select: none;
@@ -530,7 +542,7 @@
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 78%, var(--ink));
   font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 600;
 }
 

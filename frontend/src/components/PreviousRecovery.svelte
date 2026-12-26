@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import { tick, untrack } from 'svelte'
   import type { RecoveryDraft } from '../sharedTypes'
   import type { LocalHistoryEntry } from '../app/bridgeTypes'
@@ -45,7 +46,7 @@
 </script>
 
 <details>
-  <summary>Review previous location</summary>
+  <summary><Icon name="chevron-down" size={14} />Review previous location</summary>
   <p class="setting-desc">Enter the full previous folder path manually after restarting. The folder can be missing. Records belong to the path, which may have been reused.</p>
   <p class="setting-desc">Copying recovers text only; the original BOM and line endings may not be preserved.</p>
   <fieldset disabled={busy}>
@@ -95,7 +96,9 @@
 
 <style>
   details { font-size: 0.85rem; overflow-wrap: anywhere; }
-  summary { cursor: pointer; color: var(--accent); }
+  summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  details:not([open]) summary :global(svg) { transform: rotate(-90deg); }
   fieldset { border: 0; min-width: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
   button { justify-self: start; max-width: 100%; white-space: normal; text-align: left; }
   input, textarea { display: block; width: 100%; margin-top: 4px; padding: 5px; color: var(--ink); background: transparent; border: 1px solid var(--border); }

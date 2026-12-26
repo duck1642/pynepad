@@ -15,16 +15,18 @@ export const defaultMarkdownAppearance: MarkdownAppearance = {
   heading_italic: false,
   blockquote_weight: null,
   blockquote_italic: false,
+  strike_completed: true,
   table_striped: false,
   frontmatter_font: 'ui',
 }
 
 export const defaultAppearance: AppearanceState = {
   theme: 'warm-charcoal',
+  custom_themes: {},
   surface_mode: 'seamless',
   page_width: '96ch',
   fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] },
-  font_sizes: { ui: 14, body: 16, monospace: 14 },
+  font_sizes: { ui: 13, body: 16, monospace: 14 },
   font_weights: { ui: 400, body: 400, monospace: 400 },
   theme_overrides: {},
   markdown: { ...defaultMarkdownAppearance },
@@ -93,8 +95,27 @@ export function isThemeId(value: string): value is ThemeId {
   return value === 'warm-charcoal' || value === 'warm-paper' || value === 'sage-dark' || value === 'sage-light'
 }
 
+export const themeTokens = new Set([
+  'bg-app', 'bg-sidebar', 'bg-panel', 'bg-sheet', 'bg-paper', 'bg-elevated', 'bg-chip',
+  'ink', 'ink-muted', 'ink-faint', 'border', 'guide', 'guide-active', 'caret-color',
+  'accent', 'accent-soft', 'accent-ink', 'link', 'warn', 'error', 'bg-hover', 'bg-active',
+])
+
 export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState {
-  if (!isThemeId(value.theme)) {
+  // Only known palette tokens with literal colors may reach a CSS declaration.
+  const customThemes: AppearanceState['custom_themes'] = Object.create(null)
+  for (const [id, entry] of Object.entries(value.custom_themes ?? {})) {
+    if (!id.trim() || isThemeId(id) || !entry || typeof entry !== 'object') continue
+    const base = typeof entry.base === 'string' && isThemeId(entry.base) ? entry.base : 'warm-charcoal'
+    const colors: Record<string, string> = {}
+    const source = entry.colors && typeof entry.colors === 'object' ? entry.colors : entry
+    for (const [key, hex] of Object.entries(source)) {
+      const token = key.replace(/^--/, '').replaceAll('_', '-')
+      if (themeTokens.has(token) && typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) colors[token] = hex
+    }
+    if (Object.keys(colors).length) customThemes[id] = { base, colors }
+  }
+  if (!isThemeId(value.theme) && !customThemes[value.theme]) {
     console.warn(`Unsupported workspace theme "${value.theme}". Using Warm Charcoal in the interface.`)
   }
   if (value.surface_mode !== 'framed' && value.surface_mode !== 'seamless') {
@@ -143,9 +164,10 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
     }
     return result
   }
-  const theme: ThemeId = isThemeId(value.theme) ? value.theme : 'warm-charcoal'
+  const theme = isThemeId(value.theme) || customThemes[value.theme] ? value.theme : 'warm-charcoal'
   return {
     theme,
+    custom_themes: customThemes,
     surface_mode: value.surface_mode === 'framed' ? 'framed' : 'seamless',
     page_width: pageWidth,
     fonts: {
@@ -165,6 +187,7 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
     },
     theme_overrides: normalizeThemeOverrides(value.theme_overrides),
     markdown: {
+      strike_completed: value.markdown?.strike_completed !== false,
       heading_font: normalizeMarkdownFont(value.markdown?.heading_font),
       heading_weight: normalizeMarkdownWeight(value.markdown?.heading_weight),
       heading_italic: typeof value.markdown?.heading_italic === 'boolean' ? value.markdown.heading_italic : false,

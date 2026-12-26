@@ -5,13 +5,14 @@
 ## Current Features
 
 - Watched, virtualized file tree with `.pynepadignore` rules and in-place file and folder management (create, rename, move with automatic Markdown link updates, delete).
-- Markdown editor (CodeMirror 6 Source and Live Preview modes plus sanitized Marked Read mode) with inline YAML frontmatter, editable GFM tables, task lists, named highlights (`==text==`, `==name:text==`), and a floating selection formatting toolbar.
+- Markdown editor (CodeMirror 6 Source and Live Preview modes plus sanitized Marked Read mode) with inline YAML frontmatter, editable GFM tables, task lists, named highlights (`==text==`, `==name:text==`), and a floating selection formatting toolbar. Choose a default highlight color for `==text==` or archive a color to hide it from the palette while keeping existing highlights readable.
+- Switch between Source, Live Preview and Read while keeping your place in paragraphs and long Markdown tables.
 - Built-in text and code editor with syntax highlighting, line-ending/BOM preservation, external-change reload, and conflict handling.
 - Two-pane split view, workspace session restore, unsaved draft recovery, Local History (saved version snapshots and copy/in-place restore), and read-only Unified/Side-by-Side diff comparison.
 - Filename search, `ripgrep`-backed literal and regex workspace content search (including unsaved editor buffers), metadata filters, and guarded Replace All.
 - Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index with a sidebar Contents/Links panel.
 - Workspace-scoped templates (`{{title}}`, `{{date}}`, `{{time}}`) and local attachments/embeds (images, audio, video, bounded text/code, and 1-level Markdown notes; PDF attachments open externally until inline preview is added).
-- Application and per-workspace settings for themes, fonts, highlight colors, shortcuts, palette prefixes, and file handling.
+- Application settings for the interface font, highlight palette, shortcuts, search prefixes and blocked file types. Each workspace has its own theme, reading and code fonts, Markdown styles and exclusions.
 
 ## Stack
 

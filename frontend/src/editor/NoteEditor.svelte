@@ -144,6 +144,7 @@
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
+  let modeAnchor: { pos: number; top: number } | undefined
   let prevMediaUrl: string | undefined
   let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
@@ -265,14 +266,106 @@
     currentView.dispatch({ effects: tabSizeCompartment.reconfigure(tabSizeExtension(size)) })
   })
 
+  function* modeTables(editor: EditorView, article?: HTMLElement) {
+    const root = article ?? editor.contentDOM
+    const selector = article ? ':scope > .read-table-wrap[data-note-pos]' : ':scope > .cm-lp-table-block'
+    for (const block of root.querySelectorAll<HTMLElement>(selector)) {
+      const table = block.querySelector('table')
+      if (!table) continue
+      const pos = article ? Number(block.dataset.notePos) : editor.posAtDOM(block)
+      if (!Number.isInteger(pos) || pos < 0 || pos > editor.state.doc.length) continue
+      yield { table, header: editor.state.doc.lineAt(pos).number }
+    }
+  }
+
+  // The Markdown delimiter line has no rendered row. Map it to the header.
+  function renderedRow(editor: EditorView, pos: number, article?: HTMLElement) {
+    const line = editor.state.doc.lineAt(pos).number
+    for (const { table, header } of modeTables(editor, article)) {
+      if (line < header) break
+      const row = table.rows[Math.max(0, line - header - 1)]
+      if (row) return row
+    }
+  }
+
+  // Capture the old layout before Svelte hides the editor or removes the article.
+  function captureModeAnchor(editor: EditorView, article?: HTMLElement) {
+    const scroll = article?.closest('.note-scroll') ?? editor.scrollDOM
+    if (!scroll.scrollTop) return
+    const origin = scroll.getBoundingClientRect().top
+    for (const { table, header } of modeTables(editor, article)) {
+      const bounds = table.getBoundingClientRect()
+      if (bounds.top > origin || bounds.bottom <= origin) continue
+      for (const row of table.rows) {
+        const rect = row.getBoundingClientRect()
+        if (rect.top < origin && rect.bottom <= origin + scroll.clientHeight) continue
+        const line = header + row.rowIndex + (row.rowIndex ? 1 : 0)
+        if (line > editor.state.doc.lines) break
+        return { pos: editor.state.doc.line(line).from, top: rect.top - origin }
+      }
+    }
+    if (article) {
+      for (const block of article.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
+        const rect = block.getBoundingClientRect()
+        const pos = Number(block.dataset.notePos)
+        if ((rect.top >= origin || rect.bottom > origin + scroll.clientHeight) && Number.isInteger(pos) && pos >= 0 && pos <= editor.state.doc.length)
+          return { pos, top: rect.top - origin }
+      }
+      return
+    }
+    const doc = editor.state.doc
+    const start = editor.documentTop - origin
+    const block = editor.lineBlockAtHeight(-start)
+    let line = doc.lineAt(block.from)
+    if (block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
+      line = doc.line(line.number + 1)
+    while (!line.text.trim() && line.number < doc.lines) line = doc.line(line.number + 1)
+    return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
+  }
+
+  $effect.pre(() => {
+    const next = mode
+    if (prevMode === undefined || prevMode === next) return
+    modeAnchor = untrack(() => captureModeAnchor(view, readSurfaceEl))
+  })
+
   $effect(() => {
     const currentMode = mode
     const currentView = view
     if (!currentView || prevMode === undefined || prevMode === currentMode) return
     prevMode = currentMode
-    currentView.dispatch({
-      effects: livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []),
-    })
+    const anchor = modeAnchor
+    const configure = livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : [])
+    if (currentMode === 'read') {
+      currentView.dispatch({ effects: configure })
+      const scroll = readSurfaceEl?.closest('.note-scroll')
+      if (!scroll || !readSurfaceEl) return
+      scroll.scrollTop = 0
+      if (!anchor) return
+      let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, readSurfaceEl)
+      if (!target) {
+        for (const block of readSurfaceEl.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
+          if (Number(block.dataset.notePos) > anchor.pos) break
+          target = block
+        }
+      }
+      if (target) scroll.scrollTop = target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.top
+      return
+    }
+    const pos = anchor?.pos ?? 0
+    currentView.dispatch({ effects: [configure, EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 })] })
+    // Flush CodeMirror's pending layout before the browser paints the new mode.
+    currentView.requestMeasure()
+    const scroll = currentView.scrollDOM
+    currentView.lineBlockAtHeight(0)
+    // scrollIntoView aligns the text cursor, which can be inset from the line box.
+    if (anchor) {
+      const row = renderedRow(currentView, pos)
+      const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
+      scroll.scrollTop += top - scroll.getBoundingClientRect().top - anchor.top
+    } else {
+      scroll.scrollTop = 0
+    }
   })
 
   export function jumpToHeading(id: string) {
@@ -319,7 +412,7 @@
   })
 
   function highlightPaletteKey(colors: HighlightColor[]): string {
-    return colors.map((item) => `${item.id}\0${item.hex}`).join('\n')
+    return colors.map((item) => `${item.id}\0${item.hex}\0${item.is_default}`).join('\n')
   }
 
   $effect(() => {

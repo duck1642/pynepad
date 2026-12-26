@@ -51,7 +51,7 @@
   outline: none;
   background: transparent;
   color: var(--ink);
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
 }
 
 .cmd-search-input::placeholder {
@@ -107,7 +107,7 @@
   background: var(--bg-sheet);
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -151,7 +151,7 @@
   border-radius: 5px;
   background: var(--bg-app);
   color: var(--ink);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   outline: none;
   transition: border-color var(--dur-fast) var(--ease-standard);
 }
@@ -182,7 +182,7 @@
   border-radius: 5px;
   background: var(--bg-sheet);
   color: var(--ink);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
@@ -222,7 +222,7 @@
   border-radius: var(--radius-row);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
   color: var(--ink);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -233,7 +233,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 4px 6px;
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   color: var(--ink-muted);
 }
 
@@ -262,7 +262,7 @@
   gap: 6px;
   padding: 5px 8px;
   cursor: pointer;
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   color: var(--ink);
 }
 
@@ -281,7 +281,7 @@
 .cmd-replace-file-count {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   color: var(--ink-muted);
 }
 
@@ -292,7 +292,7 @@
   flex-direction: column;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
 }
 
 .cmd-replace-line {
@@ -349,7 +349,7 @@
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink);
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard);
@@ -377,7 +377,7 @@
 
 .cmd-palette-cat {
   color: var(--ink-muted);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
 }
 
 .cmd-palette-label {
@@ -390,7 +390,7 @@
   flex: 0 0 auto;
   color: var(--ink-faint);
   font-family: var(--font-ui);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -399,7 +399,7 @@
 .cmd-mode-label {
   flex: 0 0 auto;
   color: var(--ink-faint);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
@@ -413,7 +413,7 @@
   justify-content: center;
   color: var(--ink-muted);
   font-family: var(--font-ui);
-  font-size: 0.8571rem;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1;
 }
@@ -435,7 +435,7 @@
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink);
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard);
@@ -461,7 +461,7 @@
 
 .cmd-mode-hint-desc {
   color: var(--ink-muted);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -478,7 +478,7 @@
 .cmd-search-status,
 .cmd-search-alert {
   margin: 4px 6px;
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -506,7 +506,7 @@
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink);
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
@@ -546,7 +546,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
 }
 
 .search-result-header > svg {
@@ -567,7 +567,7 @@
   flex: 0 0 auto;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
 }
 
 .search-result-excerpt {
@@ -578,7 +578,7 @@
   padding-left: 21px;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
 }
 
 .metadata-facets {
@@ -597,7 +597,7 @@
 .metadata-facet-title {
   margin: 0;
   color: var(--ink-muted);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -621,7 +621,7 @@
   background: var(--bg-chip);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   line-height: 1.4;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
 }
@@ -643,7 +643,7 @@
   flex: 0 0 auto;
   color: inherit;
   opacity: 0.82;
-  font-size: 0.6786rem;
+  font-size: 0.8462rem;
 }
 
 .metadata-result-meta {
@@ -667,7 +667,7 @@
   background: var(--bg-sheet);
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   line-height: 1.35;
 }
 
@@ -697,7 +697,7 @@
 .metadata-malformed-title {
   margin: 0;
   color: var(--ink);
-  font-size: 0.7143rem;
+  font-size: 0.8462rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -714,7 +714,7 @@
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink);
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }

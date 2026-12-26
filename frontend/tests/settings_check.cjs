@@ -221,15 +221,16 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await openSettings();
     await page.getByRole('tab', { name: 'Application' }).click();
     const extInput = page.locator('#settings-blocked-extensions');
-    await extInput.waitFor();
-    assert.equal(await extInput.isDisabled(), true);
+    const startAdd = page.getByRole('button', {name:'Add extension', exact:true});
+    await startAdd.waitFor();
+    assert.equal(await startAdd.isDisabled(), true);
     await page.getByText('Loading blocked extensions...').waitFor();
 
     // Release initial settings and verify existing extensions load before edits.
     await page.evaluate(() => window.releaseSettings());
     await page.getByRole('listitem').filter({ hasText: '.exe' }).waitFor();
     await page.getByRole('listitem').filter({ hasText: '.bat' }).waitFor();
-    assert.equal(await extInput.isDisabled(), false);
+    assert.equal(await startAdd.isDisabled(), false);
 
     // Workspace actions in Settings and the picker share the same list.
     await page.evaluate(() => { window.workspaceChoice = 'extra'; });
@@ -313,6 +314,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // 2. Concurrent typing while saving .foo must not be cleared when .foo completes.
     await openSettings();
     await page.getByRole('tab', { name: 'Application' }).click();
+    await startAdd.click();
     const extAddButton = page.locator('form').filter({ has: extInput }).getByRole('button', { name: 'Add', exact: true });
     await page.evaluate(() => window.holdBlockedSave());
     await extInput.fill('.foo');
@@ -327,16 +329,24 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // Submit .bar and verify normal clear when input did not change during save.
     await extAddButton.click();
     await page.getByRole('listitem').filter({ hasText: '.bar' }).waitFor();
-    assert.equal(await extInput.inputValue(), '');
+    await startAdd.waitFor();
     assert.deepEqual(await page.evaluate(() => window.blockedSaveCalls[1]), ['.exe', '.bat', '.foo', '.bar']);
 
     // 3. Failed save must not add a stale chip and must preserve input.
     await page.evaluate(() => window.failNextBlockedSave());
+    await startAdd.click();
     await extInput.fill('.bad');
     await extAddButton.click();
     await page.getByRole('alert').filter({ hasText: 'Could not save blocked extensions.' }).waitFor();
     assert.equal(await page.getByRole('listitem').filter({ hasText: '.bad' }).count(), 0);
     assert.equal(await extInput.inputValue(), '.bad');
+    await page.locator('form').filter({has: extInput}).getByText('Cancel').click();
+    await page.getByRole('button', { name: 'Edit .foo' }).click();
+    await extInput.fill('new');
+    await extInput.press('Enter');
+    await page.getByRole('button', {name:'Remove .new'}).click();
+    await page.getByRole('button', {name:'Remove .new'}).waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(() => window.blockedSaveCalls.at(-1)), ['.exe', '.bat', '.bar']);
     await closeSettingsByEscape();
 
     // 4. OutlinePanel preserves filter across hide/show, jumps to heading, and updates on tab switch.
@@ -574,8 +584,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
     // Switch theme to Warm Paper: warm-charcoal color overrides disappear, formatting persists.
     await openSettings();
-    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
-    await page.getByRole('button', { name: 'Warm Paper', exact: true }).click();
+    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Paper'});
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-paper');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-style').trim()), 'italic');
@@ -583,8 +592,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // Set a Warm Paper override, switch back to Warm Charcoal, verify Warm Charcoal override is intact.
     await setColorPicker('Heading 1 color', '#1122aa');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#1122aa');
-    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
-    await page.getByRole('button', { name: 'Warm Charcoal', exact: true }).click();
+    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Charcoal'});
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-charcoal');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#ff6633');
 

@@ -134,13 +134,10 @@ export class WorkspaceSettingsController {
     const appearance = this.appearance
     root.dataset.surface = appearance.surface_mode
     root.style.setProperty('--page-width', appearance.page_width)
-    root.style.setProperty('--font-ui', toCssFontStack('ui', appearance.fonts.ui))
     root.style.setProperty('--font-body', toCssFontStack('body', appearance.fonts.body))
     root.style.setProperty('--font-mono', toCssFontStack('monospace', appearance.fonts.monospace))
-    root.style.setProperty('--font-size-ui', `${appearance.font_sizes.ui}px`)
     root.style.setProperty('--font-size-body', `${appearance.font_sizes.body}px`)
     root.style.setProperty('--font-size-mono', `${appearance.font_sizes.monospace}px`)
-    root.style.setProperty('--font-weight-ui', String(appearance.font_weights.ui))
     root.style.setProperty('--font-weight-body', String(appearance.font_weights.body))
     root.style.setProperty('--font-weight-mono', String(appearance.font_weights.monospace))
 
@@ -155,6 +152,7 @@ export class WorkspaceSettingsController {
     }
 
     const md = appearance.markdown
+    root.style.setProperty('--md-task-decoration', md.strike_completed ? 'line-through' : 'none')
     if (md.heading_font && md.heading_font.length > 0) {
       root.style.setProperty('--md-heading-font', toCssFontStack('body', md.heading_font))
     } else {

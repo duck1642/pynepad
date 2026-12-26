@@ -63,18 +63,20 @@
   import { layoutFromSession, sessionLayoutFromTabs } from './app/sessionLayout'
   import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './app/fileActions'
   import AppDialogs from './app/AppDialogs.svelte'
-  import { pageWidthPresets } from './app/appearance'
+  import { pageWidthPresets, themeTokens, toCssFontStack } from './app/appearance'
   import { AppSettingsController } from './app/appSettingsController.svelte'
   import { WorkspaceSettingsController, type WorkspaceNoticeKind } from './app/workspaceSettingsController.svelte'
   import { LinksController } from './app/linksController.svelte'
   import { TemplateController } from './app/templateController.svelte'
   import {
     ACTIVITY_WIDTH,
+    visiblePanels,
     DEFAULT_CONTENTS_WIDTH,
     DEFAULT_FILES_WIDTH,
     LAYOUT_CHROME_GAP,
     LAYOUT_HORIZONTAL_PADDING,
     MINIMUM_EDITOR_WIDTH,
+    MINIMUM_FILES_WIDTH,
     MINIMUM_SPLIT_EDITOR_WIDTH,
     beginSplitResize as startSplitResize,
     clampPanelWidth,
@@ -322,25 +324,35 @@
   let activeMarkdownKey = $derived(activeTab?.kind === 'markdown' ? activeTab.key : null)
   let activeMarkdownPath = $derived(activeTab?.kind === 'markdown' ? activeTab.path : null)
   let activeOutline = $derived(activeMarkdownKey ? tabOutlines[activeMarkdownKey] : undefined)
-  let showRightPanel = $derived(activeTab?.kind === 'markdown' && outlineOpen)
   let filesWidth = $state(DEFAULT_FILES_WIDTH)
   let contentsWidth = $state(DEFAULT_CONTENTS_WIDTH)
   let layoutWidth = $state(0)
   let effectiveMinimumEditorWidth = $derived(splitOpen ? MINIMUM_SPLIT_EDITOR_WIDTH : MINIMUM_EDITOR_WIDTH)
+  let revealPanel = $state<{ side: 'left' | 'right'; width: number }>()
+  let panels = $derived(visiblePanels(layoutWidth, effectiveMinimumEditorWidth, filePanelOpen,
+    activeTab?.kind === 'markdown' && outlineOpen, revealPanel?.width === layoutWidth ? revealPanel.side : undefined))
+  let showRightPanel = $derived(panels.contents)
+  let showFiles = $derived(panels.files)
+  $effect(() => {
+    if (revealPanel && revealPanel.width !== layoutWidth) revealPanel = undefined
+  })
   let layoutChromeOverhead = $derived(
     ACTIVITY_WIDTH
     + LAYOUT_HORIZONTAL_PADDING
-    + (1 + (filePanelOpen ? 1 : 0) + (showRightPanel ? 1 : 0)) * LAYOUT_CHROME_GAP,
+    + (1 + (showFiles ? 1 : 0) + (showRightPanel ? 1 : 0)) * LAYOUT_CHROME_GAP,
   )
+  let reservedEditorWidth = $derived(revealPanel
+    ? Math.min(effectiveMinimumEditorWidth, Math.max(0, layoutWidth - layoutChromeOverhead - MINIMUM_FILES_WIDTH))
+    : effectiveMinimumEditorWidth)
   // Preserve the chosen widths while the available space temporarily constrains the panels.
   let panelWidths = $derived(computePanelWidths({
     layoutWidth,
-    filePanelOpen,
+    filePanelOpen: showFiles,
     showRightPanel,
     filesWidth,
     contentsWidth,
     overhead: layoutChromeOverhead,
-    minEditorWidth: effectiveMinimumEditorWidth,
+    minEditorWidth: reservedEditorWidth,
   }))
 
   function resizePanel(side: 'left' | 'right', width: number) {
@@ -349,7 +361,7 @@
       width,
       layoutWidth,
       overhead: layoutChromeOverhead,
-      minEditorWidth: effectiveMinimumEditorWidth,
+      minEditorWidth: reservedEditorWidth,
       currentWidths: panelWidths,
     })
     if (side === 'left') filesWidth = next
@@ -370,8 +382,20 @@
   })
   let watcherError = $state<string | null>(null)
   $effect(() => {
-    document.documentElement.dataset.theme = wsSettings.appearance.theme
+    const { theme, custom_themes } = wsSettings.appearance
+    const custom = custom_themes[theme]
+    document.documentElement.dataset.theme = custom?.base ?? theme
+    for (const token of themeTokens) {
+      document.documentElement.style.setProperty(`--${token}`, custom?.colors[token] ?? '')
+    }
     setFileIconColors(document.documentElement)
+  })
+  $effect(() => {
+    const font = appSettings.interfaceFont
+    const style = document.documentElement.style
+    style.setProperty('--font-ui', toCssFontStack('ui', font.family))
+    style.setProperty('--font-size-ui', `${font.size}px`)
+    style.setProperty('--font-weight-ui', String(font.weight))
   })
   $effect(() => {
     wsSettings.applyAppearanceStyles(document.documentElement)
@@ -741,7 +765,8 @@
   }
 
   function toggleOutlinePanel() {
-    outlineOpen = !outlineOpen
+    outlineOpen = !showRightPanel
+    revealPanel = outlineOpen ? { side: 'right', width: layoutWidth } : undefined
   }
 
   function jumpToHeading(id: string) {
@@ -1548,7 +1573,8 @@
     })
   }
   function toggleFilePanel() {
-    filePanelOpen = !filePanelOpen
+    filePanelOpen = !showFiles
+    revealPanel = filePanelOpen ? { side: 'left', width: layoutWidth } : undefined
   }
   function closeOpenPopups() {
     viewMenuOpen = false
@@ -2195,8 +2221,8 @@
 
 <main class="app-shell">
   <TopBar
-    {filePanelOpen}
-    {outlineOpen}
+    filePanelOpen={showFiles}
+    outlineOpen={showRightPanel}
     {activeDocumentKind}
     {activeViewSettings}
     bind:viewMenuOpen
@@ -2240,9 +2266,9 @@
     {/snippet}
   </TopBar>
 
-  <div class="workspace-layout" class:files-hidden={!filePanelOpen} class:outline-open={showRightPanel} bind:clientWidth={layoutWidth} style:--files-width={`${panelWidths.files}px`} style:--contents-width={`${panelWidths.contents}px`} inert={modalOpen}>
+  <div class="workspace-layout" class:files-hidden={!showFiles} class:outline-open={showRightPanel} bind:clientWidth={layoutWidth} style:--files-width={`${panelWidths.files}px`} style:--contents-width={`${panelWidths.contents}px`} inert={modalOpen}>
     <nav class="activity-bar" aria-label="Application tools">
-      <button class="activity-button" class:active={filePanelOpen} onclick={() => filePanelOpen = true} aria-label="Files" aria-pressed={filePanelOpen} title="Files"><Icon name="folder" /></button>
+      <button class="activity-button" class:active={showFiles} onclick={() => { if (!showFiles) toggleFilePanel() }} aria-label="Files" aria-pressed={showFiles} title="Files"><Icon name="folder" /></button>
       <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title={appSettings.effectiveShortcuts.search ? `Search (${formatShortcutDisplay(appSettings.effectiveShortcuts.search)})` : 'Search'}><Icon name="search" size={18} /></button>
       <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
       <div class="activity-spacer"></div>
@@ -2259,7 +2285,7 @@
     </nav>
 
     <FileTreePanel
-      open={filePanelOpen}
+      open={showFiles}
       width={panelWidths.files}
       {workspaceId}
       {loadingWorkspace}
@@ -2588,6 +2614,9 @@
           highlightColors={appSettings.highlightColors}
           highlightColorsSaving={appSettings.highlightColorsSaving}
           highlightColorsMessage={appSettings.highlightColorsMessage}
+          interfaceFont={appSettings.interfaceFont}
+          interfaceFontSaving={appSettings.interfaceFontSaving}
+          onSetInterfaceFont={patch => appSettings.setInterfaceFont(patch)}
           tabSizeSaving={appSettings.tabSizeSaving}
           tabSizeMessage={appSettings.tabSizeMessage}
           debugEnabled={appSettings.debugEnabled}

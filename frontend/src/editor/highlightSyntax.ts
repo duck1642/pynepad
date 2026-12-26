@@ -1,13 +1,12 @@
 import type { MarkdownConfig } from '@lezer/markdown'
 import type { MarkedExtension, Token } from 'marked'
 
-export type HighlightColor = { id: string; hex: string }
+export type HighlightColor = { id: string; hex: string; archived?: boolean; is_default?: boolean }
 
 export const DEFAULT_HIGHLIGHT_COLORS: HighlightColor[] = [
-  { id: 'default', hex: '#e2c968' },
   { id: 'red', hex: '#e78981' },
   { id: 'orange', hex: '#e5aa75' },
-  { id: 'yellow', hex: '#dfc761' },
+  { id: 'yellow', hex: '#e2c968', is_default: true },
   { id: 'green', hex: '#a3cd8a' },
   { id: 'blue', hex: '#89bce5' },
   { id: 'purple', hex: '#c49cdb' },
@@ -24,6 +23,7 @@ export function buildHighlightColorMap(colors: HighlightColor[]): Map<string, st
     const hex = item.hex.trim().toLowerCase()
     if (id && HEX_COLOR_RE.test(hex) && !map.has(id)) {
       map.set(id, hex)
+      if (item.is_default) map.set('default', hex)
     }
   }
   return map
@@ -33,7 +33,7 @@ export function parseHighlightBody(
   body: string,
   colorMap: Map<string, string>,
 ): { colorId: string; hex: string; prefixLength: number; text: string } | null {
-  const defaultHex = colorMap.get('default') ?? DEFAULT_HIGHLIGHT_COLORS[0].hex
+  const defaultHex = colorMap.get('default') ?? '#e2c968'
   const named = HIGHLIGHT_NAME_PREFIX_RE.exec(body)
   if (named) {
     const candidateId = named[1].toLowerCase()
@@ -131,7 +131,7 @@ export function createHighlightMarked(getColors: () => HighlightColor[]): Marked
         }
       },
       renderer(token) {
-        const hex = typeof token.hex === 'string' && HEX_COLOR_RE.test(token.hex) ? token.hex : DEFAULT_HIGHLIGHT_COLORS[0].hex
+        const hex = typeof token.hex === 'string' && HEX_COLOR_RE.test(token.hex) ? token.hex : '#e2c968'
         const colorAttr = typeof token.colorId === 'string' && token.colorId !== 'default' ? ` data-highlight="${token.colorId}"` : ''
         return `<mark class="note-highlight"${colorAttr} style="--hl-color: ${hex}">${this.parser.parseInline(token.tokens as Token[])}</mark>`
       },

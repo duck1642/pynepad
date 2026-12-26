@@ -30,16 +30,22 @@ export function selectionToolbarExtension(
     private timer: ReturnType<typeof setTimeout> | undefined
     private dismissed = false
     private selecting = false
+    private mouseSelection = false
+    private reposition?: () => void
     private outside = (event: PointerEvent) => {
       if (this.toolbar && !this.toolbar.contains(event.target as Node)) this.hide()
     }
-    private closeOnScroll = () => this.hide()
+    private closeOnScroll = (event: Event) => {
+      if (event.target instanceof Node && this.toolbar?.contains(event.target)) return
+      this.hide()
+    }
     private releaseSelection = () => {
       if (!this.selecting) return
       this.selecting = false
       if (options().mode === 'auto' && this.view.hasFocus) this.schedule()
     }
     private editorKeyDown = (event: KeyboardEvent) => {
+      this.mouseSelection = false
       if (event.key === 'Escape' && this.handleEscape()) {
         event.preventDefault()
         event.stopPropagation()
@@ -97,11 +103,13 @@ export function selectionToolbarExtension(
       this.toolbar = null
       this.colorsPopover = null
       this.highlightButton = null
+      this.reposition = undefined
     }
     private handleEscape(): boolean {
       if (this.colorsPopover && !this.colorsPopover.hidden) {
         this.colorsPopover.hidden = true
         this.highlightButton?.setAttribute('aria-expanded', 'false')
+        this.reposition?.()
         return true
       }
       if (this.toolbar) {
@@ -258,9 +266,18 @@ export function selectionToolbarExtension(
       colors.hidden = true
       this.colorsPopover = colors
 
+      const quick = document.createElement('button')
+      quick.type = 'button'
+      quick.className = 'quick-highlight'
+      quick.title = 'Default highlight'
+      quick.setAttribute('aria-label', quick.title)
+      quick.innerHTML = svgIcon('palette')
+      quick.style.setProperty('--quick-color', colorMap.get('default') ?? '#e2c968')
+      quick.addEventListener('click', () => applyHighlight('default'))
+
       const highlight = document.createElement('button')
       highlight.type = 'button'
-      highlight.innerHTML = `${svgIcon('palette')}${svgIcon('chevron-down', 'selection-toolbar-chevron')}`
+      highlight.innerHTML = svgIcon('chevron-down', 'selection-toolbar-chevron')
       highlight.title = 'Highlight color'
       highlight.setAttribute('aria-label', 'Highlight color')
       highlight.setAttribute('aria-expanded', 'false')
@@ -268,41 +285,19 @@ export function selectionToolbarExtension(
       highlight.addEventListener('click', () => {
         colors.hidden = !colors.hidden
         highlight.setAttribute('aria-expanded', String(!colors.hidden))
-        if (!colors.hidden) {
-          colors.style.top = 'calc(100% + 5px)'; colors.style.bottom = 'auto'
-          colors.style.left = '0'; colors.style.right = 'auto'
-          const toolbarBox = toolbar.getBoundingClientRect()
-          let rect = colors.getBoundingClientRect()
-          if (rect.bottom > window.innerHeight - 4) {
-            colors.style.top = 'auto'; colors.style.bottom = 'calc(100% + 5px)'
-            rect = colors.getBoundingClientRect()
-            if (rect.top < 4) {
-              colors.style.bottom = 'auto'
-              colors.style.top = `${Math.max(4 - toolbarBox.top, window.innerHeight - 4 - rect.height - toolbarBox.top)}px`
-            }
-          }
-          if (rect.right > window.innerWidth - 4) {
-            colors.style.left = 'auto'; colors.style.right = '0'
-            rect = colors.getBoundingClientRect()
-            if (rect.left < 4) {
-              colors.style.right = 'auto'
-              colors.style.left = `${4 - toolbarBox.left}px`
-            }
-          } else if (rect.left < 4) {
-            colors.style.left = `${4 - toolbarBox.left}px`
-          }
-        }
+        this.reposition?.()
       })
-      toolbar.insertBefore(highlight, toolbar.children[3] ?? null)
+      toolbar.append(quick, highlight)
 
       const currentHighlight = resolveHighlightRange(this.view)
       const swatches = document.createElement('div')
       swatches.className = 'selection-highlight-swatches'
       for (const item of palette) {
+        if (item.archived) continue
         const button = document.createElement('button')
         button.type = 'button'
-        button.title = item.id === 'default' ? 'Default' : item.id
-        button.setAttribute('aria-label', `${item.id === 'default' ? 'Default' : item.id} highlight`)
+        button.title = item.id
+        button.setAttribute('aria-label', `${item.id} highlight`)
         button.style.backgroundColor = item.hex
         if (currentHighlight?.alreadyHighlighted && currentHighlight.colorId === item.id) {
           button.classList.add('is-active')
@@ -324,10 +319,17 @@ export function selectionToolbarExtension(
       toolbar.append(colors)
       document.body.append(toolbar)
       this.toolbar = toolbar
-      const box = toolbar.getBoundingClientRect()
-      toolbar.style.left = `${Math.max(4, Math.min(window.innerWidth - box.width - 4, (from.left + to.right - box.width) / 2))}px`
-      const top = from.top - box.height - 8
-      toolbar.style.top = `${Math.max(4, Math.min(window.innerHeight - box.height - 4, top >= 4 ? top : to.bottom + 8))}px`
+      const end = selection.head === selection.from ? from : to
+      const center = this.mouseSelection ? end.left : (from.left + to.right) / 2
+      this.reposition = () => {
+        const box = toolbar.getBoundingClientRect()
+        const above = from.top - box.height - 8
+        const below = to.bottom + 8
+        const top = above >= 4 || from.top > window.innerHeight - to.bottom ? above : below
+        toolbar.style.left = `${Math.max(4, Math.min(window.innerWidth - box.width - 4, center - box.width / 2))}px`
+        toolbar.style.top = `${Math.max(4, Math.min(window.innerHeight - box.height - 4, top))}px`
+      }
+      this.reposition()
     }
     destroy() {
       this.hide()
@@ -340,7 +342,7 @@ export function selectionToolbarExtension(
     onContextMenu(_event: MouseEvent) {
       return false
     }
-    onMouseDown() { this.selecting = true; this.hide(); return false }
+    onMouseDown() { this.mouseSelection = true; this.selecting = true; this.hide(); return false }
     onBlur(event: FocusEvent) {
       const next = event.relatedTarget as Node | null
       if (next && this.toolbar?.contains(next)) return false

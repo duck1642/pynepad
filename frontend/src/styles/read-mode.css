@@ -11,42 +11,34 @@
 .note-read td,
 .note-read th,
 .note-read pre code { cursor: text; }
-.note-read > :first-child { margin-top: 0; }
-.note-read h1,
-.note-read h2,
-.note-read h3,
-.note-read h4,
-.note-read h5,
-.note-read h6 {
-  font-family: var(--md-heading-font, inherit);
+.note-read :is(h1,h2,h3,h4,h5,h6),
+.note-content.live-preview .cm-lp-heading {
+  font-family: var(--md-heading-font, var(--font-body));
   font-style: var(--md-heading-style, normal);
-  font-weight: var(--md-heading-weight, 650);
   color: var(--ink);
-  line-height: 1.3;
 }
-.note-read h1 { margin: 0 0 0.7em; padding-bottom: 0.28em; border-bottom: 1px solid var(--border); font-size: 1.85em; font-weight: var(--md-heading-weight, 700); color: var(--md-h1-color, var(--ink)); }
-.note-read h2 { margin: 1.5em 0 0.55em; font-size: 1.38em; font-weight: var(--md-heading-weight, 700); color: var(--md-h2-color, var(--ink)); }
-.note-read h3 { margin: 1.25em 0 0.45em; font-size: 1.15em; color: var(--md-h3-color, var(--ink)); }
-.note-read h4 { margin: 1.1em 0 0.4em; color: var(--md-h4-color, var(--ink-muted)); font-size: 1.04em; }
-.note-read h5 { margin: 1em 0 0.35em; color: var(--md-h5-color, var(--ink-muted)); font-size: 0.92em; letter-spacing: 0.04em; text-transform: uppercase; }
-.note-read h6 { margin: 1em 0 0.35em; color: var(--md-h6-color, var(--ink-muted)); font-size: 0.88em; }
+.note-read h1,
+.note-content.live-preview .cm-lp-h1 { font-size: 1.75em; font-weight: var(--md-heading-weight, 700); color: var(--md-h1-color, var(--ink)); line-height: 1.375; }
+.note-read h2,
+.note-content.live-preview .cm-lp-h2 { font-size: 1.5em; font-weight: var(--md-heading-weight, 700); color: var(--md-h2-color, var(--ink)); line-height: 1.4; }
+.note-read h3,
+.note-content.live-preview .cm-lp-h3 { font-size: 1.25em; font-weight: var(--md-heading-weight, 650); color: var(--md-h3-color, var(--ink)); line-height: 1.45; }
+.note-read h4,
+.note-content.live-preview .cm-lp-h4 { font-size: 1.125em; font-weight: var(--md-heading-weight, 650); color: var(--md-h4-color, var(--ink-muted)); line-height: 1.5; }
+.note-read h5,
+.note-content.live-preview .cm-lp-h5 { font-size: 1em; font-weight: var(--md-heading-weight, 650); color: var(--md-h5-color, var(--ink-muted)); line-height: 1.5; }
+.note-read h6,
+.note-content.live-preview .cm-lp-h6 { font-size: 0.9375em; font-weight: var(--md-heading-weight, 650); color: var(--md-h6-color, var(--ink-faint)); line-height: 1.5; }
+.note-read :is(h1,h2,h3,h4,h5,h6) { margin: var(--font-size-body) 0; }
+.note-read > :first-child { margin-top: 0; }
 .note-read strong { color: var(--md-bold-color, inherit); }
 .note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; }
 .note-read em { color: var(--md-italic-color, inherit); }
 .note-read p { margin: 0 0 0.95em; }
 .note-read hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }
-.note-read a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.note-read a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .note-read a:hover { color: var(--accent); }
-.note-read blockquote {
-  margin: 1.2em 0;
-  padding: 0.55em 1.1em;
-  border-left: 3px solid var(--warn);
-  border-radius: 0 5px 5px 0;
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
-  color: var(--md-blockquote-color, var(--ink-muted));
-  font-weight: var(--md-blockquote-weight, inherit);
-  font-style: var(--md-blockquote-style, normal);
-}
+.note-read blockquote { margin: 1em 0; }
 .note-read blockquote > :last-child { margin-bottom: 0; }
 .note-read ul,
 .note-read ol { margin: 0 0 1em; padding-left: 1.55em; }
@@ -54,7 +46,8 @@
 .note-read li > ul,
 .note-read li > ol { margin: 0.25em 0 0; }
 .note-read li:has(> input[type='checkbox']) { list-style: none; margin-left: -1.35em; }
-.note-read li > input[type='checkbox'] { margin: 0 0.5em 0 0; accent-color: var(--accent); vertical-align: middle; }
+.note-read li input[type="checkbox"] { cursor: default; opacity: 1; }
+.note-read li:has(> p > input[type="checkbox"]) { list-style: none; margin-left: -1.35em; }
 .note-read ul li::marker,
 .note-read ol li::marker {
   color: var(--ink);
@@ -66,7 +59,7 @@
   border-left: 1px solid var(--guide);
   padding-left: 1.25em;
 }
-.note-read code { padding: 0.12em 0.36em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, inherit); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); }
+.note-read code { padding: 0.08em 0.34em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, var(--warn)); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); }
 .note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); line-height: 1.62; }
 .note-read pre code { padding: 0; border: 0; background: transparent; color: inherit; font-size: var(--font-size-mono, 14px); font-weight: var(--font-weight-mono, 400); }
 .note-read pre code .tok-keyword,
@@ -104,7 +97,7 @@
 .read-code-lang {
   color: var(--ink-muted);
   font-family: var(--font-ui) !important;
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   font-weight: 500;
 }
 .read-code-actions {
@@ -185,7 +178,7 @@
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-read .read-text-embed-title {
   min-width: 0;
@@ -208,7 +201,7 @@
 .note-read .read-text-embed-status {
   padding: 8px 12px;
   color: var(--ink-muted);
-  font-size: 0.82rem;
+  font-size: 0.9231rem;
 }
 .note-read .read-text-embed-code {
   max-height: 420px;
@@ -226,7 +219,7 @@
   padding: 6px 12px 9px;
   border-top: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-read .read-note-embed-placeholder { display: block; max-width: 100%; margin: 10px 0; }
 .note-read .read-note-embed {
@@ -246,7 +239,7 @@
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-read .read-note-embed-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-read .read-note-embed-open {
@@ -263,7 +256,7 @@
 .note-read .read-note-embed-status {
   padding: 8px 12px;
   color: var(--ink-muted);
-  font-size: 0.82rem;
+  font-size: 0.9231rem;
 }
 .note-read .read-note-embed-body {
   max-height: 520px;
@@ -283,7 +276,7 @@
   padding: 6px 12px 9px;
   border-top: 1px solid var(--border);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.9231rem;
 }
 .note-read img { max-width: 100%; height: auto; border-radius: 4px; }
 
@@ -310,7 +303,7 @@
   background: transparent;
   color: var(--ink-faint);
   font-family: var(--font-ui);
-  font-size: 0.875rem;
+  font-size: 1rem;
   line-height: 1.3;
   user-select: none;
 }
@@ -371,7 +364,7 @@
   font: inherit;
   text-align: left;
   text-decoration: underline;
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;
   cursor: pointer;
@@ -389,7 +382,7 @@
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 78%, var(--ink));
   font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 600;
 }
 .read-fm-invalid {

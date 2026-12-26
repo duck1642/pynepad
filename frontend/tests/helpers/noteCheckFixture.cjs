@@ -11,6 +11,9 @@ async function withNoteCheckPage(fn, options = {}) {
         body: Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex'),
       });
     });
+    if (options.customThemes) {
+      await page.addInitScript(themes => { window.testThemes = themes }, options.customThemes)
+    }
     if (options.selectionToolbar) {
       await page.addInitScript(() => { window.testSelectionToolbar = true; });
     }
@@ -50,7 +53,7 @@ async function withNoteCheckPage(fn, options = {}) {
       window.requestClose = () => state.dispatchEvent(new CustomEvent('change', { detail: { key: 'close_request' } }));
       window.didClose = false;
       window.openNoteRegistrations = [];
-      window.appearance = { theme: 'warm-charcoal', surface_mode: 'framed', page_width: '74ch', fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] }, font_sizes: { ui: 14, body: 16, monospace: 14 }, theme_overrides: {}, custom_themes: {}, file_icons: { set: 'minimal', extensions: { '.exe': 'code' } } };
+      window.appearance = { theme: 'warm-charcoal', surface_mode: 'framed', page_width: '74ch', fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] }, font_sizes: { ui: 14, body: 16, monospace: 14 }, theme_overrides: {}, custom_themes: window.testThemes ?? {}, file_icons: { set: 'minimal', extensions: { '.exe': 'code' } } };
       let holdAppearance = false; let releaseAppearance; let failNextAppearance = false;
       window.holdAppearanceSave = () => { holdAppearance = true; };
       window.releaseAppearanceSave = () => { holdAppearance = false; releaseAppearance?.(); releaseAppearance = undefined; };

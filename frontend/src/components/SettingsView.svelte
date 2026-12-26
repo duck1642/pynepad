@@ -1,5 +1,8 @@
 <script lang="ts">
+  import type { HighlightColor } from '../editor/highlightSyntax'
   import { untrack } from 'svelte'
+  import SettingsList from './SettingsList.svelte'
+  import type { InterfaceFont } from '../sharedTypes'
   import Icon from './Icon.svelte'
   import PreviousRecovery from './PreviousRecovery.svelte'
   import PopupMenu from './PopupMenu.svelte'
@@ -52,6 +55,7 @@
     appearanceSaving,
     editorPreferences,
     editorPreferencesLoaded,
+    interfaceFont, interfaceFontSaving, onSetInterfaceFont,
     tabSize = 4,
     selectionToolbar = { mode: 'off', delay: 500 },
     selectionToolbarSaving = false,
@@ -129,11 +133,14 @@
     appearanceSaving: boolean
     editorPreferences: EditorPreferences
     editorPreferencesLoaded: boolean
+    interfaceFont: InterfaceFont
+    interfaceFontSaving: boolean
+    onSetInterfaceFont: (patch: Partial<InterfaceFont>) => Promise<void>
     tabSize?: number
     selectionToolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
     selectionToolbarSaving?: boolean
     selectionToolbarMessage?: string
-    highlightColors?: Array<{ id: string; hex: string }>
+    highlightColors?: HighlightColor[]
     highlightColorsSaving?: boolean
     highlightColorsMessage?: string
     tabSizeSaving?: boolean
@@ -181,7 +188,7 @@
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
     onSetTabSize?: (size: number) => void | Promise<void>
     onSetSelectionToolbar?: (value: { mode: 'off' | 'auto' | 'context'; delay: number }) => void | Promise<void>
-    onSetHighlightColors?: (colors: Array<{ id: string; hex: string }>) => void | Promise<void>
+    onSetHighlightColors?: (colors: HighlightColor[]) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
     onSaveAttachmentFolder?: (folder?: string) => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
@@ -196,12 +203,16 @@
     onSetPalettePrefixes?: (prefixes: Record<string, string>) => void | Promise<void>
   } = $props()
 
-  const themeOptions: { value: ThemeId; label: string }[] = [
+  const builtInThemes: { value: ThemeId; label: string }[] = [
     { value: 'warm-charcoal', label: 'Warm Charcoal' },
     { value: 'warm-paper', label: 'Warm Paper' },
     { value: 'sage-dark', label: 'Sage Dark' },
     { value: 'sage-light', label: 'Sage Light' },
   ]
+  let themeOptions = $derived([
+    ...builtInThemes,
+    ...Object.keys(appearance.custom_themes).map(value => ({ value, label: value })),
+  ])
   type FontPreset = { id: string; label: string; stack: string[]; matches?: string[] }
   const uiFontPresets: FontPreset[] = [
     { id: 'system', label: 'System UI', stack: ['Segoe UI', 'system-ui', '-apple-system', 'sans-serif'], matches: ['system-ui', 'Segoe UI'] },
@@ -254,7 +265,12 @@
     { id: 'table_border', label: 'Table grid', role: '| Grid & outer border |' },
   ]
 
-  function defaultThemeHex(theme: ThemeId, role: MarkdownColorRole): string {
+  function defaultThemeHex(id: string, role: MarkdownColorRole): string {
+    const custom = appearance.custom_themes[id]
+    const theme = custom?.base ?? id
+    const token = role === 'inline_code' ? 'warn' : role === 'table_border' ? 'bg-chip'
+      : ['h4', 'h5', 'blockquote'].includes(role) ? 'ink-muted' : role === 'h6' ? 'ink-faint' : 'ink'
+    if (custom?.colors[token]) return custom.colors[token]
     if (theme === 'warm-paper' || theme === 'sage-light') {
       if (role === 'h4' || role === 'h5' || role === 'blockquote') return theme === 'sage-light' ? '#62685f' : '#6d655a'
       if (role === 'h6') return theme === 'sage-light' ? '#898f86' : '#948b7e'
@@ -307,7 +323,7 @@
   function headingFontLabel(): string {
     return appearance.markdown.heading_font
       ? fontDisplayLabel(bodyFontPresets, appearance.markdown.heading_font)
-      : 'Theme default'
+      : 'Reading font'
   }
 
   function markdownWeightLabel(weight: number | null): string {
@@ -327,6 +343,7 @@
         heading_italic: false,
         blockquote_weight: null,
         blockquote_italic: false,
+        strike_completed: true,
         table_striped: false,
         frontmatter_font: 'ui',
       },
@@ -379,8 +396,7 @@
     templateDateFormatDraft = templateDateFormat
     templateTimeFormatDraft = templateTimeFormat
   })
-  let newExtension = $state('')
-  let themeMenuOpen = $state(false)
+  let interfaceDisabled = $derived(!editorPreferencesLoaded || interfaceFontSaving)
   let uiFontMenuOpen = $state(false)
   let bodyFontMenuOpen = $state(false)
   let monoFontMenuOpen = $state(false)
@@ -409,6 +425,7 @@
     || appearance.markdown.heading_italic
     || appearance.markdown.blockquote_weight !== null
     || appearance.markdown.blockquote_italic
+    || !appearance.markdown.strike_completed
     || appearance.markdown.table_striped
     || appearance.markdown.frontmatter_font !== 'ui',
   )
@@ -416,27 +433,14 @@
   let normalizedQuery = $derived(query.trim().toLowerCase())
   let searching = $derived(normalizedQuery.length > 0)
 
-  async function addBlockedExtension() {
-    if (!editorPreferencesLoaded || blockedSaving) return
-    const submitted = newExtension
-    const raw = submitted.split(/[\s,]+/).map((item) => item.trim().toLowerCase()).filter(Boolean)
-    if (!raw.length) return
-    const normalized = raw.map((token) => (token.startsWith('.') ? token : `.${token}`))
-    const saved = await onUpdateBlockedExtensions((current) => {
-      const existing = new Set(current.map((item) => item.toLowerCase()))
-      const additions = normalized.filter((item) => {
-        if (existing.has(item)) return false
-        existing.add(item)
-        return true
-      })
-      return additions.length ? [...current, ...additions] : current
+  function saveExtension(value: string, previous?: string) {
+    const tokens = value.toLowerCase().split(/[\s,]+/).filter(Boolean)
+    const extensions = tokens.map(token => token.startsWith('.') ? token : '.' + token)
+    if (!extensions.length) return Promise.resolve(false)
+    return onUpdateBlockedExtensions(current => {
+      const next = previous ? current.flatMap(item => item === previous ? extensions : [item]) : [...current, ...extensions]
+      return [...new Set(next)]
     })
-    if (saved && newExtension === submitted) newExtension = ''
-  }
-
-  async function removeBlockedExtension(target: string) {
-    if (!editorPreferencesLoaded || blockedSaving) return
-    await onUpdateBlockedExtensions((current) => current.filter((item) => item !== target))
   }
 
   function matches(...terms: string[]): boolean {
@@ -481,11 +485,12 @@
   let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showAttachmentFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
+  let showInterfaceGroup = $derived((searching || scope === 'application') && showUiFont)
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
   let showMonoFont = $derived(matches('editor font', 'code font', 'monospace', 'typography', 'font', 'size', 'weight', 'cascadia', 'jetbrains'))
-  let showTypographyGroup = $derived((searching || scope === 'workspace') && (showUiFont || showBodyFont || showMonoFont))
+  let showTypographyGroup = $derived((searching || scope === 'workspace') && (showBodyFont || showMonoFont))
 
-  let showMarkdownStyles = $derived(matches('markdown', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'table', 'grid', 'zebra', 'stripe', 'frontmatter', 'color', 'weight'))
+  let showMarkdownStyles = $derived(matches('markdown', 'strike through completed tasks', 'checkbox', 'heading', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bold', 'italic', 'inline code', 'blockquote', 'quote', 'table', 'grid', 'zebra', 'stripe', 'frontmatter', 'color', 'weight'))
   let showMarkdownStylesGroup = $derived((searching || scope === 'workspace') && showMarkdownStyles)
 
   let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch'))
@@ -499,7 +504,7 @@
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
   let showTabSize = $derived(matches('tab size', 'indent', 'spaces', 'tab', 'editor'))
   let showSelectionToolbar = $derived(matches('selection toolbar', 'formatting', 'highlight', 'editor'))
-  let showHighlightColors = $derived(matches('highlight colors', 'highlight', 'color', 'selection', 'editor'))
+  let showHighlightColors = $derived(matches('default highlight color', 'archive', 'restore', 'highlight colors', 'highlight', 'color', 'selection', 'editor'))
   let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showTabSize || showSelectionToolbar || showHighlightColors))
   let newHighlightName = $state('')
   let newHighlightHex = $state('#e08f6a')
@@ -512,6 +517,14 @@
     const hex = newHighlightHex.trim().toLowerCase()
     if (!/^[a-z0-9_-]{1,32}$/.test(id)) {
       highlightColorError = 'Use 1-32 lowercase letters, numbers, "-" or "_".'
+      return
+    }
+    if (id === 'default') {
+      highlightColorError = 'This name is reserved for plain highlights.'
+      return
+    }
+    if (archivedColors.some(c => c.id === id || c.hex === hex)) {
+      highlightColorError = 'This name or color is archived. Restore it below.'
       return
     }
     if (highlightColors.some((c) => c.id.toLowerCase() === id)) {
@@ -527,10 +540,18 @@
     void onSetHighlightColors?.([...highlightColors, { id, hex }])
   }
 
-  function removeHighlightColor(id: string) {
-    if (id === 'default') return
+  let archivedColors = $derived(highlightColors.filter(c => c.archived))
+  let activeColors = $derived(highlightColors.filter(c => !c.archived))
+  let defaultColor = $derived(activeColors.find(c => c.is_default))
+
+  function archiveColor(id: string, archived: boolean) {
     highlightColorError = ''
-    void onSetHighlightColors?.(highlightColors.filter((c) => c.id !== id))
+    void onSetHighlightColors?.(highlightColors.map(c => c.id === id && !c.is_default ? { ...c, archived } : c))
+  }
+
+  function setDefaultColor(id: string) {
+    highlightColorError = ''
+    void onSetHighlightColors?.(highlightColors.map(c => ({ ...c, is_default: c.id === id })))
   }
 
   let recordingShortcutId = $state<ShortcutActionId | null>(null)
@@ -680,7 +701,7 @@
     void onSetPalettePrefixes?.({})
   }
 
-  let showBlocked = $derived(matches('blocked extensions', 'file access', 'extensions', 'exe', 'bat'))
+  let showBlocked = $derived(matches('blocked file types', 'blocked extensions', 'file access', 'extensions', 'exe', 'bat'))
   let showFileAccessGroup = $derived((searching || scope === 'application') && showBlocked)
 
   let showConnection = $derived(matches('connection', 'backend', 'ping', 'status', 'debug', 'developer tools'))
@@ -688,23 +709,24 @@
   let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder', 'previous location', 'recover', 'draft', 'local history'))
 
   let hasAnyMatch = $derived(
-    showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
+    showInterfaceGroup || showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
 
   type TocEntry = { id: string; label: string; scope: Scope; count: number; visible: boolean; level: 0 | 1 }
   let tocEntries = $derived.by<TocEntry[]>(() => {
     const entries: TocEntry[] = [
       { id: 'appearance', label: 'Appearance', scope: 'workspace', count: showTheme ? 1 : 0, visible: showAppearanceGroup, level: 0 },
-      { id: 'typography', label: 'Typography', scope: 'workspace', count: (showUiFont ? 1 : 0) + (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
-      { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 5 : 0, visible: showMarkdownStylesGroup, level: 1 },
+      { id: 'typography', label: 'Typography', scope: 'workspace', count: (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
+      { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 6 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
       { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showAttachmentFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
+      { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },
-      { id: 'file-access', label: 'File access', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
+      { id: 'file-access', label: 'Blocked file types', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
       { id: 'connection', label: 'Connection', scope: 'application', count: showConnection ? 2 : 0, visible: showConnectionGroup, level: 0 },
     ]
     return entries.filter((entry) => entry.visible)
@@ -714,9 +736,9 @@
 
   let modTheme = $derived(appearance.theme !== 'warm-charcoal')
   let modUiFont = $derived(
-    activeFontPreset(uiFontPresets, appearance.fonts.ui)?.id !== 'system'
-    || appearance.font_weights.ui !== 400
-    || appearance.font_sizes.ui !== 14,
+    activeFontPreset(uiFontPresets, interfaceFont.family)?.id !== 'system'
+    || interfaceFont.weight !== 400
+    || interfaceFont.size !== 13,
   )
   let modBodyFont = $derived(
     activeFontPreset(bodyFontPresets, appearance.fonts.body)?.id !== 'palatino'
@@ -754,7 +776,7 @@
   function switchScope(next: Scope) {
     scope = next
     query = ''
-    activeGroupId = next === 'workspace' ? 'appearance' : 'workspaces'
+    activeGroupId = next === 'workspace' ? 'appearance' : 'interface'
     if (scrollEl) scrollEl.scrollTop = 0
   }
 
@@ -791,7 +813,7 @@
   })
 </script>
 
-<section class="settings-tab" class:inactive={!active} aria-label="Settings" aria-hidden={!active} inert={!active}>
+<section class="settings-tab" class:searching class:inactive={!active} aria-label="Settings" aria-hidden={!active} inert={!active}>
   <header class="settings-header">
     <div class="settings-search-wrap">
       <span class="settings-search-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
@@ -870,22 +892,12 @@
                     <span class="setting-desc">Color palette used across panels and editor.</span>
                   </div>
                   <div class="setting-control">
-                    <details class="setting-select" bind:open={themeMenuOpen}>
-                      <summary aria-label="Theme" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
-                        <span>{currentThemeLabel}</span>
-                        <Icon name="chevron-down" size={14} />
-                      </summary>
-                      <PopupMenu class="setting-select-menu" label="Theme">
-                        {#each themeOptions as option (option.value)}
-                          <button
-                            class="popup-menu-item"
-                            aria-pressed={appearance.theme === option.value}
-                            disabled={appearanceDisabled}
-                            onclick={() => { themeMenuOpen = false; void onSetAppearance({ theme: option.value }) }}
-                          >{option.label}{#if appearance.theme === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-                        {/each}
-                      </PopupMenu>
-                    </details>
+                    <select aria-label="Theme" disabled={appearanceDisabled} value={appearance.theme}
+                      onchange={event => void onSetAppearance({ theme: event.currentTarget.value })}>
+                      {#each themeOptions as option (option.value)}
+                        <option value={option.value}>{option.label}</option>
+                      {/each}
+                    </select>
                   </div>
                 </div>
               {/if}
@@ -900,53 +912,11 @@
               {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
             </div>
             <div class="settings-group-items">
-              {#if showUiFont}
-                <div class="setting-row" class:is-modified={modUiFont}>
-                  <div class="setting-info">
-                    <div class="setting-title"><span class="setting-cat">Typography:</span><span class="setting-label">Interface font</span></div>
-                    <span class="setting-desc">Font family, weight, and size for menus, sidebars, and controls.</span>
-                  </div>
-                  <div class="setting-control setting-control-wrap">
-                  <details class="setting-select" bind:open={uiFontMenuOpen}>
-                    <summary aria-label="Interface font" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
-                      <span>{fontDisplayLabel(uiFontPresets, appearance.fonts.ui)}</span>
-                      <Icon name="chevron-down" size={14} />
-                    </summary>
-                    <PopupMenu class="setting-select-menu" label="Interface font">
-                      {#each uiFontPresets as preset (preset.id)}
-                        {@const selected = activeFontPreset(uiFontPresets, appearance.fonts.ui)?.id === preset.id}
-                        <button class="popup-menu-item" aria-pressed={selected} disabled={appearanceDisabled} onclick={() => { uiFontMenuOpen = false; updateFont('ui', preset.stack) }}>
-                          {preset.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
-                        </button>
-                      {/each}
-                    </PopupMenu>
-                  </details>
-                  <details class="setting-select setting-select-compact" bind:open={uiWeightMenuOpen}>
-                    <summary aria-label="Interface font weight" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
-                      <span>{weightLabel(appearance.font_weights.ui)}</span>
-                      <Icon name="chevron-down" size={14} />
-                    </summary>
-                    <PopupMenu class="setting-select-menu" label="Interface font weight">
-                      {#each fontWeightOptions as option (option.value)}
-                        <button class="popup-menu-item" aria-pressed={appearance.font_weights.ui === option.value} disabled={appearanceDisabled} onclick={() => { uiWeightMenuOpen = false; updateFontWeight('ui', option.value) }}>
-                          {option.label}{#if appearance.font_weights.ui === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
-                        </button>
-                      {/each}
-                    </PopupMenu>
-                  </details>
-                  <div class="font-size-stepper" role="group" aria-label="Interface font size">
-                    <button type="button" aria-label="Decrease interface font size" disabled={appearanceDisabled || appearance.font_sizes.ui <= 11} onclick={() => stepFontSize('ui', -1, 11, 18)}>−</button>
-                    <span>{appearance.font_sizes.ui}px</span>
-                    <button type="button" aria-label="Increase interface font size" disabled={appearanceDisabled || appearance.font_sizes.ui >= 18} onclick={() => stepFontSize('ui', 1, 11, 18)}>+</button>
-                  </div>
-                </div>
-              </div>
-            {/if}
             {#if showBodyFont}
               <div class="setting-row" class:is-modified={modBodyFont}>
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Typography:</span><span class="setting-label">Reading font</span></div>
-                  <span class="setting-desc">Font family, weight, and size for notes in Read mode.</span>
+                  <span class="setting-desc">Font family, weight, and size for notes in Live Preview and Read mode.</span>
                 </div>
                 <div class="setting-control setting-control-wrap">
                   <details class="setting-select" bind:open={bodyFontMenuOpen}>
@@ -1037,6 +1007,23 @@
             {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
           </div>
           <div class="settings-group-items">
+              {#if !searching}
+                <details class="markdown-preview" open>
+                  <summary><Icon name="chevron-down" size={14} />Preview</summary>
+                  <div class="markdown-sample note-read" role="group" aria-label="Markdown preview">
+                    <div>
+                      {#each [1,2,3,4,5,6] as level}
+                        <svelte:element this={`h${level}`}>Heading {level}</svelte:element>
+                      {/each}
+                    </div>
+                    <div>
+                      <p>Read the <span class="sample-link">field notes</span> before <mark class="note-highlight" style:--hl-color={defaultColor?.hex}>sunset</mark>. Save as <code>notes.md</code>.</p>
+                      <blockquote>Return to the river in spring.</blockquote>
+                      <ul><li><input type="checkbox" checked disabled /> <span class="task-done">Prepare the map</span></li><li><input type="checkbox" disabled /> Pack the camera</li></ul>
+                    </div>
+                  </div>
+                </details>
+              {/if}
               <div class="setting-row" class:is-modified={modHeadings}>
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Headings (H1–H6)</span></div>
@@ -1055,7 +1042,7 @@
                         disabled={appearanceDisabled}
                         onclick={() => { headingFontMenuOpen = false; updateMarkdown({ heading_font: null }) }}
                       >
-                        Theme default{#if appearance.markdown.heading_font === null}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                        Reading font{#if appearance.markdown.heading_font === null}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
                       </button>
                       {#each bodyFontPresets as preset (preset.id)}
                         {@const selected = appearance.markdown.heading_font !== null && activeFontPreset(bodyFontPresets, appearance.markdown.heading_font)?.id === preset.id}
@@ -1116,6 +1103,10 @@
                 </div>
               </div>
 
+              <div class="setting-row" class:is-modified={!appearance.markdown.strike_completed}>
+                <label class="setting-label"><input type="checkbox" checked={appearance.markdown.strike_completed} disabled={appearanceDisabled}
+                  onchange={(event) => updateMarkdown({ strike_completed: event.currentTarget.checked })} /> Strike through completed tasks</label>
+              </div>
               <div class="setting-row" class:is-modified={modBlockquotes}>
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Blockquotes</span></div>
@@ -1504,23 +1495,10 @@
           <div class="settings-group-items">
             <div class="setting-row setting-row-stack">
               <div class="setting-info">
-                <div class="setting-title"><span class="setting-cat">Exclusions:</span><label class="setting-label" for="settings-excluded-paths">Excluded folders and files</label></div>
                 <span class="setting-desc">Hide matching paths from the file tree and workspace search.</span>
               </div>
-              <div class="exclusion-input-row">
-                <input
-                  id="settings-excluded-paths"
-                  class="setting-input exclusion-input"
-                  type="text"
-                  placeholder="Add folder or pattern (e.g. archive/2024)"
-                  disabled
-                  title="Not available yet"
-                />
-                <button class="text-button" type="button" disabled title="Not available yet">Add pattern</button>
-              </div>
-              <div class="exclusion-list" aria-label="Excluded paths">
-                <div class="exclusion-empty">No excluded folders or files yet.</div>
-              </div>
+              <SettingsList items={[]} label="Excluded paths" addLabel="Add pattern"
+                inputId="settings-excluded-paths" placeholder="archive/2024" disabled />
             </div>
             <label class="setting-row setting-row-toggle setting-row-disabled">
               <div class="setting-info">
@@ -1535,6 +1513,56 @@
         </section>
       {/if}
 
+      {#if showInterfaceGroup}
+        <section class="settings-group" data-settings-group="interface">
+          <div class="settings-group-header">
+            <h2>Interface</h2>
+            {#if searching}<span class="settings-group-scope">Application</span>{/if}
+          </div>
+          <div class="settings-group-items">
+            <div class="setting-row" class:is-modified={modUiFont}>
+              <div class="setting-info">
+                <div class="setting-title"><span class="setting-cat">Interface:</span><span class="setting-label">Interface font</span></div>
+                <span class="setting-desc">Font family, weight, and size for menus, sidebars, and controls.</span>
+              </div>
+              <div class="setting-control setting-control-wrap">
+                <details class="setting-select" bind:open={uiFontMenuOpen}>
+                  <summary aria-label="Interface font" aria-disabled={interfaceDisabled} onclick={(event) => { if (interfaceDisabled) event.preventDefault() }}>
+                    <span>{fontDisplayLabel(uiFontPresets, interfaceFont.family)}</span>
+                    <Icon name="chevron-down" size={14} />
+                  </summary>
+                  <PopupMenu class="setting-select-menu" label="Interface font">
+                    {#each uiFontPresets as preset (preset.id)}
+                      {@const selected = activeFontPreset(uiFontPresets, interfaceFont.family)?.id === preset.id}
+                      <button class="popup-menu-item" aria-pressed={selected} disabled={interfaceDisabled} onclick={() => { uiFontMenuOpen = false; void onSetInterfaceFont({ family: [...preset.stack] }) }}>
+                        {preset.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                      </button>
+                    {/each}
+                  </PopupMenu>
+                </details>
+                <details class="setting-select setting-select-compact" bind:open={uiWeightMenuOpen}>
+                  <summary aria-label="Interface font weight" aria-disabled={interfaceDisabled} onclick={(event) => { if (interfaceDisabled) event.preventDefault() }}>
+                    <span>{weightLabel(interfaceFont.weight)}</span>
+                    <Icon name="chevron-down" size={14} />
+                  </summary>
+                  <PopupMenu class="setting-select-menu" label="Interface font weight">
+                    {#each fontWeightOptions as option (option.value)}
+                      <button class="popup-menu-item" aria-pressed={interfaceFont.weight === option.value} disabled={interfaceDisabled} onclick={() => { uiWeightMenuOpen = false; void onSetInterfaceFont({ weight: option.value }) }}>
+                        {option.label}{#if interfaceFont.weight === option.value}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                      </button>
+                    {/each}
+                  </PopupMenu>
+                </details>
+                <div class="font-size-stepper" role="group" aria-label="Interface font size">
+                  <button type="button" aria-label="Decrease interface font size" disabled={interfaceDisabled || interfaceFont.size <= 11} onclick={() => void onSetInterfaceFont({ size: interfaceFont.size - 1 })}>−</button>
+                  <span>{interfaceFont.size}px</span>
+                  <button type="button" aria-label="Increase interface font size" disabled={interfaceDisabled || interfaceFont.size >= 18} onclick={() => void onSetInterfaceFont({ size: interfaceFont.size + 1 })}>+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      {/if}
       {#if showWorkspaces}
         <section class="settings-group" data-settings-group="workspaces">
           <div class="settings-group-header">
@@ -1665,19 +1693,35 @@
               <div class="setting-row">
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Highlight colors</span></div>
-                  <span class="setting-desc">Plain <code>==text==</code> uses default. Named highlights use <code>==name:text==</code>. Duplicate names or colors are rejected.</span>
+                  <span class="setting-desc">Plain <code>==text==</code> follows the default color. Named highlights keep their color even when archived.</span>
                   {#if highlightColorError || highlightColorsMessage}<span role="alert" class="setting-feedback setting-feedback-error">{highlightColorError || highlightColorsMessage}</span>{/if}
+                  <label class="default-highlight">Default highlight color
+                    <select disabled={highlightColorsSaving} value={defaultColor?.id} onchange={event => setDefaultColor(event.currentTarget.value)}>
+                      {#each activeColors as color}<option value={color.id}>{color.id}</option>{/each}
+                    </select>
+                  </label>
                   <div class="setting-highlight-chips" aria-label="Configured highlight colors">
-                    {#each highlightColors as item (item.id)}
+                    {#each activeColors as item (item.id)}
                       <span class="setting-highlight-chip">
                         <span class="setting-highlight-dot" style:background-color={item.hex}></span>
                         <span>{item.id}</span>
-                        {#if item.id !== 'default'}
-                          <button type="button" aria-label={`Remove ${item.id} highlight color`} disabled={highlightColorsSaving} onclick={() => removeHighlightColor(item.id)}>×</button>
+                        {#if !item.is_default}
+                          <button type="button" aria-label={`Archive ${item.id} highlight color`} disabled={highlightColorsSaving} title="Archive color" onclick={() => archiveColor(item.id, true)}>×</button>
                         {/if}
                       </span>
                     {/each}
                   </div>
+                  {#if archivedColors.length}
+                    <details class="archived-colors">
+                      <summary>Archived colors ({archivedColors.length})</summary>
+                      {#each archivedColors as color (color.id)}
+                        <div><span class="setting-highlight-dot" style:background-color={color.hex}></span>
+                          {color.id} {color.hex}
+                          <button disabled={highlightColorsSaving} onclick={() => archiveColor(color.id, false)}>Restore</button>
+                        </div>
+                      {/each}
+                    </details>
+                  {/if}
                 </div>
                 <form class="setting-control setting-highlight-form" onsubmit={addHighlightColor}>
                   <input type="text" aria-label="Highlight color name" placeholder="name (e.g. urgent)" bind:value={newHighlightName} oninput={() => { highlightColorError = '' }} disabled={highlightColorsSaving} />
@@ -1850,47 +1894,18 @@
       {#if showFileAccessGroup}
         <section class="settings-group" data-settings-group="file-access">
           <div class="settings-group-header">
-            <h2>File access</h2>
+            <h2>Blocked file types</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
           <div class="settings-group-items">
             <div class="setting-row setting-row-stack">
               <div class="setting-info">
-                <div class="setting-title"><span class="setting-cat">File access:</span><label class="setting-label" for="settings-blocked-extensions">Blocked extensions</label></div>
                 <span class="setting-desc">Extensions listed here cannot be opened with external system apps. Plain UTF-8 text files can still be edited safely inside pynepad.</span>
               </div>
-              <form class="setting-control" onsubmit={(event) => { event.preventDefault(); void addBlockedExtension() }}>
-                <input
-                  id="settings-blocked-extensions"
-                  class="setting-input setting-ext-input"
-                  type="text"
-                  placeholder=".exe"
-                  disabled={!editorPreferencesLoaded}
-                  bind:value={newExtension}
-                />
-                <button class="text-button" type="submit" disabled={!editorPreferencesLoaded || blockedSaving || !newExtension.trim()}>Add</button>
-              </form>
-              {#if !editorPreferencesLoaded}
-                <p class="setting-desc">Loading blocked extensions...</p>
-              {:else if blockedList.length}
-                <div class="extension-chips" role="list" aria-label="Blocked extensions">
-                  {#each blockedList as ext (ext)}
-                    <span class="extension-chip" role="listitem">
-                      <span>{ext}</span>
-                      <button
-                        type="button"
-                        class="extension-chip-remove"
-                        aria-label={`Remove ${ext}`}
-                        title={`Remove ${ext}`}
-                        disabled={!editorPreferencesLoaded || blockedSaving}
-                        onclick={() => void removeBlockedExtension(ext)}
-                      ><Icon name="x" size={11} /></button>
-                    </span>
-                  {/each}
-                </div>
-              {:else}
-                <p class="setting-desc">No extensions are currently blocked.</p>
-              {/if}
+              {#if !editorPreferencesLoaded}<p class="setting-desc">Loading blocked extensions...</p>{/if}
+              <SettingsList items={blockedList} label="Blocked file types" addLabel="Add extension"
+                inputId="settings-blocked-extensions" placeholder=".exe" disabled={!editorPreferencesLoaded} busy={blockedSaving}
+                onSave={saveExtension} onRemove={target => onUpdateBlockedExtensions(current => current.filter(item => item !== target))} />
               {#if blockedMessage}<span role={blockedMessage.startsWith('Could not') ? 'alert' : 'status'} class="setting-feedback" class:setting-feedback-error={blockedMessage.startsWith('Could not')}>{blockedMessage}</span>{/if}
             </div>
           </div>

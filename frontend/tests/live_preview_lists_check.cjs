@@ -209,11 +209,13 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     assert.equal(await readWrapDoc(), originalWrapDoc, 'Undo restored list_wrap.md exactly');
 
     // Wrap OFF -> ON restores hanging indent cleanly without changing doc or dirty state
+    await page.locator('.compact-menu > summary').click();
     await page.locator('details.view-menu > summary').click();
     await page.getByRole('button', { name: 'Word wrap', exact: true }).click();
     await page.waitForTimeout(100);
     assert.equal(await wrapPanel.locator('.cm-content.cm-lineWrapping').count(), 0, 'Word wrap toggled OFF');
     assert.equal(await wrapPanel.locator('.cm-line[style*="--list-wrap-indent"]').count(), 0, 'No hanging indent when wrap OFF');
+    await page.locator('.compact-menu > summary').click();
     await page.locator('details.view-menu > summary').click();
     await page.getByRole('button', { name: 'Word wrap', exact: true }).click();
     await page.waitForTimeout(120);

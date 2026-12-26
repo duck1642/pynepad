@@ -1,9 +1,11 @@
+import type { HighlightColor } from '../editor/highlightSyntax'
 import type {
   AppearanceFonts,
   DocumentInfo,
   DocumentKind,
   EditorLocation,
   EditorPreferences,
+  InterfaceFont,
   EditorStatus,
   FlatOutlineHeading,
   IndexStatus,
@@ -112,6 +114,7 @@ export type DocumentEditorHandle = {
 
 export type WorkspaceAppearance = {
   theme: string
+  custom_themes?: Record<string, Record<string, unknown>>
   surface_mode: string
   page_width?: string
   fonts?: Partial<AppearanceFonts>
@@ -133,9 +136,10 @@ export type TreeApi = {
     blocked_extensions: string[]
     debug?: boolean
     zoom?: number
+    interface_font?: InterfaceFont
     tab_size?: number
     selection_toolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
-    highlight_colors?: Array<{ id: string; hex: string }>
+    highlight_colors?: HighlightColor[]
     shortcuts?: Record<string, string>
     palette_prefixes?: Record<string, string>
     editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean }
@@ -143,9 +147,10 @@ export type TreeApi = {
   set_debug: (enabled: boolean) => Promise<void>
   set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
   set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
+  set_interface_font?: (font: InterfaceFont) => Promise<void>
   set_tab_size?: (size: number) => Promise<number>
   set_selection_toolbar?: (mode: 'off' | 'auto' | 'context', delay: number) => Promise<{ mode: 'off' | 'auto' | 'context'; delay: number }>
-  set_highlight_colors?: (colors: Array<{ id: string; hex: string }>) => Promise<Array<{ id: string; hex: string }>>
+  set_highlight_colors?: (colors: HighlightColor[]) => Promise<HighlightColor[]>
   get_zoom?: () => Promise<number>
   set_zoom?: (percent: number) => Promise<number>
   zoom_in?: () => Promise<number>
@@ -344,6 +349,7 @@ export type {
   DocumentInfo,
   EditorLocation,
   EditorPreferences,
+  InterfaceFont,
   FlatOutlineHeading,
   IndexStatus,
   LinkResult,

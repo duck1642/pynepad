@@ -343,7 +343,7 @@ export class TableBlockWidget extends WidgetType {
 
     const bindCellEvents = (cell: HTMLElement, isHeader: boolean, rowIdx: number, colIdx: number) => {
       cell.contentEditable = 'true'
-      cell.spellcheck = true
+      cell.spellcheck = false
       const align = alignments[colIdx]
       if (align) cell.style.textAlign = align
 

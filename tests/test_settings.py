@@ -56,27 +56,70 @@ class SettingsTests(unittest.TestCase):
                         b.set_selection_toolbar(mode, delay)
                 self.assertEqual(load_settings(path)["selection_toolbar"], {"mode": "auto", "delay": 250})
 
+    def test_interface_font_is_global_and_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with patch.object(bridge_mod, "SETTINGS_PATH", path):
+                bridge = bridge_mod.Bridge(recovery_directory=Path(tmp))
+                font = {"family": ["Segoe UI"], "size": 15, "weight": 500}
+                bridge.set_interface_font(font)
+                for bad in ({"family": []}, {"size": 0}, {"weight": True}):
+                    with self.assertRaises(ValueError):
+                        bridge.set_interface_font({**font, **bad})
+                self.assertEqual(load_settings(path)["interface_font"], font)
+                legacy = load_settings(path)
+                del legacy["interface_font"]
+                path.write_text(json.dumps(legacy), encoding="utf-8")
+                self.assertEqual(load_settings(path)["interface_font"],
+                                 {"family": ["system-ui"], "size": 13, "weight": 400})
+
+    def test_legacy_highlight_palette_migration(self) -> None:
+        from backend.app.settings import validate_highlight_colors
+
+        legacy = [
+            {"id": "default", "hex": "#e2c968"},
+            {"id": "yellow", "hex": "#dfc761"},
+        ]
+        self.assertEqual(validate_highlight_colors(legacy), [
+            {"id": "yellow", "hex": "#e2c968", "is_default": True},
+        ])
+        legacy[1]["hex"] = "#ffeedd"
+        migrated = validate_highlight_colors(legacy)
+        self.assertEqual(migrated[1], legacy[1])
+        self.assertEqual(migrated[0]["hex"], "#e2c968")
+        self.assertTrue(migrated[0]["is_default"])
+        self.assertEqual(validate_highlight_colors(migrated), migrated)
+
     def test_highlight_colors_persist_and_reject_duplicates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             with patch.object(bridge_mod, "SETTINGS_PATH", path):
                 b = bridge_mod.Bridge(recovery_directory=Path(tmp))
                 valid = [
-                    {"id": "default", "hex": "#e2c968"},
+                    {"id": "yellow", "hex": "#e2c968", "is_default": True},
                     {"id": "urgent", "hex": "#e08f6a"},
                 ]
                 self.assertEqual(b.set_highlight_colors(valid), valid)
                 self.assertEqual(load_settings(path)["highlight_colors"], valid)
                 # Uppercase hex and padded id normalize on write and load
                 padded = [{"id": " DEFAULT ", "hex": "#E2C968"}, {"id": "a" * 32, "hex": "#ABCDEF"}]
-                expected_norm = [{"id": "default", "hex": "#e2c968"}, {"id": "a" * 32, "hex": "#abcdef"}]
+                expected_norm = [
+                    {"id": "yellow", "hex": "#e2c968", "is_default": True},
+                    {"id": "a" * 32, "hex": "#abcdef"},
+                ]
                 self.assertEqual(b.set_highlight_colors(padded), expected_norm)
                 raw = json.loads(path.read_text(encoding="utf-8"))
                 raw["highlight_colors"] = padded
                 path.write_text(json.dumps(raw), encoding="utf-8")
                 self.assertEqual(load_settings(path)["highlight_colors"], expected_norm)
+                archived = [valid[0], {**valid[1], "archived": True}]
+                self.assertEqual(b.set_highlight_colors(archived), archived)
+                self.assertEqual(load_settings(path)["highlight_colors"], archived)
                 b.set_highlight_colors(valid)
                 invalid_payloads: list[object] = [
+                    [{**valid[0], "archived": True}],
+                    [valid[0], {**valid[1], "is_default": True}],
+                    [valid[0], {**valid[1], "archived": 1}],
                     "red",
                     {"default": "#e2c968"},
                     [],

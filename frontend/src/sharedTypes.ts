@@ -36,12 +36,13 @@ export type MarkdownAppearance = {
   heading_italic: boolean
   blockquote_weight: number | null
   blockquote_italic: boolean
+  strike_completed: boolean
   table_striped: boolean
   frontmatter_font: FrontmatterFontRole
 }
 
 export type AppearancePatch = {
-  theme?: ThemeId
+  theme?: string
   surface_mode?: SurfaceMode
   page_width?: PageWidthPreset
   fonts?: AppearanceFonts
@@ -52,7 +53,8 @@ export type AppearancePatch = {
 }
 
 export type AppearanceView = {
-  theme: ThemeId
+  theme: string
+  custom_themes: Record<string, { base: ThemeId; colors: Record<string, string> }>
   surface_mode: SurfaceMode
   page_width: string
   fonts: AppearanceFonts
@@ -61,6 +63,8 @@ export type AppearanceView = {
   theme_overrides: ThemeOverrides
   markdown: MarkdownAppearance
 }
+
+export type InterfaceFont = { family: string[]; size: number; weight: number }
 
 export type EditorPreferences = {
   autosave: boolean

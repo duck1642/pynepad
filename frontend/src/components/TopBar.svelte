@@ -35,17 +35,18 @@
     onResetZoom?: () => void
     center?: Snippet
   } = $props()
+  let compactMenu = $state<HTMLDetailsElement>()
+  function toggleSetting(setting: keyof EditorViewSettings) {
+    onToggleEditorViewSetting(setting)
+    if (compactMenu) compactMenu.open = false
+  }
+  let barWidth = $state(0)
+  let menuWidth = $state(0)
+  // Reserve the centered search field, both margins and the panel toggles.
+  let compact = $derived(barWidth < 560 + 2 * (menuWidth + 64))
 </script>
 
-<header class="top-bar" aria-label="Application menu" {inert}>
-  <div class="top-bar-left menu-items" aria-label="Menus">
-    <button
-      class="menu-sidebar-toggle"
-      onclick={onToggleFilePanel}
-      aria-label="Toggle files panel"
-      aria-pressed={filePanelOpen}
-      title="Toggle files panel"
-    ><Icon name={filePanelOpen ? 'panel-left' : 'panel-left-closed'} /></button>
+{#snippet menus()}
     <button class="menu-item" disabled title="This menu is not available yet">File</button>
     <button class="menu-item" disabled title="This menu is not available yet">Edit</button>
     <details class="view-menu" bind:open={viewMenuOpen}>
@@ -55,13 +56,13 @@
           class="popup-menu-item"
           disabled={!activeViewSettings}
           aria-pressed={activeViewSettings?.lineNumbers ?? false}
-          onclick={() => onToggleEditorViewSetting('lineNumbers')}
+          onclick={() => toggleSetting('lineNumbers')}
         >Line numbers{#if activeViewSettings?.lineNumbers}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
         <button
           class="popup-menu-item"
           disabled={!activeViewSettings}
           aria-pressed={activeViewSettings?.wordWrap ?? false}
-          onclick={() => onToggleEditorViewSetting('wordWrap')}
+          onclick={() => toggleSetting('wordWrap')}
         >Word wrap{#if activeViewSettings?.wordWrap}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
         <div class="popup-menu-divider"></div>
         <button
@@ -83,6 +84,32 @@
     </details>
     <button class="menu-item" disabled title="This menu is not available yet">Navigate</button>
     <button class="menu-item" disabled title="This menu is not available yet">Help</button>
+{/snippet}
+
+<header bind:clientWidth={barWidth} class="top-bar" class:compact aria-label="Application menu" {inert}>
+  <div class="top-bar-left menu-items" aria-label="Menus">
+    <button
+      class="menu-sidebar-toggle"
+      onclick={onToggleFilePanel}
+      aria-label="Toggle files panel"
+      aria-pressed={filePanelOpen}
+      title="Toggle files panel"
+    ><Icon name={filePanelOpen ? 'panel-left' : 'panel-left-closed'} /></button>
+    <div class="menu-probe" aria-hidden="true" bind:offsetWidth={menuWidth}>
+      {#each ['File', 'Edit', 'View', 'Navigate', 'Help'] as label}<span class="menu-item">{label}</span>{/each}
+    </div>
+    {#if compact}
+      <details bind:this={compactMenu} class="compact-menu">
+        <summary class="menu-sidebar-toggle" aria-label="Main menu">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path stroke="currentColor" d="M2 4h14M2 9h14M2 14h14" /></svg>
+        </summary>
+        <PopupMenu label="Main menu" class="compact-menu-content">
+          {@render menus()}
+        </PopupMenu>
+      </details>
+    {:else}
+      {@render menus()}
+    {/if}
   </div>
   <div class="top-bar-center">
     {@render center?.()}

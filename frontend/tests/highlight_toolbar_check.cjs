@@ -64,7 +64,6 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     // Default highlight has no name prefix
     await editorFor('note.md').focus();
     await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
-    await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
     await page.locator('.selection-format-toolbar').getByRole('button', {name:'Default highlight'}).click();
     assert.equal(await editorFor('note.md').innerText(), '# ==Initial==');
     // Escape closes the color popover before dismissing the toolbar

@@ -15,11 +15,10 @@ ZOOM_DEFAULT = 100
 TAB_SIZE_MIN = 2
 TAB_SIZE_MAX = 8
 TAB_SIZE_DEFAULT = 4
-DEFAULT_HIGHLIGHT_COLORS: list[dict[str, str]] = [
-    {"id": "default", "hex": "#e2c968"},
+DEFAULT_HIGHLIGHT_COLORS: list[dict[str, object]] = [
     {"id": "red", "hex": "#e78981"},
     {"id": "orange", "hex": "#e5aa75"},
-    {"id": "yellow", "hex": "#dfc761"},
+    {"id": "yellow", "hex": "#e2c968", "is_default": True},
     {"id": "green", "hex": "#a3cd8a"},
     {"id": "blue", "hex": "#89bce5"},
     {"id": "purple", "hex": "#c49cdb"},
@@ -28,15 +27,19 @@ _HIGHLIGHT_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _HIGHLIGHT_HEX_RE = re.compile(r"^#[0-9a-f]{6}$")
 
 
-def validate_highlight_colors(colors: object) -> list[dict[str, str]]:
+def validate_highlight_colors(colors: object) -> list[dict[str, object]]:
     """Validate custom highlight colors and reject duplicate names or hex values."""
     if not isinstance(colors, list) or not colors:
         raise ValueError("highlight_colors must be a non-empty list")
-    normalized: list[dict[str, str]] = []
+    normalized: list[dict[str, object]] = []
     seen_ids: set[str] = set()
     seen_hex: set[str] = set()
     for item in colors:
-        if not isinstance(item, dict) or set(item) != {"id", "hex"}:
+        if (
+            not isinstance(item, dict)
+            or not {"id", "hex"} <= item.keys()
+            or item.keys() - {"id", "hex", "archived", "is_default"}
+        ):
             raise ValueError("Each highlight color must contain id and hex")
         raw_id = item["id"]
         raw_hex = item["hex"]
@@ -54,10 +57,37 @@ def validate_highlight_colors(colors: object) -> list[dict[str, str]]:
             raise ValueError(f"Duplicate highlight color value: {color_hex}")
         seen_ids.add(color_id)
         seen_hex.add(color_hex)
-        normalized.append({"id": color_id, "hex": color_hex})
-    if "default" not in seen_ids:
-        raise ValueError("highlight_colors must include the default color")
+        entry: dict[str, object] = {"id": color_id, "hex": color_hex}
+        for flag in ("archived", "is_default"):
+            if not isinstance(item.get(flag, False), bool):
+                raise ValueError(f"{flag} must be a boolean")
+            if item.get(flag):
+                entry[flag] = True
+        if entry.get("archived") and entry.get("is_default"):
+            raise ValueError("The default highlight cannot be archived")
+        normalized.append(entry)
+
+    # Migrate the old dedicated default swatch once. Preserve custom yellows.
+    legacy = next((c for c in normalized if c["id"] == "default"), None)
+    if legacy:
+        if any("is_default" in c or "archived" in c for c in normalized):
+            raise ValueError("default is reserved for legacy palettes")
+        yellow = next((c for c in normalized if c["id"] == "yellow"), None)
+        if yellow and yellow["hex"] == "#dfc761":
+            yellow.update(hex=legacy["hex"], is_default=True)
+            normalized.remove(legacy)
+        else:
+            name = "yellow"
+            suffix = 0
+            while name in seen_ids:
+                suffix += 1
+                name = f"yellow-{suffix}"
+            legacy.update(id=name, is_default=True)
+    if sum(1 for c in normalized if c.get("is_default")) != 1:
+        raise ValueError("Select exactly one default highlight color")
     return normalized
+
+
 DEFAULT_BLOCKED_EXTENSIONS = (
     ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".msc", ".msi", ".msp", ".scr", ".hta", ".cpl",
@@ -125,6 +155,10 @@ def validate_palette_prefixes(prefixes: object) -> None:
         seen[char] = mode
 
 
+def default_interface_font() -> dict[str, object]:
+    return {"family": ["system-ui"], "size": 13, "weight": 400}
+
+
 def default_settings() -> dict[str, object]:
     """Return a new set of default application settings."""
     return {
@@ -136,6 +170,7 @@ def default_settings() -> dict[str, object]:
         "shortcuts": {},
         "palette_prefixes": {},
         "zoom": ZOOM_DEFAULT,
+        "interface_font": default_interface_font(),
         "tab_size": TAB_SIZE_DEFAULT,
         "selection_toolbar": {"mode": "off", "delay": 500},
         "highlight_colors": [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS],
@@ -200,6 +235,18 @@ def validate_settings(settings: dict[str, object]) -> None:
     if type(zoom) is not int or not ZOOM_MIN <= zoom <= ZOOM_MAX:
         raise ValueError(f"zoom must be an integer between {ZOOM_MIN} and {ZOOM_MAX}")
 
+    font = settings["interface_font"]
+    if not isinstance(font, dict) or set(font) != {"family", "size", "weight"}:
+        raise ValueError("Invalid interface font")
+    family, size, weight = font["family"], font["size"], font["weight"]
+    if not isinstance(family, list) or not family or not all(
+        isinstance(name, str) and name.strip() for name in family
+    ):
+        raise ValueError("Invalid interface font family")
+    if type(size) is not int or not 11 <= size <= 18:
+        raise ValueError("Invalid interface font size")
+    if type(weight) is not int or not 300 <= weight <= 800:
+        raise ValueError("Invalid interface font weight")
     tab_size = settings["tab_size"]
     if type(tab_size) is not int or not TAB_SIZE_MIN <= tab_size <= TAB_SIZE_MAX:
         raise ValueError(f"tab_size must be an integer between {TAB_SIZE_MIN} and {TAB_SIZE_MAX}")
@@ -258,6 +305,7 @@ def load_settings(path: Path) -> dict[str, object]:
         data["palette_prefixes"] = {}
     if "zoom" not in data:
         data["zoom"] = ZOOM_DEFAULT
+    data.setdefault("interface_font", default_interface_font())
     if "tab_size" not in data:
         data["tab_size"] = TAB_SIZE_DEFAULT
     if "selection_toolbar" not in data:

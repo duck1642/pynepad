@@ -30,12 +30,10 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.equal(await page.locator('html').getAttribute('data-surface'), 'framed');
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', {name: 'Open Settings'}).click();
-    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
-    await page.getByRole('button',{name:'Warm Paper',exact:true}).click();
+    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Paper'});
     await page.waitForFunction(() => window.appearance.theme === 'warm-paper');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'warm-paper');
-    await page.locator('.setting-select > summary[aria-label="Theme"]').click();
-    await page.getByRole('button',{name:'Warm Charcoal',exact:true}).click();
+    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Charcoal'});
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
     await page.locator('.settings-modal').waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('button',{name:'run.exe',exact:true}).locator('svg path').count(), 3);
@@ -406,6 +404,47 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.evaluate(() => window.releaseAttachmentSave());
     await page.waitForTimeout(50);
     assert.doesNotMatch(await otherEditor.innerText(), /Stale image\.png/, 'a late save does not insert into an inactive note');
+    const panel = notePanel('note.md');
+    const switchMode = name => panel.locator('.note-mode-group').getByRole('button', { name, exact: true }).click();
+    await switchMode('Live');
+    await page.evaluate(() => window.external(Array.from({ length: 100 }, (_, i) => 'Paragraph ' + i).join('\n\n')));
+    await panel.getByText('Paragraph 0', { exact: true }).waitFor();
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 970; });
+    await panel.getByText('Paragraph 17', { exact: true }).waitFor();
+    async function checkModePosition(name, expectedRow = '') {
+      // Start sampling before the click so a one-frame jump cannot escape the check.
+      await panel.evaluate((root, row) => {
+        const origin = root.querySelector('.note-scroll').getBoundingClientRect().top;
+        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, tbody tr)')];
+        const first = blocks().find(el => row ? el.textContent.includes(row) :
+          el.textContent.startsWith('Paragraph') && el.getBoundingClientRect().top >= origin);
+        const label = row || first.textContent;
+        window.modeFrames = [first.getBoundingClientRect().top];
+        function sample() {
+          const block = blocks().find(el => row ? el.textContent.includes(row) : el.textContent === label);
+          window.modeFrames.push(block?.getBoundingClientRect().top);
+          window.modeFrame = requestAnimationFrame(sample);
+        }
+        window.modeFrame = requestAnimationFrame(sample);
+      }, expectedRow);
+      await switchMode(name);
+      const frames = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+        cancelAnimationFrame(window.modeFrame);
+        resolve(window.modeFrames);
+      }))));
+      assert.ok(frames.every(y => Math.abs(y - frames[0]) < 2), name + ' moved ' + (expectedRow || 'paragraph') + ': ' + frames);
+    }
+    const transitions = ['Source', 'Live', 'Read', 'Source', 'Read', 'Live'];
+    for (const name of transitions) await checkModePosition(name);
+    await page.evaluate(() => window.external('# Table\n\n| Label | Item |\n| --- | --- |\n' +
+      Array.from({ length: 180 }, (_, i) => '| Row-' + String(i).padStart(3, '0') + ' | Value |').join('\n')));
+    const row = panel.locator('.cm-lp-table-block tbody tr').nth(90);
+    await row.waitFor();
+    await row.evaluate(el => {
+      const scroll = el.closest('.cm-scroller');
+      scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 15;
+    });
+    for (const name of transitions) await checkModePosition(name, 'Row-090');
     console.log('headless editor checks passed');
   });
 })().catch((error) => { console.error(error); process.exit(1); });

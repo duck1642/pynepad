@@ -7,6 +7,7 @@ import {
   clampPanelWidth,
   clampSplitRatio,
   computePanelWidths,
+  visiblePanels,
   handleSplitResizeKeydown,
 } from '../src/app/paneResize.ts'
 
@@ -18,7 +19,13 @@ assert.equal(clampSplitRatio(0.45), 0.45)
 assert.equal(clampSplitRatio(MAX_SPLIT_RATIO), MAX_SPLIT_RATIO)
 assert.equal(clampSplitRatio(1.2), MAX_SPLIT_RATIO)
 
-// computePanelWidths: narrow viewport returns requested widths unchanged
+assert.deepEqual(visiblePanels(900, 300, true, true), { files: true, contents: true })
+assert.deepEqual(visiblePanels(650, 300, true, true), { files: true, contents: false })
+assert.deepEqual(visiblePanels(480, 300, true, true), { files: false, contents: false })
+assert.deepEqual(visiblePanels(480, 300, true, true, 'right'), { files: false, contents: true })
+assert.deepEqual(visiblePanels(720, 368, true, true), { files: true, contents: false })
+
+// Narrow windows still constrain the two panel widths.
 assert.deepEqual(
   computePanelWidths({
     layoutWidth: 720,
@@ -29,7 +36,7 @@ assert.deepEqual(
     overhead: 80,
     minEditorWidth: 300,
   }),
-  { files: 300, contents: 250 },
+  { files: 180, contents: 160 },
 )
 
 // computePanelWidths: closed panels yield zero widths

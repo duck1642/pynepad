@@ -47,16 +47,16 @@ export function createFoldMarker(open: boolean): HTMLElement {
 }
 
 export const pyneHighlightStyle = HighlightStyle.define([
-  { tag: tags.heading1, color: 'var(--ink)', fontWeight: '700', fontSize: '1.58em', lineHeight: '1.35' },
-  { tag: tags.heading2, color: 'var(--ink)', fontWeight: '700', fontSize: '1.3em', lineHeight: '1.4' },
-  { tag: tags.heading3, color: 'var(--ink)', fontWeight: '650', fontSize: '1.14em', lineHeight: '1.45' },
+  { tag: tags.heading1, color: 'var(--ink)', fontWeight: '700', fontSize: 'var(--live-h1-size, 1.58em)', lineHeight: '1.375' },
+  { tag: tags.heading2, color: 'var(--ink)', fontWeight: '700', fontSize: 'var(--live-h2-size, 1.3em)', lineHeight: '1.4' },
+  { tag: tags.heading3, color: 'var(--ink)', fontWeight: '650', fontSize: 'var(--live-h3-size, 1.14em)', lineHeight: '1.45' },
   { tag: [tags.heading4, tags.heading5, tags.heading6, tags.heading], color: 'var(--ink-muted)', fontWeight: '650', fontSize: '1.04em' },
   { tag: tags.strong, color: 'var(--ink)', fontWeight: '700' },
   { tag: tags.emphasis, color: 'var(--ink)', fontStyle: 'italic' },
   { tag: tags.strikethrough, color: 'var(--ink-muted)', textDecoration: 'line-through' },
   { tag: tags.link, color: 'var(--link)', textDecoration: 'underline', textUnderlineOffset: '3px' },
   { tag: tags.url, color: 'color-mix(in srgb, var(--link) 82%, var(--ink-muted))' },
-  { tag: tags.quote, color: 'var(--ink-muted)', fontStyle: 'italic' },
+  { tag: tags.quote, color: 'var(--md-blockquote-color, var(--ink-muted))', fontStyle: 'var(--md-blockquote-style, normal)' },
   { tag: tags.monospace, color: 'var(--accent)', fontFamily: 'var(--font-mono)' },
   { tag: [tags.processingInstruction, tags.punctuation, tags.meta, tags.contentSeparator, tags.brace, tags.squareBracket, tags.paren], color: 'var(--ink-faint)', fontWeight: '400' },
   { tag: [tags.keyword, tags.operator, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword], color: 'var(--warn)' },
@@ -127,13 +127,13 @@ export const pyneEditorTheme = EditorView.theme({
     cursor: 'pointer',
   },
   '.cm-lineNumbers .cm-gutter-heading-1': {
-    lineHeight: 'calc(2.133 / 0.88)',
+    lineHeight: 'calc(var(--live-h1-height, 2.133) / 0.88)',
   },
   '.cm-lineNumbers .cm-gutter-heading-2': {
-    lineHeight: 'calc(1.84 / 0.88)',
+    lineHeight: 'calc(var(--live-h2-height, 1.84) / 0.88)',
   },
   '.cm-lineNumbers .cm-gutter-heading-3': {
-    lineHeight: 'calc(1.77 / 0.88)',
+    lineHeight: 'calc(var(--live-h3-height, 1.77) / 0.88)',
   },
   '.cm-foldGutter': {
     width: '16px',
@@ -154,13 +154,13 @@ export const pyneEditorTheme = EditorView.theme({
     opacity: '0',
   },
   '.cm-foldGutter .cm-gutter-heading-1 .cm-fold-chevron': {
-    height: '2.133em',
+    height: 'calc(var(--live-h1-height, 2.133) * 1em)',
   },
   '.cm-foldGutter .cm-gutter-heading-2 .cm-fold-chevron': {
-    height: '1.84em',
+    height: 'calc(var(--live-h2-height, 1.84) * 1em)',
   },
   '.cm-foldGutter .cm-gutter-heading-3 .cm-fold-chevron': {
-    height: '1.77em',
+    height: 'calc(var(--live-h3-height, 1.77) * 1em)',
   },
   '.cm-gutters:hover .cm-fold-chevron.open': {
     opacity: '0.6',
@@ -183,8 +183,8 @@ export const pyneEditorTheme = EditorView.theme({
     borderRadius: '2px',
   },
   '&.cm-focused .cm-matchingBracket, &.cm-focused .cm-nonmatchingBracket': {
-    backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)',
-    outline: '1px solid color-mix(in srgb, var(--accent) 45%, transparent)',
+    backgroundColor: 'rgb(128 128 128 / 12%)',
+    outline: '1px solid rgb(128 128 128 / 30%)',
     borderRadius: '2px',
   },
   '.cm-foldPlaceholder': {

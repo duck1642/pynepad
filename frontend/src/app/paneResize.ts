@@ -1,14 +1,24 @@
 export const DEFAULT_FILES_WIDTH = 264
 export const DEFAULT_CONTENTS_WIDTH = 224
-export const ACTIVITY_WIDTH = 44
-export const LAYOUT_CHROME_GAP = 6
-export const LAYOUT_HORIZONTAL_PADDING = 14
+export const ACTIVITY_WIDTH = 36
+export const LAYOUT_CHROME_GAP = 4
+export const LAYOUT_HORIZONTAL_PADDING = 10
 export const MINIMUM_EDITOR_WIDTH = 300
 export const MINIMUM_SPLIT_EDITOR_WIDTH = 368
 export const MINIMUM_FILES_WIDTH = 180
 export const MINIMUM_CONTENTS_WIDTH = 160
 export const MIN_SPLIT_RATIO = 0.2
 export const MAX_SPLIT_RATIO = 0.8
+
+export function visiblePanels(width: number, editor: number, files: boolean, contents: boolean, reveal?: 'left' | 'right') {
+  const budget = width - ACTIVITY_WIDTH - LAYOUT_HORIZONTAL_PADDING - LAYOUT_CHROME_GAP - editor
+  const left = MINIMUM_FILES_WIDTH + LAYOUT_CHROME_GAP
+  const right = MINIMUM_CONTENTS_WIDTH + LAYOUT_CHROME_GAP
+  if (files && contents && budget >= left + right) return { files, contents }
+  if (reveal === 'right' && contents) return { files: false, contents: true }
+  const showFiles = files && (budget >= left || reveal === 'left')
+  return { files: showFiles, contents: !showFiles && contents && budget >= right && !files }
+}
 
 export interface PanelWidths {
   files: number
@@ -29,7 +39,6 @@ export function computePanelWidths(params: {
   minEditorWidth: number
 }): PanelWidths {
   const { layoutWidth, filePanelOpen, showRightPanel, filesWidth, contentsWidth, overhead, minEditorWidth } = params
-  if (layoutWidth <= 720) return { files: filesWidth, contents: contentsWidth }
   const available = Math.max(0, layoutWidth - overhead - minEditorWidth)
   const files = filePanelOpen
     ? Math.max(0, Math.min(filesWidth, available - (showRightPanel ? MINIMUM_CONTENTS_WIDTH : 0)))

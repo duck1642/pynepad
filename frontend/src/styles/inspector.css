@@ -44,7 +44,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
@@ -57,7 +57,7 @@
 }
 .outline-tab-count {
   color: var(--ink-muted);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 500;
 }
 .outline-tab-dot {
@@ -107,7 +107,7 @@
   border-radius: 6px;
   background: var(--bg-app);
   color: var(--ink);
-  font-size: 0.8214rem;
+  font-size: 0.9231rem;
   transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
 }
 .outline-filter:focus {
@@ -174,7 +174,7 @@
   padding: 4px 0;
   border-radius: 4px;
   color: var(--ink-muted);
-  font-size: 0.8571rem;
+  font-size: 1rem;
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -189,11 +189,11 @@
   margin-left: 6px;
   color: var(--ink-faint);
   font-family: var(--font-mono);
-  font-size: 0.6786rem;
+  font-size: 0.8462rem;
   font-weight: 600;
   line-height: 1;
 }
-.outline-empty { margin: 8px 12px; color: var(--ink-muted); font-size: 0.7857rem; line-height: 1.4; }
+.outline-empty { margin: 8px 12px; color: var(--ink-muted); font-size: 0.9231rem; line-height: 1.4; }
 
 /* Backlinks / Outgoing / Unresolved stacked accordions (Zettlr Editorial) */
 .backlinks-panel {
@@ -223,7 +223,7 @@
   border-bottom: 1px solid var(--border);
   background: transparent;
   color: var(--ink-muted);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -244,7 +244,7 @@
   flex: 0 0 auto;
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
   font-weight: 600;
 }
 .links-section-body {
@@ -260,7 +260,7 @@
   padding: 8px 12px;
 }
 .backlinks-status .outline-empty,
-.backlinks-error p { margin: 0; font-size: 0.7857rem; line-height: 1.4; }
+.backlinks-error p { margin: 0; font-size: 0.9231rem; line-height: 1.4; }
 .backlinks-error p { color: var(--error); }
 .backlinks-progress {
   width: 100%;
@@ -299,7 +299,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink);
-  font-size: 0.8571rem;
+  font-size: 1rem;
   font-weight: 500;
 }
 .backlink-meta {
@@ -314,7 +314,7 @@
   border-radius: 999px;
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 78%, var(--ink));
-  font-size: 0.6786rem;
+  font-size: 0.8462rem;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -323,12 +323,12 @@
   color: var(--ink-faint);
   font-family: inherit;
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: 0.8462rem;
 }
 .backlink-destination {
   color: var(--ink-muted);
   font-family: inherit;
-  font-size: 0.7857rem;
+  font-size: 0.9231rem;
   line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -340,12 +340,15 @@
   color: var(--ink);
 }
 
-@media (max-width: 720px) {
-  .note-outline { flex: 0 0 auto; max-height: 190px; }
-  .outline-nav { padding: 0 8px 8px; }
-  .outline-nav > ul { columns: 2; }
-}
-
 @media (max-width: 520px) {
   .outline-nav > ul { columns: 1; }
+}
+
+.note-outline { container-type: inline-size; }
+@container (max-width: 205px) {
+  .outline-header { padding: 0 3px; gap: 2px; }
+  .outline-seg { grid-template-columns: auto auto; }
+  .outline-seg-btn { padding: 0 2px; font-size: 0.8462rem; }
+  .outline-tab-count { display: none; }
+  .outline-header-actions { gap: 0; }
 }

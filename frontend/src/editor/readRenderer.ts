@@ -70,7 +70,26 @@ export function renderMarkdownHtml(
   const fm = options.showFrontmatter === false ? null : parseFrontmatter(content)
   const body = fm && fm.kind !== 'none' ? content.slice(fm.bodyStart) : content
   const template = document.createElement('template')
-  template.innerHTML = DOMPurify.sanitize(options.markdownParser.parse(body, { async: false }))
+  // Keep block positions in CodeMirror's normalized document coordinates.
+  const parser = options.markdownParser
+  let offset = content.slice(0, content.length - body.length).replace(/\r\n?/g, '\n').length
+  const html = options.embeddedNote ? parser.parse(body, { async: false }) :
+    parser.lexer(body).map(token => {
+      const start = offset
+      offset += token.raw.length
+      const block = parser.parser([token])
+      return token.type === 'html' ? block : block.replace(/^<(\w+)/, `<$1 data-note-pos="${start}"`)
+    }).join('')
+  template.innerHTML = DOMPurify.sanitize(html)
+  // Limit completion styling to the task label, especially for nested lists.
+  for (const checkbox of template.content.querySelectorAll('li > input[type="checkbox"]:checked, li > p > input[type="checkbox"]:checked')) {
+    const label = document.createElement('span')
+    label.className = 'task-done'
+    while (checkbox.nextSibling && !['UL', 'OL', 'P', 'BLOCKQUOTE', 'PRE'].includes(checkbox.nextSibling.nodeName)) {
+      label.append(checkbox.nextSibling)
+    }
+    checkbox.after(label)
+  }
   const headings = new Map<string, number>()
   const usedIds = new Set<string>()
   for (const heading of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
@@ -154,6 +173,7 @@ export function renderMarkdownHtml(
     const lang = extractCodeLanguage(code)
     const wrapper = document.createElement('div')
     wrapper.className = 'read-code-block'
+    if (pre.dataset.notePos) wrapper.dataset.notePos = pre.dataset.notePos
     const header = document.createElement('div')
     header.className = 'read-code-header'
     const label = document.createElement('span')
@@ -183,6 +203,7 @@ export function renderMarkdownHtml(
     if (table.parentElement?.classList.contains('read-table-wrap')) continue
     const wrap = document.createElement('div')
     wrap.className = 'read-table-wrap'
+    if (table.dataset.notePos) wrap.dataset.notePos = table.dataset.notePos
     table.parentNode?.insertBefore(wrap, table)
     wrap.appendChild(table)
   }

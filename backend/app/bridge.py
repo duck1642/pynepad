@@ -224,6 +224,13 @@ class Bridge:
         """Reset application zoom to 100%."""
         return self._zoom.reset_zoom()
 
+    def set_interface_font(self, font: dict[str, object]) -> None:
+        """Persist the interface font independently of the active workspace."""
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["interface_font"] = font
+            save_settings(SETTINGS_PATH, settings)
+
     def set_tab_size(self, tab_size: int) -> int:
         """Validate and persist editor tab indentation width in spaces."""
         if type(tab_size) is not int:
@@ -246,7 +253,9 @@ class Bridge:
             save_settings(SETTINGS_PATH, settings)
             return {"mode": mode, "delay": delay}
 
-    def set_highlight_colors(self, colors: list[dict[str, str]]) -> list[dict[str, str]]:
+    def set_highlight_colors(
+        self, colors: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
         """Persist validated custom highlight colors without duplicates."""
         normalized = validate_highlight_colors(colors)
         with self._lock:

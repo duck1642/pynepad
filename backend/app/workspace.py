@@ -102,7 +102,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "body": ["serif"],
             "monospace": ["monospace"],
         },
-        "font_sizes": {"ui": 14, "body": 16, "monospace": 14},
+        "font_sizes": {"ui": 13, "body": 16, "monospace": 14},
         "font_weights": {"ui": 400, "body": 400, "monospace": 400},
         "markdown": {
             "heading_font": None,
@@ -110,6 +110,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "heading_italic": False,
             "blockquote_weight": None,
             "blockquote_italic": False,
+            "strike_completed": True,
             "table_striped": False,
             "frontmatter_font": "ui",
         },
@@ -274,11 +275,12 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         "heading_italic",
         "blockquote_weight",
         "blockquote_italic",
+        "strike_completed",
         "table_striped",
         "frontmatter_font",
     }:
         raise ValueError(
-            "appearance.markdown must contain heading_font, heading_weight, heading_italic, blockquote_weight, blockquote_italic, table_striped, and frontmatter_font"
+            "Invalid appearance.markdown fields"
         )
     heading_font = markdown["heading_font"]
     if heading_font is not None:
@@ -301,7 +303,9 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
             raise ValueError(
                 f"appearance.markdown.{weight_key} must be null or an integer between 300 and 800"
             )
-    for bool_key in ("heading_italic", "blockquote_italic", "table_striped"):
+    for bool_key in (
+        "strike_completed", "heading_italic", "blockquote_italic", "table_striped"
+    ):
         if not isinstance(markdown[bool_key], bool):
             raise ValueError(f"appearance.markdown.{bool_key} must be a boolean")
     if markdown["frontmatter_font"] not in ("ui", "body", "mono"):
@@ -424,6 +428,7 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
         else:
             existing_markdown = _object_with_string_keys(appearance["markdown"])
             if existing_markdown is not None:
+                existing_markdown.pop("heading_underlines", None)
                 for key, value in default_markdown.items():
                     existing_markdown.setdefault(key, value)
                 appearance["markdown"] = existing_markdown

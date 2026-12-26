@@ -2,6 +2,8 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import { isKnownExternalFile } from '../app/fileActions'
+  import { CommandMetadataController, noteBadges } from '../app/commandMetadata.svelte'
+  import { CommandReplaceController } from '../app/commandReplace.svelte'
   import type { FileIconId } from './fileIcons'
   import type { TreeContextTarget } from './FileTreePanel.svelte'
   import type {
@@ -10,12 +12,6 @@
     DocumentKind,
     EditorLocation,
     FlatOutlineHeading,
-    MetadataFacetsResult,
-    MetadataMalformedNote,
-    MetadataNoteMatch,
-    ReplacePreviewResponse,
-    ReplaceFailure,
-    ReplaceTarget,
     SearchSnapshot,
   } from '../sharedTypes'
   import {
@@ -73,8 +69,6 @@
     onOpen?: () => void
   } = $props()
 
-  const maxMetadataBadges = 6
-
   let rootEl: HTMLDivElement | undefined = $state()
   let searchInput: HTMLInputElement | undefined = $state()
   let dropdownOpen = $state(false)
@@ -85,27 +79,7 @@
   let extensionFilter = $state('')
   let filtersOpen = $state(false)
   let hasActiveContentFilters = $derived(Boolean(pathFilter.trim() || extensionFilter.trim()))
-  let replaceOpen = $state(false)
-  let replaceQuery = $state('')
-  let replaceLoading = $state(false)
-  let replaceApplying = $state(false)
-  let replacePreview = $state<ReplacePreviewResponse | null>(null)
-  let replaceSelected = $state<Record<string, boolean>>({})
-  let replaceStatus = $state('')
-  let replaceError = $state(false)
-  let replaceFailures = $state<ReplaceFailure[]>([])
-  let replaceToken = 0
-  let replaceApplyToken = 0
-  let selectedReplaceTargets = $derived<ReplaceTarget[]>(
-    (replacePreview?.files ?? [])
-      .filter((file) => replaceSelected[file.path])
-      .map((file) => ({ path: file.path, version: file.version })),
-  )
-  let selectedReplaceMatchCount = $derived(
-    (replacePreview?.files ?? [])
-      .filter((file) => replaceSelected[file.path])
-      .reduce((sum, file) => sum + file.match_count, 0),
-  )
+
   let searchResults = $state<{ path: string; is_directory: boolean }[]>([])
   let contentResults = $state<ContentSearchHit[]>([])
   let searchStatus = $state('')
@@ -113,26 +87,45 @@
   let searchToken = 0
   let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-  let metadataLoading = $state(false)
-  let metadataLoaded = $state(false)
-  let metadataQueryLoaded = $state(false)
-  let metadataReady = $state(true)
-  let metadataResults = $state<MetadataNoteMatch[]>([])
-  let metadataTotal = $state(0)
-  let metadataTruncated = $state(false)
-  let metadataError = $state<string | null>(null)
-  let metadataAwaitingValue = $state(false)
-  let metadataStale = false
-  let metadataFacets = $state<MetadataFacetsResult>({ ready: true, property_keys: [], tags: [], malformed_notes: [] })
-  let metadataMalformed = $state<MetadataMalformedNote[]>([])
-  let metadataToken = 0
-  let metadataTimer: ReturnType<typeof setTimeout> | undefined
-
   let activeItemIndex = $state(0)
   let previousFocus: HTMLElement | null = null
 
   let parsed = $derived(parsePaletteInput(treeQuery, prefixes))
   let activeMode = $derived<PaletteMode>(!workspaceId ? 'command' : parsed.mode)
+
+  function parseExtensionFilter(): string[] | null {
+    const parsedList = extensionFilter
+      .split(/[\s,]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+    return parsedList.length > 0 ? parsedList : null
+  }
+
+  const replace = new CommandReplaceController({
+    getWorkspaceId: () => workspaceId,
+    getActiveMode: () => activeMode,
+    getRawQuery: () => parsed.rawQuery,
+    getCaseMode: () => caseMode,
+    getRegexMode: () => regexMode,
+    getPathFilter: () => pathFilter.trim() || null,
+    getExtensions: parseExtensionFilter,
+    getDirtySnapshots: () => getDirtySnapshots?.() ?? [],
+    onFilesReplaced: (paths) => onFilesReplaced?.(paths),
+    onAfterApplySearch: () => searchFiles(),
+    openDropdown: () => { dropdownOpen = true },
+  })
+
+  const metadata = new CommandMetadataController({
+    getWorkspaceId: () => workspaceId,
+    getActiveMode: () => activeMode,
+    getQuery: () => parsed.query,
+    getPrefix: () => prefixes.metadata,
+    setQueryText: (value) => { treeQuery = value },
+    openDropdown: () => { dropdownOpen = true },
+    focusInputAtEnd,
+    focusInput: () => searchInput?.focus(),
+  })
+
   let commandFilterText = $derived.by(() => {
     if (!workspaceId) {
       return treeQuery.startsWith(prefixes.command) ? treeQuery.slice(prefixes.command.length).trim() : treeQuery.trim()
@@ -216,7 +209,7 @@
     if (!workspaceId || initialMode === 'command') {
       treeQuery = prefixes.command
       activeItemIndex = 0
-      replaceOpen = false
+      replace.open = false
       openDropdown()
       await tick()
       focusInputAtEnd()
@@ -227,7 +220,7 @@
         treeQuery = prefixes.content
       }
       if (options?.replace !== undefined) {
-        replaceOpen = Boolean(options.replace)
+        replace.open = Boolean(options.replace)
       }
       openDropdown()
       await tick()
@@ -238,7 +231,7 @@
       if (parsed.mode !== initialMode) {
         treeQuery = prefixes[initialMode]
       }
-      replaceOpen = false
+      replace.open = false
       openDropdown()
       await tick()
       focusInputAtEnd()
@@ -248,7 +241,7 @@
       if (parsed.mode !== 'file') {
         treeQuery = ''
       }
-      replaceOpen = false
+      replace.open = false
     }
     openDropdown()
     await tick()
@@ -275,10 +268,10 @@
     const wasOpen = dropdownOpen
     dropdownOpen = true
     if (!wasOpen) onOpen?.()
-    if (workspaceId && activeMode === 'metadata' && !metadataLoading && !metadataAwaitingValue) {
+    if (workspaceId && activeMode === 'metadata' && !metadata.loading && !metadata.awaitingValue) {
       const query = parsed.query
-      if (query === '' ? (!metadataLoaded || metadataStale) : (!metadataQueryLoaded || metadataStale)) {
-        runMetadataSearch(true)
+      if (query === '' ? (!metadata.loaded || metadata.stale) : (!metadata.queryLoaded || metadata.stale)) {
+        metadata.runSearch(true)
       }
     }
   }
@@ -293,7 +286,7 @@
   function selectModeHint(mode: PalettePrefixMode) {
     treeQuery = prefixes[mode]
     activeItemIndex = 0
-    if (mode !== 'content') replaceOpen = false
+    if (mode !== 'content') replace.open = false
     dropdownOpen = true
     void tick().then(() => focusInputAtEnd())
   }
@@ -301,8 +294,8 @@
   onDestroy(() => {
     clearTimeout(searchTimer)
     searchToken += 1
-    clearTimeout(metadataTimer)
-    metadataToken += 1
+    metadata.dispose()
+    replace.reset()
     if (workspaceId) {
       void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
     }
@@ -342,14 +335,14 @@
       pathFilter = ''
       extensionFilter = ''
       filtersOpen = false
-      resetReplaceState()
-      replaceOpen = false
-      replaceQuery = ''
+      replace.reset()
+      replace.open = false
+      replace.query = ''
       searchResults = []
       contentResults = []
       searchStatus = ''
       searchError = false
-      resetMetadataState()
+      metadata.reset()
     })
   })
 
@@ -369,17 +362,17 @@
       searchStatus = ''
       searchError = false
       if (prevMode === 'content' && nextMode !== 'content') {
-        clearReplacePreview()
+        replace.clearPreview()
         if (workspaceId) {
           void window.pywebview?.api?.cancel_workspace_content_search?.(workspaceId)?.catch(() => {})
         }
       }
       if (prevMode === 'metadata' && nextMode !== 'metadata') {
-        resetMetadataState()
+        metadata.reset()
       }
       if (nextMode === 'metadata' && dropdownOpen && workspaceId) {
-        resetMetadataState()
-        runMetadataSearch(parsed.query === '')
+        metadata.reset()
+        metadata.runSearch(parsed.query === '')
       } else if ((nextMode === 'content' || nextMode === 'file') && dropdownOpen && workspaceId) {
         searchFiles()
       }
@@ -405,331 +398,18 @@
     untrack(() => {
       if (activeMode !== 'metadata' || !currentWorkspaceId) return
       if (!dropdownOpen) {
-        metadataStale = true
+        metadata.stale = true
         return
       }
-      if (!metadataAwaitingValue) {
-        runMetadataSearch(true)
+      if (!metadata.awaitingValue) {
+        metadata.runSearch(true)
       }
     })
   })
 
-  function resetMetadataState() {
-    clearTimeout(metadataTimer)
-    metadataTimer = undefined
-    metadataToken += 1
-    metadataLoading = false
-    metadataLoaded = false
-    metadataQueryLoaded = false
-    metadataReady = true
-    metadataResults = []
-    metadataTotal = 0
-    metadataTruncated = false
-    metadataError = null
-    metadataAwaitingValue = false
-    metadataStale = false
-    metadataFacets = { ready: true, property_keys: [], tags: [], malformed_notes: [] }
-    metadataMalformed = []
-  }
-
-  function noteBadges(match: MetadataNoteMatch): { props: { key: string; value: string }[]; tags: string[]; overflow: number } {
-    const propCap = Math.max(0, maxMetadataBadges - Math.min(match.tags.length, 3))
-    const props = match.properties.slice(0, propCap)
-    const tagCap = Math.max(0, maxMetadataBadges - props.length)
-    const tags = match.tags.slice(0, tagCap)
-    const overflow = (match.properties.length - props.length) + (match.tags.length - tags.length)
-    return { props, tags, overflow }
-  }
-
-  function runMetadataSearch(immediate = false) {
-    clearTimeout(metadataTimer)
-    metadataTimer = undefined
-    const token = ++metadataToken
-    const id = workspaceId
-    if (!id || activeMode !== 'metadata') return
-    const query = parsed.query
-    metadataError = null
-    metadataAwaitingValue = false
-    metadataStale = false
-    if (!query) {
-      metadataResults = []
-      metadataTotal = 0
-      metadataTruncated = false
-      metadataQueryLoaded = false
-      const facetsApi = window.pywebview?.api?.list_metadata_facets
-      if (!facetsApi) {
-        metadataLoading = false
-        metadataLoaded = true
-        metadataReady = true
-        metadataError = 'Metadata filter is unavailable.'
-        return
-      }
-      metadataLoading = true
-      void (async () => {
-        try {
-          const result = await facetsApi(id)
-          if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== '') return
-          metadataFacets = result
-          metadataReady = result.ready
-          metadataMalformed = result.malformed_notes ?? []
-          metadataError = null
-          metadataLoaded = true
-        } catch (error) {
-          if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== '') return
-          metadataReady = true
-          metadataLoaded = true
-          metadataError = 'Could not load metadata facets.'
-          console.error(error)
-        } finally {
-          if (token === metadataToken) metadataLoading = false
-        }
-      })()
-      return
-    }
-    const queryApi = window.pywebview?.api?.query_note_metadata
-    if (!queryApi) {
-      metadataLoading = false
-      metadataQueryLoaded = true
-      metadataReady = true
-      metadataResults = []
-      metadataTotal = 0
-      metadataTruncated = false
-      metadataMalformed = []
-      metadataError = 'Metadata filter is unavailable.'
-      return
-    }
-    metadataLoading = true
-    const execute = async () => {
-      try {
-        const result = await queryApi(id, query)
-        if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== query) return
-        metadataReady = result.ready
-        metadataResults = result.results ?? []
-        metadataTotal = result.total ?? metadataResults.length
-        metadataTruncated = Boolean(result.truncated)
-        metadataError = result.error ?? null
-        metadataMalformed = result.malformed_notes ?? []
-        metadataQueryLoaded = true
-      } catch (error) {
-        if (token !== metadataToken || id !== workspaceId || activeMode !== 'metadata' || parsed.query !== query) return
-        metadataReady = true
-        metadataQueryLoaded = true
-        metadataResults = []
-        metadataTotal = 0
-        metadataTruncated = false
-        metadataError = 'Metadata search failed.'
-        console.error(error)
-      } finally {
-        if (token === metadataToken) metadataLoading = false
-      }
-    }
-    if (immediate) {
-      void execute()
-    } else {
-      metadataTimer = setTimeout(() => {
-        metadataTimer = undefined
-        void execute()
-      }, 120)
-    }
-  }
-
-  function formatMetadataPropertyKey(key: string): string {
-    if (/[\s:=~"']|^#/.test(key)) {
-      return `"${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-    }
-    return key
-  }
-
-  async function applyMetadataPropertyFacet(key: string) {
-    clearTimeout(metadataTimer)
-    metadataTimer = undefined
-    metadataToken += 1
-    metadataLoading = false
-    metadataQueryLoaded = false
-    metadataResults = []
-    metadataTotal = 0
-    metadataTruncated = false
-    metadataError = null
-    metadataAwaitingValue = true
-    const token = `${formatMetadataPropertyKey(key)}=`
-    const trimmed = parsed.query
-    treeQuery = `${prefixes.metadata}${trimmed ? `${trimmed} ${token}` : token}`
-    dropdownOpen = true
-    await tick()
-    focusInputAtEnd()
-  }
-
-  async function applyMetadataTagFacet(tag: string) {
-    const token = `#${tag}`
-    const trimmed = parsed.query
-    if (metadataAwaitingValue && trimmed) {
-      treeQuery = `${prefixes.metadata}${token} ${trimmed}`
-      dropdownOpen = true
-      await tick()
-      focusInputAtEnd()
-      return
-    }
-    treeQuery = `${prefixes.metadata}${trimmed ? `${trimmed} ${token}` : token}`
-    dropdownOpen = true
-    runMetadataSearch(true)
-    await tick()
-    searchInput?.focus()
-  }
-
-  function parseExtensionFilter(): string[] | null {
-    const parsedList = extensionFilter
-      .split(/[\s,]+/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-    return parsedList.length > 0 ? parsedList : null
-  }
-
-  function resetReplaceState() {
-    replaceToken += 1
-    replaceToken += 1
-    replaceApplyToken += 1
-    replaceLoading = false
-    replaceApplying = false
-    replacePreview = null
-    replaceSelected = {}
-    replaceStatus = ''
-    replaceError = false
-    replaceFailures = []
-  }
-
-  function clearReplacePreview() {
-    if (replacePreview || replaceStatus || replaceLoading) {
-      replaceToken += 1
-      replaceLoading = false
-      replacePreview = null
-      replaceSelected = {}
-      if (!replaceApplying) {
-        replaceStatus = ''
-        replaceError = false
-        replaceFailures = []
-      }
-    }
-  }
-
-  function toggleReplace() {
-    replaceOpen = !replaceOpen
-    dropdownOpen = true
-    if (!replaceOpen) {
-      resetReplaceState()
-    }
-  }
-
-  async function runReplacePreview() {
-    const id = workspaceId
-    const query = parsed.rawQuery
-    if (!id || activeMode !== 'content' || !query || replaceApplying) return
-    const previewApi = window.pywebview?.api?.preview_workspace_replace
-    if (!previewApi) {
-      replaceError = true
-      replaceStatus = 'Workspace replace is unavailable.'
-      return
-    }
-    const token = ++replaceToken
-    replaceLoading = true
-    replacePreview = null
-    replaceSelected = {}
-    replaceStatus = ''
-    replaceError = false
-    replaceFailures = []
-    const activeCaseMode = caseMode
-    const activeRegexMode = regexMode
-    const activePathFilter = pathFilter.trim() || null
-    const activeExtensions = parseExtensionFilter()
-    const dirtyPaths = (getDirtySnapshots?.() ?? []).map((snapshot) => snapshot.path)
-    try {
-      const result = await previewApi(
-        id,
-        query,
-        replaceQuery,
-        activeCaseMode,
-        activePathFilter,
-        activeExtensions,
-        activeRegexMode,
-        dirtyPaths,
-      )
-      if (token !== replaceToken || id !== workspaceId || activeMode !== 'content') return
-      replacePreview = result
-      if (result.error) {
-        replaceError = true
-        replaceStatus = result.error
-        return
-      }
-      const initialSelection: Record<string, boolean> = {}
-      for (const file of result.files) initialSelection[file.path] = true
-      replaceSelected = initialSelection
-      if (result.files.length === 0) {
-        replaceStatus = 'No matches to replace.'
-      } else if (result.truncated) {
-        replaceStatus = 'Showing the first 500 matching files.'
-      }
-    } catch (error) {
-      if (token === replaceToken && id === workspaceId) {
-        replaceError = true
-        replaceStatus = 'Replace preview failed.'
-      }
-      console.error(error)
-    } finally {
-      if (token === replaceToken) replaceLoading = false
-    }
-  }
-
-  async function applyReplacePreview() {
-    const id = workspaceId
-    const query = parsed.rawQuery
-    const targets = selectedReplaceTargets
-    if (!id || !replacePreview || targets.length === 0 || replaceApplying) return
-    const applyApi = window.pywebview?.api?.apply_workspace_replace
-    if (!applyApi) {
-      replaceError = true
-      replaceStatus = 'Workspace replace is unavailable.'
-      return
-    }
-    const token = ++replaceApplyToken
-    replaceApplying = true
-    replaceError = false
-    replaceStatus = 'Applying replacements...'
-    try {
-      const result = await applyApi(id, query, replaceQuery, targets, caseMode, regexMode)
-      if (id !== workspaceId) return
-      if (token === replaceApplyToken) {
-        replacePreview = null
-        replaceSelected = {}
-        if (result.updated.length > 0) {
-          onFilesReplaced?.(result.updated)
-        }
-        if (result.failures.length > 0) {
-          replaceError = true
-          replaceFailures = result.failures
-          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s); ${result.failures.length} file(s) failed.`
-        } else {
-          replaceError = false
-          replaceStatus = `Replaced ${result.total_replacements} match(es) in ${result.updated.length} file(s).`
-        }
-        if (activeMode === 'content' && parsed.rawQuery.length > 0) {
-          searchFiles()
-        }
-      } else if (result.updated.length > 0) {
-        onFilesReplaced?.(result.updated)
-      }
-    } catch (error) {
-      if (token === replaceApplyToken && id === workspaceId) {
-        replaceError = true
-        replaceStatus = 'Replace failed.'
-      }
-      console.error(error)
-    } finally {
-      if (token === replaceApplyToken) replaceApplying = false
-    }
-  }
-
   function searchFiles() {
     if (activeMode === 'metadata') {
-      runMetadataSearch(false)
+      metadata.runSearch(false)
       return
     }
     if (activeMode !== 'file' && activeMode !== 'content') {
@@ -804,7 +484,7 @@
   function toggleCaseMode() {
     caseMode = caseMode === 'match_case' ? 'ignore_case' : 'match_case'
     dropdownOpen = true
-    clearReplacePreview()
+    replace.clearPreview()
     if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
@@ -813,7 +493,7 @@
   function toggleRegexMode() {
     regexMode = !regexMode
     dropdownOpen = true
-    clearReplacePreview()
+    replace.clearPreview()
     if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
@@ -826,7 +506,7 @@
 
   function handleContentFilterInput() {
     dropdownOpen = true
-    clearReplacePreview()
+    replace.clearPreview()
     if (activeMode === 'content' && parsed.rawQuery.length > 0) {
       searchFiles()
     }
@@ -1031,7 +711,7 @@
       oninput={() => {
         if (!dropdownOpen) openDropdown()
         activeItemIndex = 0
-        clearReplacePreview()
+        replace.clearPreview()
         if (activeMode === lastActiveMode) searchFiles()
       }}
     />
@@ -1075,35 +755,35 @@
               class="search-case-button"
               aria-label="Find and replace"
               title="Find and replace"
-              aria-pressed={replaceOpen}
-              onclick={toggleReplace}
+              aria-pressed={replace.open}
+              onclick={() => replace.toggle()}
             ><Icon name="pencil" size={12} /></button>
           </div>
         </div>
       {/if}
 
-      {#if activeMode === 'content' && replaceOpen}
+      {#if activeMode === 'content' && replace.open}
         <div class="cmd-search-replace-bar" role="group" aria-label="Workspace replace">
           <input
             type="text"
             class="cmd-search-filter-input"
             aria-label="Replace with"
             placeholder="Replace with..."
-            bind:value={replaceQuery}
-            oninput={clearReplacePreview}
+            bind:value={replace.query}
+            oninput={() => replace.clearPreview()}
             onkeydown={(event) => {
-              if (event.key === 'Enter' && parsed.rawQuery && !replaceLoading && !replaceApplying) {
+              if (event.key === 'Enter' && parsed.rawQuery && !replace.loading && !replace.applying) {
                 event.preventDefault()
-                void runReplacePreview()
+                void replace.runPreview()
               }
             }}
           />
           <button
             type="button"
             class="cmd-replace-btn"
-            disabled={!parsed.rawQuery || replaceLoading || replaceApplying}
-            onclick={() => void runReplacePreview()}
-          >{replaceLoading ? 'Previewing...' : 'Preview'}</button>
+            disabled={!parsed.rawQuery || replace.loading || replace.applying}
+            onclick={() => void replace.runPreview()}
+          >{replace.loading ? 'Previewing...' : 'Preview'}</button>
         </div>
       {/if}
 
@@ -1204,15 +884,15 @@
               <kbd class="cmd-palette-shortcut">Enter</kbd>
             </button>
           {/if}
-        {:else if activeMode === 'content' && replaceOpen && (replacePreview || replaceStatus)}
+        {:else if activeMode === 'content' && replace.open && (replace.preview || replace.status)}
           <div class="cmd-replace-panel">
-            {#if replaceStatus}
-              <p class={replaceError ? 'cmd-search-alert' : 'cmd-search-status'} role={replaceError ? 'alert' : 'status'}>{replaceStatus}</p>
+            {#if replace.status}
+              <p class={replace.error ? 'cmd-search-alert' : 'cmd-search-status'} role={replace.error ? 'alert' : 'status'}>{replace.status}</p>
             {/if}
-            {#if replaceFailures.length > 0}
+            {#if replace.failures.length > 0}
               <div class="cmd-replace-files" role="region" aria-label="Files that failed to replace" style="max-height: min(28vh, 220px); overflow-y: auto;">
                 <div role="list" aria-label="Replace failures" style="display: flex; flex-direction: column; gap: 6px;">
-                  {#each replaceFailures as failure, index (`${failure.path}:${index}`)}
+                  {#each replace.failures as failure, index (`${failure.path}:${index}`)}
                     <div class="cmd-replace-file" role="listitem" style="flex: none;">
                       <div class="cmd-replace-file-header" style="cursor: default;">
                         <Icon name={fileIconFor(failure.path)} size={13} class={`file-icon-${fileIconFor(failure.path)}`} />
@@ -1224,35 +904,35 @@
                 </div>
               </div>
             {/if}
-            {#if replacePreview && !replacePreview.error}
-              {#if replacePreview.skipped_dirty.length > 0}
+            {#if replace.preview && !replace.preview.error}
+              {#if replace.preview.skipped_dirty.length > 0}
                 <p class="cmd-replace-warning" role="note">
-                  Skipped unsaved file(s): {replacePreview.skipped_dirty.join(', ')}
+                  Skipped unsaved file(s): {replace.preview.skipped_dirty.join(', ')}
                 </p>
               {/if}
-              {#if replacePreview.files.length > 0}
+              {#if replace.preview.files.length > 0}
                 <div class="cmd-replace-summary">
-                  <span>{selectedReplaceMatchCount} {selectedReplaceMatchCount === 1 ? 'match' : 'matches'} in {selectedReplaceTargets.length} {selectedReplaceTargets.length === 1 ? 'file' : 'files'}</span>
+                  <span>{replace.selectedMatchCount} {replace.selectedMatchCount === 1 ? 'match' : 'matches'} in {replace.selectedTargets.length} {replace.selectedTargets.length === 1 ? 'file' : 'files'}</span>
                   <div class="cmd-replace-actions">
                     <button
                       type="button"
                       class="cmd-replace-btn cmd-replace-btn-primary"
-                      disabled={selectedReplaceTargets.length === 0 || replaceApplying}
-                      onclick={() => void applyReplacePreview()}
-                    >{replaceApplying ? 'Replacing...' : 'Replace all'}</button>
+                      disabled={replace.selectedTargets.length === 0 || replace.applying}
+                      onclick={() => void replace.applyPreview()}
+                    >{replace.applying ? 'Replacing...' : 'Replace all'}</button>
                     <button
                       type="button"
                       class="cmd-replace-btn"
-                      disabled={replaceApplying}
-                      onclick={resetReplaceState}
+                      disabled={replace.applying}
+                      onclick={() => replace.reset()}
                     >Cancel</button>
                   </div>
                 </div>
                 <div class="cmd-replace-files">
-                  {#each replacePreview.files as file (file.path)}
+                  {#each replace.preview.files as file (file.path)}
                     <div class="cmd-replace-file">
                       <label class="cmd-replace-file-header">
-                        <input type="checkbox" bind:checked={replaceSelected[file.path]} disabled={replaceApplying} />
+                        <input type="checkbox" bind:checked={replace.selected[file.path]} disabled={replace.applying} />
                         <Icon name={fileIconFor(file.path)} size={13} class={`file-icon-${fileIconFor(file.path)}`} />
                         <span class="cmd-replace-file-path">{file.path}</span>
                         <span class="cmd-replace-file-count">{file.match_count}</span>
@@ -1278,27 +958,27 @@
           </div>
         {:else if activeMode === 'metadata'}
           {#if parsed.query === ''}
-            {#if metadataError}
-              <p class="cmd-search-alert" role="alert">{metadataError}</p>
-            {:else if !metadataReady || (metadataLoading && !metadataLoaded && indexState === 'scanning')}
+            {#if metadata.error}
+              <p class="cmd-search-alert" role="alert">{metadata.error}</p>
+            {:else if !metadata.ready || (metadata.loading && !metadata.loaded && indexState === 'scanning')}
               <p class="cmd-search-status" role="status">Indexing workspace...</p>
-            {:else if metadataLoading && !metadataLoaded}
+            {:else if metadata.loading && !metadata.loaded}
               <p class="cmd-search-status" role="status">Loading metadata...</p>
-            {:else if metadataFacets.tags.length === 0 && metadataFacets.property_keys.length === 0 && metadataMalformed.length === 0}
+            {:else if metadata.facets.tags.length === 0 && metadata.facets.property_keys.length === 0 && metadata.malformed.length === 0}
               <p class="cmd-search-status" role="status">No tags or frontmatter properties indexed yet.</p>
             {:else}
-              {#if metadataFacets.tags.length > 0 || metadataFacets.property_keys.length > 0}
+              {#if metadata.facets.tags.length > 0 || metadata.facets.property_keys.length > 0}
                 <div class="metadata-facets">
-                  {#if metadataFacets.tags.length > 0}
+                  {#if metadata.facets.tags.length > 0}
                     <div class="metadata-facet-group">
                       <h3 class="metadata-facet-title">Tags</h3>
                       <div class="metadata-facet-list">
-                        {#each metadataFacets.tags as item (item.tag)}
+                        {#each metadata.facets.tags as item (item.tag)}
                           <button
                             type="button"
                             class="metadata-chip"
                             title={`Filter by #${item.tag}`}
-                            onclick={() => applyMetadataTagFacet(item.tag)}
+                            onclick={() => metadata.applyTagFacet(item.tag)}
                           >
                             <span class="metadata-chip-label">#{item.tag}</span>
                             <span class="metadata-chip-count">{item.count}</span>
@@ -1307,16 +987,16 @@
                       </div>
                     </div>
                   {/if}
-                  {#if metadataFacets.property_keys.length > 0}
+                  {#if metadata.facets.property_keys.length > 0}
                     <div class="metadata-facet-group">
                       <h3 class="metadata-facet-title">Properties</h3>
                       <div class="metadata-facet-list">
-                        {#each metadataFacets.property_keys as item (item.key)}
+                        {#each metadata.facets.property_keys as item (item.key)}
                           <button
                             type="button"
                             class="metadata-chip"
                             title={`Filter by ${item.key}=`}
-                            onclick={() => applyMetadataPropertyFacet(item.key)}
+                            onclick={() => metadata.applyPropertyFacet(item.key)}
                           >
                             <span class="metadata-chip-label">{item.key}=</span>
                             <span class="metadata-chip-count">{item.count}</span>
@@ -1327,10 +1007,10 @@
                   {/if}
                 </div>
               {/if}
-              {#if metadataMalformed.length > 0}
+              {#if metadata.malformed.length > 0}
                 <section class="metadata-malformed" aria-label="Malformed frontmatter">
                   <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
-                  {#each metadataMalformed as item (item.path)}
+                  {#each metadata.malformed as item (item.path)}
                     <button
                       type="button"
                       class="metadata-malformed-item"
@@ -1349,23 +1029,23 @@
               {/if}
             {/if}
           {:else}
-            {#if metadataError}
-              <p class="cmd-search-alert" role="alert">{metadataError}</p>
-            {:else if !metadataReady}
+            {#if metadata.error}
+              <p class="cmd-search-alert" role="alert">{metadata.error}</p>
+            {:else if !metadata.ready}
               <p class="cmd-search-status" role="status">Indexing workspace...</p>
-            {:else if metadataAwaitingValue}
+            {:else if metadata.awaitingValue}
               <p class="cmd-search-status" role="status">Type a value to filter notes.</p>
-            {:else if metadataLoading && (!metadataQueryLoaded || metadataResults.length === 0)}
+            {:else if metadata.loading && (!metadata.queryLoaded || metadata.results.length === 0)}
               <p class="cmd-search-status" role="status">{indexState === 'scanning' ? 'Indexing workspace...' : 'Searching...'}</p>
-            {:else if metadataResults.length === 0}
+            {:else if metadata.results.length === 0}
               <p class="cmd-search-status" role="status">No matching notes.</p>
             {:else}
               <p class="cmd-search-status" role="status">
-                {metadataTruncated
-                  ? `${metadataTotal} matches (showing first ${metadataResults.length})`
-                  : `${metadataTotal} ${metadataTotal === 1 ? 'match' : 'matches'}`}
+                {metadata.truncated
+                  ? `${metadata.total} matches (showing first ${metadata.results.length})`
+                  : `${metadata.total} ${metadata.total === 1 ? 'match' : 'matches'}`}
               </p>
-              {#each metadataResults as match (match.path)}
+              {#each metadata.results as match (match.path)}
                 {@const badges = noteBadges(match)}
                 <button
                   type="button"
@@ -1397,10 +1077,10 @@
                 </button>
               {/each}
             {/if}
-            {#if metadataReady && metadataMalformed.length > 0}
+            {#if metadata.ready && metadata.malformed.length > 0}
               <section class="metadata-malformed" aria-label="Malformed frontmatter">
                 <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
-                {#each metadataMalformed as item (item.path)}
+                {#each metadata.malformed as item (item.path)}
                   <button
                     type="button"
                     class="metadata-malformed-item"

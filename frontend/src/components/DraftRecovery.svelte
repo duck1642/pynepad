@@ -93,7 +93,7 @@
     {#if drafts.length > 1}
       <select aria-label="Draft version" bind:value={draft} disabled={busy}>
         {#each drafts as item, index (item.revision)}
-          <option value={item}>#{index + 1} · {new Date(item.savedAt).toLocaleString()} · {item.text.length} characters</option>
+          <option value={item}>#{index + 1} Â· {new Date(item.savedAt).toLocaleString()} Â· {item.text.length} characters</option>
         {/each}
       </select>
     {/if}

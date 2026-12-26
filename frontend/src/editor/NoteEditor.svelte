@@ -3,47 +3,42 @@
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
+  import DOMPurify from 'dompurify'
   import { createHighlightMarked, DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from './highlightSyntax'
   import { selectionToolbarExtension, type SelectionToolbarOptions } from './selectionToolbar'
-  import DOMPurify from 'dompurify'
   import Icon from '../components/Icon.svelte'
-  import { icons } from '../components/icons'
   import PopupMenu from '../components/PopupMenu.svelte'
   import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
-  import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
-  import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
-  import { readNoteFast, readTextFileResultFast } from '../app/fastFileRead'
-  import {
-    boundMarkdownNotePreview,
-    isMarkdownNoteEmbedPath,
-    sameWorkspaceNotePath,
-    type MarkdownNoteEmbedData,
-  } from '../app/markdownNoteEmbeds'
-  import {
-    attachmentKindForFile,
-    createAttachmentInsertion,
-    isPdfAttachmentPath,
-    MAX_ATTACHMENT_BYTES,
-    MAX_TEXT_ATTACHMENT_BYTES,
-    markdownAttachmentReference,
-  } from '../app/attachments'
-  import { localMediaKind } from '../app/media'
-  import { boundTextEmbedPreview, isSupportedTextEmbedPath, textEmbedLanguageName } from '../app/textEmbeds'
+  import { parseFrontmatter } from './frontmatter'
+  import { extractOutlineFromMarkdown } from './markdownOutline'
+  import { readNoteFast } from '../app/fastFileRead'
+  import type { MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
   import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
-    highlightCodeElement,
     lineNumbersExtension,
     tabSizeExtension,
     wordWrapExtension,
   } from './markdownEditor'
   import { noteLineEndings, noteText } from './noteLineEndings'
-  import { createTextEmbedView, type TextEmbedViewData } from './textEmbedView'
   import { documentCounts, editorCursor } from './documentInfo'
+  import { createAttachmentInputExtensions } from './editorAttachments'
+  import { createEmbedLoaders } from './embedLoaders'
+  import {
+    createMarkdownNoteEmbedView,
+    makeIconSvg,
+    observeReadCodeBlocks,
+    renderMarkdownHtml,
+    startReadMarkdownEmbeds,
+    startReadMedia,
+    startReadTextEmbeds,
+    stopReadMedia,
+  } from './readRenderer'
   import type {
+    DocumentInfo,
     EditorPreferences,
     EditorStatus,
     FlatOutlineHeading,
@@ -55,13 +50,6 @@
   } from '../sharedTypes'
 
   const markdownParser = new Marked(createHighlightMarked(() => highlightColors))
-
-  function extractCodeLanguage(codeEl: Element | null): string {
-    const className = codeEl?.getAttribute('class') ?? ''
-    return className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? ''
-  }
-
-  import type { DocumentInfo } from '../sharedTypes'
 
   let {
     workspaceId,
@@ -138,8 +126,10 @@
   const wordWrapCompartment = new Compartment()
   const tabSizeCompartment = new Compartment()
   const livePreviewCompartment = new Compartment()
-  const textEmbedInFlight = new Map<string, Promise<TextEmbedViewData>>()
-  const markdownNoteEmbedInFlight = new Map<string, Promise<MarkdownNoteEmbedData>>()
+  const embedLoaders = createEmbedLoaders({
+    getWorkspaceId: () => workspaceId,
+    getWorkspaceFileReadUrl: () => workspaceFileReadUrl,
+  })
 
   let mode = $state<NoteMode>(untrack(() => defaultMode))
   let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
@@ -391,427 +381,34 @@
     return `${endpoint}?${params}`
   }
 
-  async function loadTextEmbed(source: string, label: string, note: string): Promise<TextEmbedViewData> {
-    if (!isSupportedTextEmbedPath(source)) {
-      return { ok: false, label, message: 'This file type does not support text previews.' }
-    }
-    const api = window.pywebview?.api
-    if (!api?.resolve_note_link || !api.read_text_file) {
-      return { ok: false, label, message: 'Text preview is unavailable.' }
-    }
-    let targetPath: string | undefined
-    try {
-      const target = await api.resolve_note_link(workspaceId, note, source)
-      targetPath = target.path
-      if (target.fragment) {
-        return { ok: false, path: targetPath, label, message: 'Text previews do not support fragments.' }
-      }
-      if (!isSupportedTextEmbedPath(targetPath)) {
-        return { ok: false, path: targetPath, label, message: 'This file type does not support text previews.' }
-      }
-      const result = await readTextFileResultFast(
-        workspaceFileReadUrl,
-        workspaceId,
-        targetPath,
-        () => api.read_text_file!(workspaceId, targetPath!),
-      )
-      if (!result.ok) {
-        const message = result.reason === 'too_large'
-          ? `Text preview is limited to ${Math.round(result.max_bytes / (1024 * 1024))} MB.`
-          : result.reason === 'binary'
-            ? 'This file contains binary data and cannot be previewed as text.'
-            : 'This file uses an unsupported text encoding.'
-        return { ok: false, path: targetPath, label, message }
-      }
-      const bounded = boundTextEmbedPreview(result.content.replace(/^\uFEFF/, ''))
-      return {
-        ok: true,
-        path: targetPath,
-        label,
-        language: textEmbedLanguageName(targetPath),
-        ...bounded,
-      }
-    } catch {
-      return {
-        ok: false,
-        path: targetPath,
-        label,
-        message: 'Could not load this text preview. The file may be missing or outside this workspace.',
-      }
-    }
-  }
-
-  function loadTextEmbedInFlight(source: string, label: string, note: string): Promise<TextEmbedViewData> {
-    const key = `${workspaceId}\0${note}\0${source}\0${label}`
-    const existing = textEmbedInFlight.get(key)
-    if (existing) return existing
-    const pending = loadTextEmbed(source, label, note)
-    textEmbedInFlight.set(key, pending)
-    const removeIfCurrent = () => {
-      if (textEmbedInFlight.get(key) === pending) textEmbedInFlight.delete(key)
-    }
-    void pending.then(removeIfCurrent, removeIfCurrent)
-    return pending
-  }
-
-  async function loadMarkdownNoteEmbed(source: string, label: string, note: string): Promise<MarkdownNoteEmbedData> {
-    if (!isMarkdownNoteEmbedPath(source)) {
-      return { ok: false, label, message: 'This file is not a supported Markdown note.' }
-    }
-    const api = window.pywebview?.api
-    if (!api?.resolve_note_link || !api.read_text_file) {
-      return { ok: false, label, message: 'Markdown preview is unavailable.' }
-    }
-    let targetPath: string | undefined
-    try {
-      const target = await api.resolve_note_link(workspaceId, note, source)
-      targetPath = target.path
-      if (target.fragment) {
-        return { ok: false, path: targetPath, label, message: 'Note previews do not support section fragments.' }
-      }
-      if (!isMarkdownNoteEmbedPath(targetPath)) {
-        return { ok: false, path: targetPath, label, message: 'This file is not a supported Markdown note.' }
-      }
-      if (sameWorkspaceNotePath(targetPath, note)) {
-        return { ok: false, path: targetPath, label, message: 'A note cannot embed itself.' }
-      }
-      const result = await readTextFileResultFast(
-        workspaceFileReadUrl,
-        workspaceId,
-        targetPath,
-        () => api.read_text_file!(workspaceId, targetPath!),
-      )
-      if (!result.ok) {
-        const message = result.reason === 'too_large'
-          ? `Markdown preview is limited to ${Math.round(result.max_bytes / (1024 * 1024))} MB.`
-          : result.reason === 'binary'
-            ? 'This note contains binary data and cannot be previewed as Markdown.'
-            : 'This note uses an unsupported text encoding.'
-        return { ok: false, path: targetPath, label, message }
-      }
-      const frontmatter = parseFrontmatter(result.content)
-      const body = (frontmatter.kind === 'none' ? result.content : result.content.slice(frontmatter.bodyStart)).replace(/^\uFEFF/, '')
-      return { ok: true, path: targetPath, label, ...boundMarkdownNotePreview(body) }
-    } catch {
-      return {
-        ok: false,
-        path: targetPath,
-        label,
-        message: 'Could not load this note preview. The note may be missing or outside this workspace.',
-      }
-    }
-  }
-
-  function loadMarkdownNoteEmbedInFlight(source: string, label: string, note: string): Promise<MarkdownNoteEmbedData> {
-    const key = `${workspaceId}\0${note}\0${source}\0${label}`
-    const existing = markdownNoteEmbedInFlight.get(key)
-    if (existing) return existing
-    const pending = loadMarkdownNoteEmbed(source, label, note)
-    markdownNoteEmbedInFlight.set(key, pending)
-    const removeIfCurrent = () => {
-      if (markdownNoteEmbedInFlight.get(key) === pending) markdownNoteEmbedInFlight.delete(key)
-    }
-    void pending.then(removeIfCurrent, removeIfCurrent)
-    return pending
-  }
-
-  function makeIconSvg(name: keyof typeof icons, size = 14): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('width', String(size))
-    svg.setAttribute('height', String(size))
-    svg.setAttribute('viewBox', '0 0 24 24')
-    svg.setAttribute('fill', 'none')
-    svg.setAttribute('stroke', 'currentColor')
-    svg.setAttribute('stroke-width', '1.9')
-    svg.setAttribute('stroke-linecap', 'round')
-    svg.setAttribute('stroke-linejoin', 'round')
-    svg.setAttribute('aria-hidden', 'true')
-    svg.innerHTML = icons[name]
-    return svg
-  }
-
   function renderMarkdown(
     content: string,
     note: string | null,
     endpoint: string,
     options: { showFrontmatter?: boolean; embeddedNote?: boolean; nestedNoteEmbed?: boolean } = {},
   ): string {
-    const fm = options.showFrontmatter === false ? null : parseFrontmatter(content)
-    const body = fm && fm.kind !== 'none' ? content.slice(fm.bodyStart) : content
-    const template = document.createElement('template')
-    template.innerHTML = DOMPurify.sanitize(markdownParser.parse(body, { async: false }))
-    const headings = new Map<string, number>()
-    const usedIds = new Set<string>()
-    for (const heading of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
-      const slug = slugifyHeading(heading.textContent ?? '')
-      let count = headings.get(slug) ?? 0
-      let id = count ? `${slug}-${count}` : slug
-      while (usedIds.has(id)) {
-        count += 1
-        id = `${slug}-${count}`
-      }
-      usedIds.add(id)
-      headings.set(slug, count + 1)
-      heading.id = id
-    }
-    for (const image of template.content.querySelectorAll('img')) {
-      const source = image.getAttribute('src') ?? ''
-      if (isMarkdownNoteEmbedPath(source)) {
-        if (options.nestedNoteEmbed) {
-          const link = document.createElement('a')
-          link.className = 'note-embed-nested-link'
-          link.href = source
-          link.textContent = image.alt || source.split(/[\\/]/).pop() || 'Open linked note'
-          image.replaceWith(link)
-          continue
-        }
-        const embed = document.createElement('section')
-        embed.className = 'read-note-embed-placeholder'
-        embed.dataset.embedSource = source
-        embed.dataset.embedNote = note ?? ''
-        embed.dataset.embedLabel = image.alt
-        embed.textContent = 'Loading note preview…'
-        image.replaceWith(embed)
-        continue
-      }
-      if (isSupportedTextEmbedPath(source)) {
-        const embed = document.createElement('section')
-        embed.className = 'read-text-embed-placeholder'
-        embed.dataset.embedSource = source
-        embed.dataset.embedNote = note ?? ''
-        embed.dataset.embedLabel = image.alt
-        embed.textContent = 'Loading text preview…'
-        image.replaceWith(embed)
-        continue
-      }
-      if (isPdfAttachmentPath(source)) {
-        const link = document.createElement('a')
-        link.className = 'read-pdf-attachment'
-        link.href = source
-        link.setAttribute('aria-label', `Open PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`)
-        link.textContent = `PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`
-        image.replaceWith(link)
-        continue
-      }
-      const resolved = resolveMediaSrc(source, note, endpoint)
-      if (!resolved) {
-        image.removeAttribute('src')
-        continue
-      }
-      const mediaKind = localMediaKind(source)
-      if (mediaKind) {
-        const media = document.createElement(mediaKind)
-        media.className = `read-media read-${mediaKind}`
-        media.controls = true
-        media.preload = 'metadata'
-        media.setAttribute('aria-label', image.alt || `${mediaKind} attachment`)
-        if (mediaKind === 'video') media.setAttribute('playsinline', '')
-        media.dataset.readMediaSrc = resolved
-        image.replaceWith(media)
-        continue
-      }
-      if (options.embeddedNote) image.loading = 'lazy'
-      image.setAttribute('src', resolved)
-    }
-    if (options.embeddedNote && note) {
-      for (const link of template.content.querySelectorAll<HTMLAnchorElement>('a')) {
-        link.dataset.noteBase = note
-      }
-    }
-    for (const pre of template.content.querySelectorAll('pre')) {
-      const code = pre.querySelector('code')
-      const lang = extractCodeLanguage(code)
-      const wrapper = document.createElement('div')
-      wrapper.className = 'read-code-block'
-      const header = document.createElement('div')
-      header.className = 'read-code-header'
-      const label = document.createElement('span')
-      label.className = 'read-code-lang'
-      label.textContent = lang || 'code'
-      const actions = document.createElement('span')
-      actions.className = 'read-code-actions'
-      const wrapButton = document.createElement('button')
-      wrapButton.type = 'button'
-      wrapButton.className = 'read-code-wrap'
-      wrapButton.setAttribute('aria-label', 'Toggle word wrap')
-      wrapButton.setAttribute('aria-pressed', 'false')
-      wrapButton.title = 'Toggle word wrap'
-      wrapButton.appendChild(makeIconSvg('wrap-text', 14))
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'read-code-copy'
-      button.setAttribute('aria-label', 'Copy code')
-      button.title = 'Copy'
-      button.appendChild(makeIconSvg('copy', 13))
-      actions.append(wrapButton, button)
-      header.append(label, actions)
-      pre.parentNode?.insertBefore(wrapper, pre)
-      wrapper.append(header, pre)
-    }
-    for (const table of template.content.querySelectorAll('table')) {
-      if (table.parentElement?.classList.contains('read-table-wrap')) continue
-      const wrap = document.createElement('div')
-      wrap.className = 'read-table-wrap'
-      table.parentNode?.insertBefore(wrap, table)
-      wrap.appendChild(table)
-    }
-    if (fm?.kind === 'valid') {
-      const card = document.createElement('div')
-      card.className = 'read-fm-card'
-      const label = document.createElement('span')
-      label.className = 'read-fm-label'
-      label.textContent = 'frontmatter'
-      card.appendChild(label)
-
-      const grid = document.createElement('div')
-      grid.className = 'read-fm-grid'
-      const createReadValue = (val: FrontmatterValue): HTMLElement => {
-        if (val.kind === 'null' || val.kind === 'empty') {
-          const span = document.createElement('span')
-          span.className = 'read-fm-muted'
-          span.textContent = val.kind === 'null' ? 'null' : '""'
-          return span
-        }
-        const item = document.createElement('span')
-        item.className = 'read-fm-item'
-        for (const seg of parseFrontmatterInlineSegments(val.text)) {
-          if (seg.kind === 'text') {
-            const span = document.createElement('span')
-            span.className = 'read-fm-text'
-            span.textContent = seg.text
-            item.appendChild(span)
-            continue
-          }
-          const link = document.createElement('a')
-          link.className = 'read-fm-link'
-          link.href = seg.href
-          link.title = seg.href
-          link.textContent = seg.label
-          item.appendChild(link)
-        }
-        return item
-      }
-      for (const field of fm.fields) {
-        const keyEl = document.createElement('div')
-        keyEl.className = 'read-fm-key'
-        keyEl.textContent = field.key
-        const valEl = document.createElement('div')
-        valEl.className = field.kind === 'list' ? 'read-fm-val read-fm-list' : 'read-fm-val'
-        if (field.kind === 'scalar') {
-          valEl.appendChild(createReadValue(field.value))
-        } else if (field.items.length === 0) {
-          const emptyList = document.createElement('span')
-          emptyList.className = 'read-fm-muted'
-          emptyList.textContent = '[]'
-          valEl.appendChild(emptyList)
-        } else {
-          for (const item of field.items) {
-            valEl.appendChild(createReadValue(item))
-          }
-        }
-        grid.append(keyEl, valEl)
-      }
-      card.appendChild(grid)
-      template.content.prepend(card)
-    } else if (fm?.kind === 'invalid') {
-      const invalidBox = document.createElement('div')
-      invalidBox.className = 'read-fm-invalid'
-      const notice = document.createElement('div')
-      notice.className = 'read-fm-invalid-banner'
-      notice.textContent = 'Invalid YAML'
-      notice.title = fm.error
-      const pre = document.createElement('pre')
-      pre.className = 'read-fm-raw'
-      pre.textContent = fm.rawBlock
-      invalidBox.append(notice, pre)
-      template.content.prepend(invalidBox)
-    }
-    return template.innerHTML
+    return renderMarkdownHtml(content, note, endpoint, {
+      ...options,
+      markdownParser,
+      resolveMediaSrc,
+    })
   }
 
-  function createMarkdownNoteEmbedView(data: MarkdownNoteEmbedData, mode: 'live' | 'read'): HTMLElement {
-    const prefix = mode === 'live' ? 'cm-lp' : 'read'
-    const wrapper = document.createElement('section')
-    wrapper.className = `${prefix}-note-embed`
-    if (data.path) wrapper.dataset.notePath = data.path
-    const header = document.createElement('header')
-    header.className = `${prefix}-note-embed-header`
-    const title = document.createElement('span')
-    title.className = `${prefix}-note-embed-title`
-    title.textContent = data.label || data.path?.replace(/\\/g, '/').split('/').pop() || 'Note preview'
-    header.appendChild(title)
-    if (data.path) {
-      const open = document.createElement('button')
-      open.type = 'button'
-      open.className = `${prefix}-note-embed-open`
-      open.textContent = 'Open note'
-      open.title = `Open ${data.path}`
-      open.setAttribute('aria-label', `Open embedded note ${data.path}`)
-      open.addEventListener('mousedown', (event) => event.preventDefault())
-      open.addEventListener('click', (event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        if (open.isConnected) void Promise.resolve(onOpenFile(data.path!)).catch(() => {
-          const status = wrapper.querySelector<HTMLElement>(`.${prefix}-note-embed-status`)
-          if (status) status.textContent = 'Could not open this note.'
-        })
-      })
-      header.appendChild(open)
-    }
-    wrapper.appendChild(header)
-
-    const status = document.createElement('div')
-    status.className = `${prefix}-note-embed-status`
-    status.setAttribute('role', 'status')
-    wrapper.appendChild(status)
-    if (!data.ok) {
-      status.textContent = data.message
-      return wrapper
-    }
-
-    const body = document.createElement('div')
-    body.className = `${prefix}-note-embed-body`
-    body.innerHTML = renderMarkdown(data.content, data.path, effectiveMediaUrl, {
-      showFrontmatter: false,
-      embeddedNote: true,
-      nestedNoteEmbed: true,
+  function makeMarkdownNoteEmbedView(data: MarkdownNoteEmbedData, embedMode: 'live' | 'read'): HTMLElement {
+    return createMarkdownNoteEmbedView(data, embedMode, {
+      getMediaUrl: () => effectiveMediaUrl,
+      renderHtml: renderMarkdown,
+      onOpenFile,
+      onOpenLink: openNoteOrExternalLink,
+      onCodeAction: handleReadClick,
     })
-    wrapper.appendChild(body)
+  }
 
-    const activateLink = (event: MouseEvent) => {
-      const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[data-note-base]')
-      if (!link || !wrapper.contains(link)) return
-      const isMiddle = event.type === 'auxclick' && event.button === 1
-      const isReadClick = mode === 'read' && event.type === 'click' && event.button === 0
-      const isLiveClick = mode === 'live' && event.type === 'click' && event.button === 0 && (event.ctrlKey || event.metaKey)
-      if (!isMiddle && !isReadClick && !isLiveClick) return
-      event.preventDefault()
-      event.stopPropagation()
-      const href = link.getAttribute('href') ?? ''
-      if (href) void openNoteOrExternalLink(href, isMiddle || event.ctrlKey || event.metaKey, link.dataset.noteBase)
-    }
-    wrapper.addEventListener('click', activateLink)
-    wrapper.addEventListener('auxclick', activateLink)
-    if (mode === 'live') {
-      wrapper.addEventListener('click', (event) => {
-        const target = event.target as Element | null
-        if (target?.closest('.read-code-wrap, .read-code-copy')) void handleReadClick(event)
-      })
-    }
-    wrapper.addEventListener('mousedown', (event) => {
-      const link = (event.target as Element | null)?.closest('a[data-note-base]')
-      if (link && wrapper.contains(link) && (event.button === 1 || (mode === 'live' && (event.ctrlKey || event.metaKey)))) {
-        event.preventDefault()
-      }
-    })
-
-    if (data.truncated) {
-      const truncated = document.createElement('p')
-      truncated.className = `${prefix}-note-embed-truncated`
-      truncated.textContent = 'Preview truncated. Open the note to see the rest.'
-      wrapper.appendChild(truncated)
-    }
-    return wrapper
+  const readEmbedDeps = {
+    loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
+    loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
+    createNoteEmbedView: makeMarkdownNoteEmbedView,
+    onOpenFile: (path: string) => onOpenFile(path),
   }
 
   async function openNoteOrExternalLink(href: string, newTab: boolean, baseNotePath: string | null = session.path) {
@@ -876,132 +473,22 @@
     if (event.button === 1 && (event.target as Element).closest('a')) event.preventDefault()
   }
 
-  function observeReadCodeBlocks(node: HTMLElement): IntersectionObserver | null {
-    const codeElements = Array.from(node.querySelectorAll<HTMLElement>('.read-code-block pre code'))
-    if (codeElements.length === 0) return null
-    if (typeof IntersectionObserver === 'undefined') {
-      for (const codeEl of codeElements) {
-        const lang = extractCodeLanguage(codeEl)
-        if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
-      }
-      return null
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue
-          const codeEl = entry.target as HTMLElement
-          observer.unobserve(codeEl)
-          const lang = extractCodeLanguage(codeEl)
-          if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
-        }
-      },
-      { root: node.closest('.note-scroll'), rootMargin: '400px 0px' },
-    )
-    for (const codeEl of codeElements) {
-      const lang = extractCodeLanguage(codeEl)
-      if (lang) observer.observe(codeEl)
-    }
-    return observer
-  }
-
-  function startReadMedia(node: HTMLElement) {
-    for (const media of node.querySelectorAll<HTMLMediaElement>('audio[data-read-media-src], video[data-read-media-src]')) {
-      const src = media.dataset.readMediaSrc
-      if (!src) continue
-      delete media.dataset.readMediaSrc
-      const kind = media.tagName.toLowerCase()
-      media.addEventListener('error', () => {
-        const fallback = document.createElement('span')
-        fallback.className = 'read-media-fallback'
-        fallback.setAttribute('role', 'status')
-        fallback.textContent = `${kind === 'audio' ? 'Audio' : 'Video'} unavailable: file missing or format unsupported.`
-        media.replaceWith(fallback)
-      }, { once: true })
-      media.src = src
-    }
-  }
-
-  function startReadTextEmbeds(node: HTMLElement) {
-    for (const placeholder of node.querySelectorAll<HTMLElement>('.read-text-embed-placeholder[data-embed-source]')) {
-      if (placeholder.dataset.embedLoading === 'true') continue
-      const source = placeholder.dataset.embedSource ?? ''
-      const note = placeholder.dataset.embedNote ?? ''
-      const label = placeholder.dataset.embedLabel ?? ''
-      if (!source || !note) continue
-      placeholder.dataset.embedLoading = 'true'
-      void loadTextEmbedInFlight(source, label, note).then((result) => {
-        if (!placeholder.isConnected || placeholder.dataset.embedSource !== source) return
-        const owningNote = placeholder.closest<HTMLElement>('.read-note-embed[data-note-path], .cm-lp-note-embed[data-note-path]')?.dataset.notePath
-          ?? placeholder.closest('.note-panel')?.getAttribute('data-note-path')
-        if (owningNote !== note) return
-        const mode = placeholder.closest('.cm-lp-note-embed') ? 'live' : 'read'
-        placeholder.replaceWith(createTextEmbedView(result, mode, (path) => onOpenFile(path)))
-      }).catch(() => {
-        if (!placeholder.isConnected) return
-        placeholder.replaceWith(createTextEmbedView({
-          ok: false,
-          label,
-          message: 'Could not load this text preview.',
-        }, 'read', (path) => onOpenFile(path)))
-      })
-    }
-  }
-
-  function startReadMarkdownEmbeds(node: HTMLElement, codeObservers: IntersectionObserver[]) {
-    for (const placeholder of node.querySelectorAll<HTMLElement>('.read-note-embed-placeholder[data-embed-source]')) {
-      if (placeholder.dataset.embedLoading === 'true') continue
-      const source = placeholder.dataset.embedSource ?? ''
-      const note = placeholder.dataset.embedNote ?? ''
-      const label = placeholder.dataset.embedLabel ?? ''
-      if (!source || !note) continue
-      placeholder.dataset.embedLoading = 'true'
-      void loadMarkdownNoteEmbedInFlight(source, label, note).then((result) => {
-        if (!placeholder.isConnected || placeholder.dataset.embedSource !== source) return
-        if (placeholder.closest('.note-panel')?.getAttribute('data-note-path') !== note) return
-        const view = createMarkdownNoteEmbedView(result, 'read')
-        placeholder.replaceWith(view)
-        if (result.ok) {
-          startReadMedia(view)
-          startReadTextEmbeds(view)
-          const observer = observeReadCodeBlocks(view)
-          if (observer) codeObservers.push(observer)
-        }
-      }).catch(() => {
-        if (!placeholder.isConnected) return
-        placeholder.replaceWith(createMarkdownNoteEmbedView({
-          ok: false,
-          label,
-          message: 'Could not load this note preview.',
-        }, 'read'))
-      })
-    }
-  }
-
-  function stopReadMedia(node: HTMLElement) {
-    node.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
-      media.pause()
-      media.removeAttribute('src')
-      media.load()
-    })
-  }
-
   function linkHandler(node: HTMLElement, _html: string) {
     node.addEventListener('click', handleReadClick)
     node.addEventListener('auxclick', handleReadClick)
     node.addEventListener('mousedown', linkMousedown)
     startReadMedia(node)
-    startReadTextEmbeds(node)
+    startReadTextEmbeds(node, readEmbedDeps)
     const embedCodeObservers: IntersectionObserver[] = []
-    startReadMarkdownEmbeds(node, embedCodeObservers)
+    startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
     let codeObserver = observeReadCodeBlocks(node)
     return {
       update() {
         codeObserver?.disconnect()
         while (embedCodeObservers.length) embedCodeObservers.pop()?.disconnect()
         startReadMedia(node)
-        startReadTextEmbeds(node)
-        startReadMarkdownEmbeds(node, embedCodeObservers)
+        startReadTextEmbeds(node, readEmbedDeps)
+        startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
         codeObserver = observeReadCodeBlocks(node)
       },
       destroy: () => {
@@ -1049,182 +536,30 @@
       getHighlightColors: () => highlightColors,
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
-      loadTextEmbed: loadTextEmbedInFlight,
+      loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
       onOpenTextFile: (path) => onOpenFile(path),
-      loadMarkdownNoteEmbed: loadMarkdownNoteEmbedInFlight,
-      renderMarkdownNoteEmbed: (data) => createMarkdownNoteEmbedView(data, 'live'),
+      loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
+      renderMarkdownNoteEmbed: (data) => makeMarkdownNoteEmbedView(data, 'live'),
       onMarkdownNoteEmbedMounted: (node) => {
         startReadMedia(node)
-        startReadTextEmbeds(node)
+        startReadTextEmbeds(node, readEmbedDeps)
         const codeObserver = observeReadCodeBlocks(node)
         return () => codeObserver?.disconnect()
       },
     })
   }
 
-  function attachmentFilesFromTransfer(transfer: DataTransfer | null): { files: File[]; unsupportedCount: number } {
-    if (!transfer) return { files: [], unsupportedCount: 0 }
-    const fromItems = Array.from(transfer.items)
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => Boolean(file))
-    const files = [...fromItems, ...Array.from(transfer.files)]
-    const seen = new Set<string>()
-    const supported: File[] = []
-    let unsupportedCount = 0
-    for (const file of files) {
-      const key = `${file.name}\u0000${file.size}\u0000${file.type}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      if (!attachmentKindForFile(file.name, file.type)) unsupportedCount += 1
-      else supported.push(file)
-    }
-    return { files: supported, unsupportedCount }
-  }
-
-  function transferHasFiles(transfer: DataTransfer | null): boolean {
-    return Boolean(transfer && (
-      Array.from(transfer.types).includes('Files')
-      || Array.from(transfer.items).some((item) => item.kind === 'file')
-    ))
-  }
-
-  async function encodeAttachment(file: File): Promise<string> {
-    const kind = attachmentKindForFile(file.name, file.type)
-    if (kind === 'text' && file.size > MAX_TEXT_ATTACHMENT_BYTES) {
-      throw new Error('Text attachments must be 2 MiB or smaller.')
-    }
-    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('Attachments must be 20 MiB or smaller.')
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    let binary = ''
-    for (let offset = 0; offset < bytes.length; offset += 32_768) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768))
-    }
-    return btoa(binary)
-  }
-
-  function attachmentContextIsCurrent(sourceView: EditorView, sourcePath: string, sourceTabKey: string): boolean {
-    return !session.isDisposed
-      && view === sourceView
-      && session.path === sourcePath
-      && tabKey === sourceTabKey
-      && active
-      && mode !== 'read'
-      && !editorReadOnly
-  }
-
-  async function addAttachmentFiles(
-    files: File[],
-    sourceView: EditorView,
-    userEvent: 'input.paste' | 'input.drop',
-    dropPosition?: number,
-    unsupportedCount = 0,
-  ) {
-    const sourcePath = session.path
-    const sourceTabKey = tabKey
-    const originalState = sourceView.state
-    const originalSelection = originalState.selection.main
-    const insertionRange = dropPosition === undefined
-      ? { from: originalSelection.from, to: originalSelection.to }
-      : { from: dropPosition, to: dropPosition }
-    const api = window.pywebview?.api
-    if (!sourcePath || !attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
-    if (!api?.save_attachment) {
-      session.error = 'Attachments are unavailable because the workspace backend is not connected.'
-      return
-    }
-
-    const references: string[] = []
-    const errors: string[] = []
-    for (const file of files.slice(0, 10)) {
-      try {
-        const saved = await api.save_attachment(
-          workspaceId,
-          sourcePath,
-          file.name || 'attachment',
-          file.type.toLowerCase(),
-          await encodeAttachment(file),
-        )
-        const reference = markdownAttachmentReference(saved.name, saved.relative_href)
-        if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) {
-          if (!session.isDisposed && view === sourceView && tabKey === sourceTabKey) {
-            session.error = `The attachment was saved at ${saved.path}, but the editor changed before its link could be inserted.`
-          }
-          return
-        }
-        references.push(reference)
-      } catch (reason) {
-        errors.push(reason instanceof Error ? reason.message : 'Could not save an attachment.')
-      }
-    }
-
-    if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
-    if (references.length && !sourceView.state.doc.eq(originalState.doc)) {
-      session.error = `The attachment was saved, but the note changed before its link could be inserted. Add this link manually: ${references.join(' ')}`
-      return
-    }
-    const transaction = createAttachmentInsertion(sourceView.state, references, userEvent, insertionRange)
-    if (transaction) {
-      sourceView.dispatch(transaction)
-      sourceView.focus()
-    }
-    const notices: string[] = []
-    if (files.length > 10) {
-      notices.push('Only the first 10 supported files were added. Paste or drop the remaining files separately.')
-    }
-    if (unsupportedCount > 0) {
-      notices.push(`Skipped ${unsupportedCount} unsupported file${unsupportedCount === 1 ? '' : 's'}. Supported files include images, audio, video, PDF, Markdown, and text/code.`)
-    }
-    if (errors.length) {
-      const message = errors[0] ?? ''
-      if (message.includes('20 MiB') || message.includes('2 MiB')) notices.push(message)
-      else if (message.includes('not supported')) notices.push('This attachment file type is not supported.')
-      else if (message.includes('MIME type') || message.includes('does not match')) {
-        notices.push('The file contents or declared type do not match its filename.')
-      } else if (message.includes('UTF-8') || message.includes('NUL')) {
-        notices.push('Text and Markdown attachments must be UTF-8 text without binary data.')
-      } else if (message.includes('empty')) notices.push('Empty files cannot be added as attachments.')
-      else notices.push('Could not save an attachment. Check the file and workspace attachment folder.')
-    }
-    if (notices.length) session.error = notices.join(' ')
-  }
-
   function attachmentInputExtensions() {
-    return EditorView.domEventHandlers({
-      paste(event, currentView) {
-        if (mode === 'read' || editorReadOnly || !active) return false
-        if (!transferHasFiles(event.clipboardData)) return false
-        const { files, unsupportedCount } = attachmentFilesFromTransfer(event.clipboardData)
-        if (!files.length) {
-          event.preventDefault()
-          session.error = 'This file type cannot be added as an attachment.'
-          return true
-        }
-        event.preventDefault()
-        void addAttachmentFiles(files, currentView, 'input.paste', undefined, unsupportedCount)
-        return true
-      },
-      dragover(event, currentView) {
-        if (mode === 'read' || editorReadOnly || !active) return false
-        if (!transferHasFiles(event.dataTransfer)) return false
-        event.preventDefault()
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-        return true
-      },
-      drop(event, currentView) {
-        if (mode === 'read' || editorReadOnly || !active) return false
-        const { files, unsupportedCount } = attachmentFilesFromTransfer(event.dataTransfer)
-        if (!files.length) {
-          if (!transferHasFiles(event.dataTransfer)) return false
-          event.preventDefault()
-          session.error = 'This file type cannot be added as an attachment. Supported files include images, audio, video, PDF, Markdown, and text/code.'
-          return true
-        }
-        event.preventDefault()
-        const position = currentView.posAtCoords({ x: event.clientX, y: event.clientY })
-        void addAttachmentFiles(files, currentView, 'input.drop', position ?? currentView.state.selection.main.head, unsupportedCount)
-        return true
-      },
+    return createAttachmentInputExtensions({
+      getWorkspaceId: () => workspaceId,
+      getNotePath: () => session.path,
+      getTabKey: () => tabKey,
+      isDisposed: () => session.isDisposed,
+      isCurrentView: (candidate) => view === candidate,
+      isActive: () => active,
+      isReadOnly: () => editorReadOnly,
+      isReadMode: () => mode === 'read',
+      onError: (message) => { session.error = message },
     })
   }
 
@@ -1267,8 +602,7 @@
     return () => {
       if (outlineTimer !== undefined) clearTimeout(outlineTimer)
       panel?.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media.pause())
-      textEmbedInFlight.clear()
-      markdownNoteEmbedInFlight.clear()
+      embedLoaders.clearEmbedCaches()
       session.dispose()
       view.destroy()
     }

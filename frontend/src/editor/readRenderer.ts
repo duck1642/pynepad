@@ -1,0 +1,464 @@
+import DOMPurify from 'dompurify'
+import type { Marked } from 'marked'
+import { isPdfAttachmentPath } from '../app/attachments'
+import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
+import { localMediaKind } from '../app/media'
+import { isSupportedTextEmbedPath } from '../app/textEmbeds'
+import { icons } from '../components/icons'
+import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
+import { highlightCodeElement } from './markdownEditor'
+import { slugifyHeading } from './markdownOutline'
+import { createTextEmbedView, type TextEmbedViewData } from './textEmbedView'
+
+export interface RenderMarkdownHtmlOptions {
+  markdownParser: Marked
+  resolveMediaSrc: (src: string, note: string | null, endpoint: string) => string | null
+  showFrontmatter?: boolean
+  embeddedNote?: boolean
+  nestedNoteEmbed?: boolean
+}
+
+export interface MarkdownNoteEmbedViewDeps {
+  getMediaUrl: () => string
+  renderHtml: (
+    content: string,
+    note: string | null,
+    endpoint: string,
+    options: { showFrontmatter?: boolean; embeddedNote?: boolean; nestedNoteEmbed?: boolean },
+  ) => string
+  onOpenFile: (path: string, fragment?: string, options?: { newTab?: boolean }) => void | Promise<void>
+  onOpenLink: (href: string, newTab: boolean, baseNotePath?: string | null) => void | Promise<void>
+  onCodeAction: (event: MouseEvent) => void | Promise<void>
+}
+
+export interface ReadTextEmbedDeps {
+  loadTextEmbed: (source: string, label: string, note: string) => Promise<TextEmbedViewData>
+  onOpenFile: (path: string) => void | Promise<void>
+}
+
+export interface ReadMarkdownEmbedDeps extends ReadTextEmbedDeps {
+  loadMarkdownNoteEmbed: (source: string, label: string, note: string) => Promise<MarkdownNoteEmbedData>
+  createNoteEmbedView: (data: MarkdownNoteEmbedData, mode: 'live' | 'read') => HTMLElement
+}
+
+export function extractCodeLanguage(codeEl: Element | null): string {
+  const className = codeEl?.getAttribute('class') ?? ''
+  return className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? ''
+}
+
+export function makeIconSvg(name: keyof typeof icons, size = 14): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.innerHTML = icons[name]
+  return svg
+}
+
+export function renderMarkdownHtml(
+  content: string,
+  note: string | null,
+  endpoint: string,
+  options: RenderMarkdownHtmlOptions,
+): string {
+  const fm = options.showFrontmatter === false ? null : parseFrontmatter(content)
+  const body = fm && fm.kind !== 'none' ? content.slice(fm.bodyStart) : content
+  const template = document.createElement('template')
+  template.innerHTML = DOMPurify.sanitize(options.markdownParser.parse(body, { async: false }))
+  const headings = new Map<string, number>()
+  const usedIds = new Set<string>()
+  for (const heading of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+    const slug = slugifyHeading(heading.textContent ?? '')
+    let count = headings.get(slug) ?? 0
+    let id = count ? `${slug}-${count}` : slug
+    while (usedIds.has(id)) {
+      count += 1
+      id = `${slug}-${count}`
+    }
+    usedIds.add(id)
+    headings.set(slug, count + 1)
+    heading.id = id
+  }
+  for (const image of template.content.querySelectorAll('img')) {
+    const source = image.getAttribute('src') ?? ''
+    if (isMarkdownNoteEmbedPath(source)) {
+      if (options.nestedNoteEmbed) {
+        const link = document.createElement('a')
+        link.className = 'note-embed-nested-link'
+        link.href = source
+        link.textContent = image.alt || source.split(/[\\/]/).pop() || 'Open linked note'
+        image.replaceWith(link)
+        continue
+      }
+      const embed = document.createElement('section')
+      embed.className = 'read-note-embed-placeholder'
+      embed.dataset.embedSource = source
+      embed.dataset.embedNote = note ?? ''
+      embed.dataset.embedLabel = image.alt
+      embed.textContent = 'Loading note preview…'
+      image.replaceWith(embed)
+      continue
+    }
+    if (isSupportedTextEmbedPath(source)) {
+      const embed = document.createElement('section')
+      embed.className = 'read-text-embed-placeholder'
+      embed.dataset.embedSource = source
+      embed.dataset.embedNote = note ?? ''
+      embed.dataset.embedLabel = image.alt
+      embed.textContent = 'Loading text preview…'
+      image.replaceWith(embed)
+      continue
+    }
+    if (isPdfAttachmentPath(source)) {
+      const link = document.createElement('a')
+      link.className = 'read-pdf-attachment'
+      link.href = source
+      link.setAttribute('aria-label', `Open PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`)
+      link.textContent = `PDF: ${image.alt || source.split(/[\\/]/).pop() || 'attachment'}`
+      image.replaceWith(link)
+      continue
+    }
+    const resolved = options.resolveMediaSrc(source, note, endpoint)
+    if (!resolved) {
+      image.removeAttribute('src')
+      continue
+    }
+    const mediaKind = localMediaKind(source)
+    if (mediaKind) {
+      const media = document.createElement(mediaKind)
+      media.className = `read-media read-${mediaKind}`
+      media.controls = true
+      media.preload = 'metadata'
+      media.setAttribute('aria-label', image.alt || `${mediaKind} attachment`)
+      if (mediaKind === 'video') media.setAttribute('playsinline', '')
+      media.dataset.readMediaSrc = resolved
+      image.replaceWith(media)
+      continue
+    }
+    if (options.embeddedNote) image.loading = 'lazy'
+    image.setAttribute('src', resolved)
+  }
+  if (options.embeddedNote && note) {
+    for (const link of template.content.querySelectorAll<HTMLAnchorElement>('a')) {
+      link.dataset.noteBase = note
+    }
+  }
+  for (const pre of template.content.querySelectorAll('pre')) {
+    const code = pre.querySelector('code')
+    const lang = extractCodeLanguage(code)
+    const wrapper = document.createElement('div')
+    wrapper.className = 'read-code-block'
+    const header = document.createElement('div')
+    header.className = 'read-code-header'
+    const label = document.createElement('span')
+    label.className = 'read-code-lang'
+    label.textContent = lang || 'code'
+    const actions = document.createElement('span')
+    actions.className = 'read-code-actions'
+    const wrapButton = document.createElement('button')
+    wrapButton.type = 'button'
+    wrapButton.className = 'read-code-wrap'
+    wrapButton.setAttribute('aria-label', 'Toggle word wrap')
+    wrapButton.setAttribute('aria-pressed', 'false')
+    wrapButton.title = 'Toggle word wrap'
+    wrapButton.appendChild(makeIconSvg('wrap-text', 14))
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'read-code-copy'
+    button.setAttribute('aria-label', 'Copy code')
+    button.title = 'Copy'
+    button.appendChild(makeIconSvg('copy', 13))
+    actions.append(wrapButton, button)
+    header.append(label, actions)
+    pre.parentNode?.insertBefore(wrapper, pre)
+    wrapper.append(header, pre)
+  }
+  for (const table of template.content.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('read-table-wrap')) continue
+    const wrap = document.createElement('div')
+    wrap.className = 'read-table-wrap'
+    table.parentNode?.insertBefore(wrap, table)
+    wrap.appendChild(table)
+  }
+  if (fm?.kind === 'valid') {
+    const card = document.createElement('div')
+    card.className = 'read-fm-card'
+    const label = document.createElement('span')
+    label.className = 'read-fm-label'
+    label.textContent = 'frontmatter'
+    card.appendChild(label)
+
+    const grid = document.createElement('div')
+    grid.className = 'read-fm-grid'
+    const createReadValue = (val: FrontmatterValue): HTMLElement => {
+      if (val.kind === 'null' || val.kind === 'empty') {
+        const span = document.createElement('span')
+        span.className = 'read-fm-muted'
+        span.textContent = val.kind === 'null' ? 'null' : '""'
+        return span
+      }
+      const item = document.createElement('span')
+      item.className = 'read-fm-item'
+      for (const seg of parseFrontmatterInlineSegments(val.text)) {
+        if (seg.kind === 'text') {
+          const span = document.createElement('span')
+          span.className = 'read-fm-text'
+          span.textContent = seg.text
+          item.appendChild(span)
+          continue
+        }
+        const link = document.createElement('a')
+        link.className = 'read-fm-link'
+        link.href = seg.href
+        link.title = seg.href
+        link.textContent = seg.label
+        item.appendChild(link)
+      }
+      return item
+    }
+    for (const field of fm.fields) {
+      const keyEl = document.createElement('div')
+      keyEl.className = 'read-fm-key'
+      keyEl.textContent = field.key
+      const valEl = document.createElement('div')
+      valEl.className = field.kind === 'list' ? 'read-fm-val read-fm-list' : 'read-fm-val'
+      if (field.kind === 'scalar') {
+        valEl.appendChild(createReadValue(field.value))
+      } else if (field.items.length === 0) {
+        const emptyList = document.createElement('span')
+        emptyList.className = 'read-fm-muted'
+        emptyList.textContent = '[]'
+        valEl.appendChild(emptyList)
+      } else {
+        for (const item of field.items) {
+          valEl.appendChild(createReadValue(item))
+        }
+      }
+      grid.append(keyEl, valEl)
+    }
+    card.appendChild(grid)
+    template.content.prepend(card)
+  } else if (fm?.kind === 'invalid') {
+    const invalidBox = document.createElement('div')
+    invalidBox.className = 'read-fm-invalid'
+    const notice = document.createElement('div')
+    notice.className = 'read-fm-invalid-banner'
+    notice.textContent = 'Invalid YAML'
+    notice.title = fm.error
+    const pre = document.createElement('pre')
+    pre.className = 'read-fm-raw'
+    pre.textContent = fm.rawBlock
+    invalidBox.append(notice, pre)
+    template.content.prepend(invalidBox)
+  }
+  return template.innerHTML
+}
+
+export function createMarkdownNoteEmbedView(
+  data: MarkdownNoteEmbedData,
+  mode: 'live' | 'read',
+  deps: MarkdownNoteEmbedViewDeps,
+): HTMLElement {
+  const prefix = mode === 'live' ? 'cm-lp' : 'read'
+  const wrapper = document.createElement('section')
+  wrapper.className = `${prefix}-note-embed`
+  if (data.path) wrapper.dataset.notePath = data.path
+  const header = document.createElement('header')
+  header.className = `${prefix}-note-embed-header`
+  const title = document.createElement('span')
+  title.className = `${prefix}-note-embed-title`
+  title.textContent = data.label || data.path?.replace(/\\/g, '/').split('/').pop() || 'Note preview'
+  header.appendChild(title)
+  if (data.path) {
+    const open = document.createElement('button')
+    open.type = 'button'
+    open.className = `${prefix}-note-embed-open`
+    open.textContent = 'Open note'
+    open.title = `Open ${data.path}`
+    open.setAttribute('aria-label', `Open embedded note ${data.path}`)
+    open.addEventListener('mousedown', (event) => event.preventDefault())
+    open.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (open.isConnected) void Promise.resolve(deps.onOpenFile(data.path!)).catch(() => {
+        const status = wrapper.querySelector<HTMLElement>(`.${prefix}-note-embed-status`)
+        if (status) status.textContent = 'Could not open this note.'
+      })
+    })
+    header.appendChild(open)
+  }
+  wrapper.appendChild(header)
+
+  const status = document.createElement('div')
+  status.className = `${prefix}-note-embed-status`
+  status.setAttribute('role', 'status')
+  wrapper.appendChild(status)
+  if (!data.ok) {
+    status.textContent = data.message
+    return wrapper
+  }
+
+  const body = document.createElement('div')
+  body.className = `${prefix}-note-embed-body`
+  body.innerHTML = deps.renderHtml(data.content, data.path, deps.getMediaUrl(), {
+    showFrontmatter: false,
+    embeddedNote: true,
+    nestedNoteEmbed: true,
+  })
+  wrapper.appendChild(body)
+
+  const activateLink = (event: MouseEvent) => {
+    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[data-note-base]')
+    if (!link || !wrapper.contains(link)) return
+    const isMiddle = event.type === 'auxclick' && event.button === 1
+    const isReadClick = mode === 'read' && event.type === 'click' && event.button === 0
+    const isLiveClick = mode === 'live' && event.type === 'click' && event.button === 0 && (event.ctrlKey || event.metaKey)
+    if (!isMiddle && !isReadClick && !isLiveClick) return
+    event.preventDefault()
+    event.stopPropagation()
+    const href = link.getAttribute('href') ?? ''
+    if (href) void deps.onOpenLink(href, isMiddle || event.ctrlKey || event.metaKey, link.dataset.noteBase)
+  }
+  wrapper.addEventListener('click', activateLink)
+  wrapper.addEventListener('auxclick', activateLink)
+  if (mode === 'live') {
+    wrapper.addEventListener('click', (event) => {
+      const target = event.target as Element | null
+      if (target?.closest('.read-code-wrap, .read-code-copy')) void deps.onCodeAction(event)
+    })
+  }
+  wrapper.addEventListener('mousedown', (event) => {
+    const link = (event.target as Element | null)?.closest('a[data-note-base]')
+    if (link && wrapper.contains(link) && (event.button === 1 || (mode === 'live' && (event.ctrlKey || event.metaKey)))) {
+      event.preventDefault()
+    }
+  })
+
+  if (data.truncated) {
+    const truncated = document.createElement('p')
+    truncated.className = `${prefix}-note-embed-truncated`
+    truncated.textContent = 'Preview truncated. Open the note to see the rest.'
+    wrapper.appendChild(truncated)
+  }
+  return wrapper
+}
+
+export function observeReadCodeBlocks(node: HTMLElement): IntersectionObserver | null {
+  const codeElements = Array.from(node.querySelectorAll<HTMLElement>('.read-code-block pre code'))
+  if (codeElements.length === 0) return null
+  if (typeof IntersectionObserver === 'undefined') {
+    for (const codeEl of codeElements) {
+      const lang = extractCodeLanguage(codeEl)
+      if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
+    }
+    return null
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const codeEl = entry.target as HTMLElement
+        observer.unobserve(codeEl)
+        const lang = extractCodeLanguage(codeEl)
+        if (lang) void highlightCodeElement(codeEl, lang).catch(console.error)
+      }
+    },
+    { root: node.closest('.note-scroll'), rootMargin: '400px 0px' },
+  )
+  for (const codeEl of codeElements) {
+    const lang = extractCodeLanguage(codeEl)
+    if (lang) observer.observe(codeEl)
+  }
+  return observer
+}
+
+export function startReadMedia(node: HTMLElement): void {
+  for (const media of node.querySelectorAll<HTMLMediaElement>('audio[data-read-media-src], video[data-read-media-src]')) {
+    const src = media.dataset.readMediaSrc
+    if (!src) continue
+    delete media.dataset.readMediaSrc
+    const kind = media.tagName.toLowerCase()
+    media.addEventListener('error', () => {
+      const fallback = document.createElement('span')
+      fallback.className = 'read-media-fallback'
+      fallback.setAttribute('role', 'status')
+      fallback.textContent = `${kind === 'audio' ? 'Audio' : 'Video'} unavailable: file missing or format unsupported.`
+      media.replaceWith(fallback)
+    }, { once: true })
+    media.src = src
+  }
+}
+
+export function stopReadMedia(node: HTMLElement): void {
+  node.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
+    media.pause()
+    media.removeAttribute('src')
+    media.load()
+  })
+}
+
+export function startReadTextEmbeds(node: HTMLElement, deps: ReadTextEmbedDeps): void {
+  for (const placeholder of node.querySelectorAll<HTMLElement>('.read-text-embed-placeholder[data-embed-source]')) {
+    if (placeholder.dataset.embedLoading === 'true') continue
+    const source = placeholder.dataset.embedSource ?? ''
+    const note = placeholder.dataset.embedNote ?? ''
+    const label = placeholder.dataset.embedLabel ?? ''
+    if (!source || !note) continue
+    placeholder.dataset.embedLoading = 'true'
+    void deps.loadTextEmbed(source, label, note).then((result) => {
+      if (!placeholder.isConnected || placeholder.dataset.embedSource !== source) return
+      const owningNote = placeholder.closest<HTMLElement>('.read-note-embed[data-note-path], .cm-lp-note-embed[data-note-path]')?.dataset.notePath
+        ?? placeholder.closest('.note-panel')?.getAttribute('data-note-path')
+      if (owningNote !== note) return
+      const mode = placeholder.closest('.cm-lp-note-embed') ? 'live' : 'read'
+      placeholder.replaceWith(createTextEmbedView(result, mode, (path) => deps.onOpenFile(path)))
+    }).catch(() => {
+      if (!placeholder.isConnected) return
+      placeholder.replaceWith(createTextEmbedView({
+        ok: false,
+        label,
+        message: 'Could not load this text preview.',
+      }, 'read', (path) => deps.onOpenFile(path)))
+    })
+  }
+}
+
+export function startReadMarkdownEmbeds(
+  node: HTMLElement,
+  codeObservers: IntersectionObserver[],
+  deps: ReadMarkdownEmbedDeps,
+): void {
+  for (const placeholder of node.querySelectorAll<HTMLElement>('.read-note-embed-placeholder[data-embed-source]')) {
+    if (placeholder.dataset.embedLoading === 'true') continue
+    const source = placeholder.dataset.embedSource ?? ''
+    const note = placeholder.dataset.embedNote ?? ''
+    const label = placeholder.dataset.embedLabel ?? ''
+    if (!source || !note) continue
+    placeholder.dataset.embedLoading = 'true'
+    void deps.loadMarkdownNoteEmbed(source, label, note).then((result) => {
+      if (!placeholder.isConnected || placeholder.dataset.embedSource !== source) return
+      if (placeholder.closest('.note-panel')?.getAttribute('data-note-path') !== note) return
+      const view = deps.createNoteEmbedView(result, 'read')
+      placeholder.replaceWith(view)
+      if (result.ok) {
+        startReadMedia(view)
+        startReadTextEmbeds(view, deps)
+        const observer = observeReadCodeBlocks(view)
+        if (observer) codeObservers.push(observer)
+      }
+    }).catch(() => {
+      if (!placeholder.isConnected) return
+      placeholder.replaceWith(deps.createNoteEmbedView({
+        ok: false,
+        label,
+        message: 'Could not load this note preview.',
+      }, 'read'))
+    })
+  }
+}

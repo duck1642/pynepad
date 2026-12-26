@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import ntpath
 import os
 import re
 import secrets
 import stat
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -39,6 +41,19 @@ class HistoryEntry(TypedDict):
     version: str
     reason: HistoryReason
     size_bytes: int
+
+
+class HistoryPathMove(TypedDict):
+    source_path: str
+    destination_path: str
+    source_bucket: Path
+    destination_bucket: Path
+
+
+class HistoryMoveFailure(TypedDict):
+    source_path: str
+    destination_path: str
+    error: str
 
 
 def _workspace_identity(workspace_root: Path) -> str:
@@ -75,6 +90,183 @@ class LocalHistoryStore:
         if not resolved_bucket.is_relative_to(directory):
             raise OSError("Local history entry resolves outside its data directory")
         return resolved_bucket
+
+    def plan_path_moves(
+        self,
+        workspace_root: Path,
+        paths: list[tuple[str, str]],
+    ) -> list[HistoryPathMove]:
+        """Preflight bucket moves without changing any stored history."""
+        root = Path(workspace_root).resolve(strict=True)
+        data_directory = self.data_directory.resolve(strict=False)
+        if data_directory == root or data_directory.is_relative_to(root):
+            raise OSError("Local history storage must stay outside the workspace")
+        workspace_key = hashlib.sha256(
+            os.fsencode(_workspace_identity(root))
+        ).hexdigest()
+        workspace_directory = data_directory / workspace_key
+
+        def bucket(relative_path: str) -> Path:
+            if (
+                not isinstance(relative_path, str)
+                or not relative_path
+                or relative_path.startswith(("/", "\\"))
+                or "\\" in relative_path
+                or any(part in ("", ".", "..") for part in relative_path.split("/"))
+                or ntpath.splitdrive(relative_path)[0]
+            ):
+                raise ValueError("Local history move paths must be workspace-relative")
+            path_key = hashlib.sha256(
+                os.fsencode(_path_identity(relative_path))
+            ).hexdigest()
+            candidate = workspace_directory / path_key
+            for item in (workspace_directory, candidate):
+                try:
+                    mode = item.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                is_junction = getattr(item, "is_junction", lambda: False)()
+                if stat.S_ISLNK(mode) or is_junction:
+                    raise OSError("Local history move encountered a link or junction")
+            resolved = candidate.resolve(strict=False)
+            if not resolved.is_relative_to(data_directory):
+                raise OSError("Local history move resolves outside its data directory")
+            return candidate
+
+        plan: list[HistoryPathMove] = []
+        seen_sources: dict[Path, Path] = {}
+        seen_destinations: dict[Path, Path] = {}
+        for source_path, destination_path in paths:
+            source_bucket = bucket(source_path)
+            destination_bucket = bucket(destination_path)
+            if source_bucket == destination_bucket:
+                continue
+            try:
+                source_mode = source_bucket.lstat().st_mode
+            except FileNotFoundError:
+                if destination_bucket.exists() or destination_bucket.is_symlink():
+                    raise FileExistsError(
+                        f"Stale Local History already exists for {destination_path}"
+                    )
+                continue
+            if not stat.S_ISDIR(source_mode):
+                raise OSError("Local history path is not a regular bucket directory")
+
+            previous_destination = seen_sources.get(source_bucket)
+            if previous_destination is not None and previous_destination != destination_bucket:
+                raise ValueError("Two moved files share one Local History identity")
+            previous_source = seen_destinations.get(destination_bucket)
+            if previous_source is not None and previous_source != source_bucket:
+                raise FileExistsError("Two moved files target one Local History identity")
+            seen_sources[source_bucket] = destination_bucket
+            seen_destinations[destination_bucket] = source_bucket
+            plan.append(
+                {
+                    "source_path": source_path,
+                    "destination_path": destination_path,
+                    "source_bucket": source_bucket,
+                    "destination_bucket": destination_bucket,
+                }
+            )
+
+        source_buckets = set(seen_sources)
+        for move in plan:
+            destination_bucket = move["destination_bucket"]
+            if destination_bucket in source_buckets:
+                raise FileExistsError(
+                    "A Local History destination is another moved file's source"
+                )
+            if destination_bucket.exists() or destination_bucket.is_symlink():
+                raise FileExistsError(
+                    f"Local History already exists for {move['destination_path']}"
+                )
+        return plan
+
+    @staticmethod
+    def _rename_directory_without_replacement(source: Path, destination: Path) -> None:
+        """Atomically rename a bucket only when the destination does not exist."""
+        if os.name == "nt":
+            # os.rename is no-replace on Windows, unlike os.replace.
+            os.rename(source, destination)
+            return
+
+        source_bytes = os.fsencode(source)
+        destination_bytes = os.fsencode(destination)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if sys.platform == "darwin":
+            rename_exclusive = getattr(libc, "renamex_np", None)
+            if rename_exclusive is None:
+                raise OSError("Exclusive directory rename is unavailable on macOS")
+            rename_exclusive.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
+            rename_exclusive.restype = ctypes.c_int
+            result = rename_exclusive(source_bytes, destination_bytes, 0x00000004)
+        elif sys.platform.startswith("linux"):
+            rename_exclusive = getattr(libc, "renameat2", None)
+            if rename_exclusive is None:
+                raise OSError("Exclusive directory rename is unavailable on Linux")
+            rename_exclusive.argtypes = [
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
+            rename_exclusive.restype = ctypes.c_int
+            result = rename_exclusive(-100, source_bytes, -100, destination_bytes, 1)
+        else:
+            raise OSError("Safe Local History moves are unavailable on this platform")
+        if result != 0:
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), str(destination))
+
+    def apply_path_moves(
+        self, plan: list[HistoryPathMove]
+    ) -> list[HistoryMoveFailure]:
+        """Move preflighted buckets and report any buckets left at their old key."""
+        if os.name != "nt" and not (
+            sys.platform == "darwin" or sys.platform.startswith("linux")
+        ):
+            return [
+                {
+                    "source_path": move["source_path"],
+                    "destination_path": move["destination_path"],
+                    "error": "Safe no-replace history moves are unavailable on this platform",
+                }
+                for move in plan
+            ]
+        failures: list[HistoryMoveFailure] = []
+        for move in plan:
+            source = move["source_bucket"]
+            destination = move["destination_bucket"]
+            try:
+                source_is_junction = getattr(source, "is_junction", lambda: False)()
+                destination_is_junction = getattr(
+                    destination, "is_junction", lambda: False
+                )()
+                if not source.is_dir() or source.is_symlink() or source_is_junction:
+                    raise FileNotFoundError("Local History source bucket disappeared")
+                if (
+                    destination.exists()
+                    or destination.is_symlink()
+                    or destination_is_junction
+                ):
+                    raise FileExistsError(
+                        "Local History destination appeared after preflight"
+                    )
+                self._rename_directory_without_replacement(source, destination)
+            except OSError as error:
+                failures.append(
+                    {
+                        "source_path": move["source_path"],
+                        "destination_path": move["destination_path"],
+                        "error": str(error),
+                    }
+                )
+        return failures
 
     @staticmethod
     def _entries(directory: Path) -> list[tuple[Path, int, str, str]]:

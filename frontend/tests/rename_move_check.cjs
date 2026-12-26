@@ -82,6 +82,7 @@ const net = require('node:net');
       window.failNextPlan = false;
       window.failNextMove = false;
       window.partialFailurePath = null;
+      window.historyFailurePath = null;
       window.commitCalls = [];
       window.openFilesCalls = [];
       window.appearance = {
@@ -221,7 +222,15 @@ const net = require('node:net');
               }
             }
             window.partialFailurePath = null;
-            return { destination, updated, failures };
+            const history_failures = window.historyFailurePath
+              ? [{
+                  source_path: window.historyFailurePath,
+                  destination_path: rebase(window.historyFailurePath, source, destination),
+                  error: 'history storage is read-only',
+                }]
+              : [];
+            window.historyFailurePath = null;
+            return { destination, updated, failures, history_failures };
           },
           media_url: async () => 'http://127.0.0.1:12345/image',
         },
@@ -307,11 +316,20 @@ const net = require('node:net');
 
     // 4. Successful folder move (docs -> archive/docs) with partial failure reporting, in-place tab update, link rewrite, preserved unrelated folder & scroll!
     await page.evaluate(() => { window.partialFailurePath = 'archive/docs/sibling.md'; });
+    await page.evaluate(() => { window.historyFailurePath = 'docs/notes.txt'; });
     await page.locator('.note-panel[data-note-path="outside.md"] .cm-scroller').evaluate((el) => { el.scrollTop = 180; });
     await page.getByRole('button', { name: 'docs', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
     await submitInputPrompt('archive/docs');
     await page.locator('.workspace-message').filter({ hasText: 'archive/docs/sibling.md: Note changed on disk' }).waitFor();
+    assert.match(
+      await page.locator('.workspace-message').innerText(),
+      /Local History could not follow the move for docs\/notes\.txt → archive\/docs\/notes\.txt: history storage is read-only\./,
+    );
+    assert.match(
+      await page.locator('.workspace-message').innerText(),
+      /snapshots remain stored under their old path keys/,
+    );
 
     // All 3 tabs stayed open, active tab is still outside.md, moved tabs updated paths in place!
     assert.equal(await page.locator('.document-tab').count(), 3);

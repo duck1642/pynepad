@@ -2415,6 +2415,7 @@
           destination: moveResult.destination,
           updated: moveResult.updated,
           failures: moveResult.failures,
+          historyFailures: moveResult.historyFailures,
         }
         const rewrittenByKey = moveResult.rewrittenByKey
         const updatedKeys = moveResult.updatedKeys
@@ -2475,9 +2476,15 @@
           ? ` Skipped link updates: ${shownSkipped.map((item) => `${item.path}: ${item.reason}`).join('; ')}${remainingSkipped > 0 ? `; and ${remainingSkipped} more` : ''}.`
           : ''
         const syncNote = syncErrors.length ? ` Interface sync issues: ${syncErrors.join(' ')}` : ''
-        if (result.failures.length) {
+        const historyFailureNote = result.historyFailures.length
+          ? ` Local History could not follow the move for ${result.historyFailures.map((item) => `${item.sourcePath} → ${item.destinationPath}: ${item.error}`).join('; ')}. The move completed, and those snapshots remain stored under their old path keys.`
+          : ''
+        if (result.failures.length || result.historyFailures.length) {
+          const linkFailureNote = result.failures.length
+            ? ` Moved, but some notes could not be updated: ${result.failures.map((item) => `${item.path}: ${item.error}`).join('; ')}.`
+            : ' Moved.'
           setWorkspaceMessage(
-            `Moved, but some notes could not be updated: ${result.failures.map((item) => `${item.path}: ${item.error}`).join('; ')}.${skippedNote}${syncNote}`,
+            `${linkFailureNote}${historyFailureNote}${skippedNote}${syncNote}`,
             'warning',
           )
         } else if (skippedItems.length) {

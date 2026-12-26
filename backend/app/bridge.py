@@ -14,7 +14,11 @@ from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app import recovery
-from backend.app.local_history import HistoryEntry, LocalHistoryStore
+from backend.app.local_history import (
+    HistoryEntry,
+    HistoryMoveFailure,
+    LocalHistoryStore,
+)
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
     SETTINGS_PATH,
@@ -128,6 +132,7 @@ class MoveResult(TypedDict):
     destination: str
     updated: list[str]
     failures: list[MoveFailure]
+    history_failures: list[HistoryMoveFailure]
 
 
 class DeleteResult(TypedDict):
@@ -1380,6 +1385,50 @@ class Bridge:
             )
             validate_note_rewrites(tree.root, rewrites, versions)
 
+    @staticmethod
+    def _editable_regular_files_under_move(
+        root: Path,
+        source_path: Path,
+        destination: str,
+        is_directory: bool,
+    ) -> list[tuple[str, str]]:
+        """List moved text files without following symlinks or junctions."""
+        candidates: list[Path] = []
+        if not is_directory:
+            mode = source_path.lstat().st_mode
+            if stat.S_ISREG(mode) and file_open_kind(source_path.name) != "external":
+                candidates.append(source_path)
+        else:
+            pending = [source_path]
+            while pending:
+                directory = pending.pop()
+                with os.scandir(directory) as entries:
+                    for entry in sorted(entries, key=lambda item: item.name):
+                        path = Path(entry.path)
+                        try:
+                            mode = entry.stat(follow_symlinks=False).st_mode
+                        except FileNotFoundError:
+                            continue
+                        is_junction = getattr(path, "is_junction", lambda: False)()
+                        if stat.S_ISLNK(mode) or is_junction:
+                            continue
+                        if stat.S_ISDIR(mode):
+                            pending.append(path)
+                        elif (
+                            stat.S_ISREG(mode)
+                            and file_open_kind(path.name) != "external"
+                        ):
+                            candidates.append(path)
+
+        paths: list[tuple[str, str]] = []
+        source_relative = source_path.relative_to(root).as_posix()
+        for path in candidates:
+            relative = path.relative_to(root).as_posix()
+            paths.append(
+                (relative, path_after_move(relative, source_relative, destination))
+            )
+        return paths
+
     def commit_move(
         self,
         workspace_id: str,
@@ -1413,6 +1462,11 @@ class Bridge:
             else:
                 self.validate_link_plan(workspace_id, snapshots, rewrites)
 
+            history_paths = self._editable_regular_files_under_move(
+                tree.root, source_path, destination, is_directory
+            )
+            history_plan = self._history.plan_path_moves(tree.root, history_paths)
+
             moved_rewrites = [
                 (path_after_move(note["path"], source, destination), note)
                 for note in rewrites
@@ -1442,6 +1496,7 @@ class Bridge:
             # The bridge lock serializes app operations. External writers can still
             # change files between checks, the rename, and individual note saves.
             tree.move_entry(source, destination)
+            history_failures = self._history.apply_path_moves(history_plan)
             if moved_active_note is not None:
                 self._active_note = os.path.normcase(os.path.abspath(moved_active_note))
             if self._open_notes_registered:
@@ -1451,6 +1506,7 @@ class Bridge:
                 "destination": destination,
                 "updated": [],
                 "failures": [],
+                "history_failures": history_failures,
             }
             for path, note in moved_rewrites:
                 try:

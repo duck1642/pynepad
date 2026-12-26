@@ -288,6 +288,43 @@ class LocalHistoryStoreTests(unittest.TestCase):
 
         self.assertEqual(path.read_bytes(), b"before")
 
+    @unittest.skipUnless(os.name == "nt", "Windows path identity")
+    def test_case_only_move_keeps_the_same_history_bucket(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"previous")
+        self.store.record_current_file(
+            self.root, "note.md", path, hashlib.sha256(b"previous").hexdigest()
+        )
+
+        plan = self.store.plan_path_moves(self.root, [("note.md", "NOTE.md")])
+
+        self.assertEqual(plan, [])
+        self.assertEqual(
+            [item["data"] for item in self.store.list_snapshots(self.root, "NOTE.md")],
+            [b"previous"],
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows path identity")
+    def test_plan_rejects_one_source_identity_mapped_to_two_destinations(self) -> None:
+        path = self.root / "folder" / "note.md"
+        path.parent.mkdir()
+        path.write_bytes(b"previous")
+        self.store.record_current_file(
+            self.root,
+            "folder/note.md",
+            path,
+            hashlib.sha256(b"previous").hexdigest(),
+        )
+
+        with self.assertRaisesRegex(ValueError, "share one Local History identity"):
+            self.store.plan_path_moves(
+                self.root,
+                [
+                    ("folder/note.md", "new/one.md"),
+                    ("FOLDER/NOTE.MD", "new/two.md"),
+                ],
+            )
+
 
 class BridgeLocalHistoryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -348,6 +385,268 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             ],
             [b"token = 'before'\n"],
         )
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_move_rekeys_file_history_and_survives_store_restart(self) -> None:
+        path = self.root / "old.md"
+        path.write_bytes(b"version one")
+        before = self.bridge.read_note(self.workspace, "old.md")
+        self.bridge.save_note(self.workspace, "old.md", "version two", before["version"])
+
+        result = self.bridge.commit_move(
+            self.workspace, "old.md", "new.md", None, []
+        )
+
+        self.assertEqual(result["history_failures"], [])
+        self.assertEqual(self.bridge._history.list_snapshots(self.root, "old.md"), [])
+        moved = self.bridge._history.list_snapshots(self.root, "new.md")
+        self.assertEqual([item["data"] for item in moved], [b"version one"])
+        restarted_store = LocalHistoryStore(self.app_data / "history")
+        self.assertEqual(
+            [item["data"] for item in restarted_store.list_snapshots(self.root, "new.md")],
+            [b"version one"],
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_folder_move_rekeys_text_histories_and_keeps_nontext_history_out(self) -> None:
+        source = self.root / "docs"
+        source.mkdir()
+        (self.root / "archive").mkdir()
+        note = source / "note.md"
+        helper = source / "helper.py"
+        image = source / "image.png"
+        note.write_bytes(b"note before")
+        helper.write_bytes(b"code before")
+        image.write_bytes(b"image bytes")
+        for relative, path, content in (
+            ("docs/note.md", note, b"note before"),
+            ("docs/helper.py", helper, b"code before"),
+        ):
+            self.bridge._history.record_current_file(
+                self.root, relative, path, hashlib.sha256(content).hexdigest()
+            )
+        result = self.bridge.commit_move(self.workspace, "docs", "archive/docs", None, [])
+        self.assertEqual(result["history_failures"], [])
+        for name, expected in (("note.md", b"note before"), ("helper.py", b"code before")):
+            self.assertEqual(
+                [
+                    item["data"]
+                    for item in self.bridge._history.list_snapshots(
+                        self.root, f"archive/docs/{name}"
+                    )
+                ],
+                [expected],
+            )
+        self.assertEqual(self.bridge._history.list_snapshots(self.root, "docs/image.png"), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows path semantics")
+    def test_folder_history_enumeration_does_not_follow_junction_or_symlink(self) -> None:
+        source = self.root / "docs"
+        source.mkdir()
+        (source / "note.md").write_bytes(b"note")
+        junction = source / "junction-like"
+        junction.mkdir()
+        (junction / "ignored.md").write_bytes(b"ignored")
+        external_dir = self.base / "external"
+        external_dir.mkdir()
+        (external_dir / "outside.md").write_bytes(b"outside workspace")
+        link = source / "linked-dir"
+        try:
+            os.symlink(external_dir, link, target_is_directory=True)
+        except OSError:
+            link = Path()
+
+        original_is_junction = getattr(Path, "is_junction", None)
+        if original_is_junction is not None:
+            with patch.object(
+                Path,
+                "is_junction",
+                lambda candidate: candidate == junction or original_is_junction(candidate),
+            ):
+                paths = self.bridge._editable_regular_files_under_move(
+                    self.root, source, "archive/docs", True
+                )
+        else:
+            paths = self.bridge._editable_regular_files_under_move(
+                self.root, source, "archive/docs", True
+            )
+        self.assertEqual(paths, [("docs/note.md", "archive/docs/note.md")])
+
+        if link != Path() and (link.is_symlink() or getattr(link, "is_junction", lambda: False)()):
+            link.unlink()
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_stale_destination_history_stops_move_before_workspace_change(self) -> None:
+        source = self.root / "old.md"
+        destination = self.root / "new.md"
+        source.write_bytes(b"new source")
+        destination.write_bytes(b"previous destination")
+        self.bridge._history.record_current_file(
+            self.root,
+            "new.md",
+            destination,
+            hashlib.sha256(b"previous destination").hexdigest(),
+        )
+        destination.unlink()
+
+        with self.assertRaisesRegex(FileExistsError, "Stale Local History"):
+            self.bridge.commit_move(self.workspace, "old.md", "new.md", None, [])
+
+        self.assertEqual(source.read_bytes(), b"new source")
+        self.assertFalse(destination.exists())
+        self.assertEqual(
+            [
+                item["data"]
+                for item in self.bridge._history.list_snapshots(self.root, "new.md")
+            ],
+            [b"previous destination"],
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_preflight_collision_preserves_both_history_buckets_and_workspace_files(self) -> None:
+        source = self.root / "old.md"
+        destination = self.root / "new.md"
+        source.write_bytes(b"source history")
+        destination.write_bytes(b"destination history")
+        for relative, path, content in (
+            ("old.md", source, b"source history"),
+            ("new.md", destination, b"destination history"),
+        ):
+            self.bridge._history.record_current_file(
+                self.root, relative, path, hashlib.sha256(content).hexdigest()
+            )
+        destination.unlink()
+
+        with self.assertRaisesRegex(FileExistsError, "already exists for new.md"):
+            self.bridge.commit_move(self.workspace, "old.md", "new.md", None, [])
+
+        self.assertEqual(source.read_bytes(), b"source history")
+        self.assertFalse(destination.exists())
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "old.md")],
+            [b"source history"],
+        )
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "new.md")],
+            [b"destination history"],
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_history_failure_after_workspace_move_is_reported_and_old_bucket_survives_restart(self) -> None:
+        source = self.root / "old.md"
+        source.write_bytes(b"before")
+        self.bridge._history.record_current_file(
+            self.root, "old.md", source, hashlib.sha256(b"before").hexdigest()
+        )
+        with patch.object(
+            self.bridge._history,
+            "_rename_directory_without_replacement",
+            side_effect=PermissionError("history storage is read-only"),
+        ):
+            result = self.bridge.commit_move(self.workspace, "old.md", "new.md", None, [])
+
+        self.assertEqual((self.root / "new.md").read_bytes(), b"before")
+        self.assertFalse(source.exists())
+        self.assertEqual(
+            result["history_failures"],
+            [
+                {
+                    "source_path": "old.md",
+                    "destination_path": "new.md",
+                    "error": "history storage is read-only",
+                }
+            ],
+        )
+        restarted_store = LocalHistoryStore(self.app_data / "history")
+        self.assertEqual(
+            [item["data"] for item in restarted_store.list_snapshots(self.root, "old.md")],
+            [b"before"],
+        )
+        self.assertEqual(restarted_store.list_snapshots(self.root, "new.md"), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_folder_history_failure_reports_partial_bucket_move(self) -> None:
+        source = self.root / "docs"
+        source.mkdir()
+        (self.root / "archive").mkdir()
+        histories = {
+            "a.md": b"alpha",
+            "b.md": b"beta",
+        }
+        for name, content in histories.items():
+            path = source / name
+            path.write_bytes(content)
+            self.bridge._history.record_current_file(
+                self.root,
+                f"docs/{name}",
+                path,
+                hashlib.sha256(content).hexdigest(),
+            )
+        failed_destination = self.bridge._history._entry_directory(
+            self.root, "archive/docs/b.md"
+        )
+        actual_rename = self.bridge._history._rename_directory_without_replacement
+
+        def fail_one(source_bucket: Path, destination_bucket: Path) -> None:
+            if destination_bucket == failed_destination:
+                raise PermissionError("one bucket is locked")
+            actual_rename(source_bucket, destination_bucket)
+
+        with patch.object(
+            self.bridge._history,
+            "_rename_directory_without_replacement",
+            side_effect=fail_one,
+        ):
+            result = self.bridge.commit_move(
+                self.workspace, "docs", "archive/docs", None, []
+            )
+
+        self.assertEqual(
+            result["history_failures"],
+            [
+                {
+                    "source_path": "docs/b.md",
+                    "destination_path": "archive/docs/b.md",
+                    "error": "one bucket is locked",
+                }
+            ],
+        )
+        self.assertEqual(
+            [
+                item["data"]
+                for item in self.bridge._history.list_snapshots(
+                    self.root, "archive/docs/a.md"
+                )
+            ],
+            [b"alpha"],
+        )
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "docs/b.md")],
+            [b"beta"],
+        )
+        self.assertEqual(
+            self.bridge._history.list_snapshots(self.root, "archive/docs/b.md"), []
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
+    def test_interrupted_move_leaves_source_history_bucket_for_restart_recovery(self) -> None:
+        source = self.root / "old.md"
+        source.write_bytes(b"before")
+        self.bridge._history.record_current_file(
+            self.root, "old.md", source, hashlib.sha256(b"before").hexdigest()
+        )
+
+        with patch.object(self.bridge._history, "apply_path_moves", side_effect=SystemExit(42)):
+            with self.assertRaises(SystemExit):
+                self.bridge.commit_move(self.workspace, "old.md", "new.md", None, [])
+
+        restarted_store = LocalHistoryStore(self.app_data / "history")
+        self.assertEqual((self.root / "new.md").read_bytes(), b"before")
+        self.assertEqual(
+            [item["data"] for item in restarted_store.list_snapshots(self.root, "old.md")],
+            [b"before"],
+        )
+        self.assertEqual(restarted_store.list_snapshots(self.root, "new.md"), [])
 
     @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
     def test_link_rewrite_records_pre_rewrite_content_at_destination_path(self) -> None:

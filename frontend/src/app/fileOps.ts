@@ -37,6 +37,7 @@ export type MoveExecutionResult = {
   updatedKeys: Set<string>
   rewrittenByKey: Map<string, string>
   failures: { path: string; error: string }[]
+  historyFailures: { sourcePath: string; destinationPath: string; error: string }[]
   skipped: { path: string; reason: string }[]
 }
 
@@ -70,6 +71,11 @@ export async function executeWorkspaceMove(
     updatedKeys,
     rewrittenByKey,
     failures: result.failures,
+    historyFailures: result.history_failures.map((failure) => ({
+      sourcePath: failure.source_path,
+      destinationPath: failure.destination_path,
+      error: failure.error,
+    })),
     skipped: plan?.skipped ?? [],
   }
 }

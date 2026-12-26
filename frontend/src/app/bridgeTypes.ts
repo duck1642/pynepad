@@ -270,6 +270,7 @@ export type TreeApi = {
     destination: string
     updated: string[]
     failures: { path: string; error: string }[]
+    history_failures: { source_path: string; destination_path: string; error: string }[]
   }>
   create_note: (id: string, directory: string, name: string) => Promise<string>
   create_directory: (id: string, directory: string, name: string) => Promise<string>

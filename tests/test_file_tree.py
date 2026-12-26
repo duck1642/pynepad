@@ -152,6 +152,7 @@ class MoveCommitTests(unittest.TestCase):
                 "destination": "archive/docs",
                 "updated": ["b.md", "archive/docs/a.md"],
                 "failures": [],
+                "history_failures": [],
             },
         )
         self.assertFalse((self.root / "docs").exists())
@@ -207,7 +208,12 @@ class MoveCommitTests(unittest.TestCase):
         self.assertTrue((self.root / "plain.txt").exists())
         self.assertEqual(
             self.bridge.commit_move(self.workspace, "old.md", "New.MD", None, []),
-            {"destination": "New.MD", "updated": [], "failures": []},
+            {
+                "destination": "New.MD",
+                "updated": [],
+                "failures": [],
+                "history_failures": [],
+            },
         )
         self.assertEqual((self.root / "New.MD").read_bytes(), b"old")
         self.assertEqual(link.read_bytes(), b"[link](old.md?version=1)")
@@ -224,7 +230,13 @@ class MoveCommitTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            result, {"destination": "new.png", "updated": ["link.md"], "failures": []}
+            result,
+            {
+                "destination": "new.png",
+                "updated": ["link.md"],
+                "failures": [],
+                "history_failures": [],
+            },
         )
         self.assertEqual(note.read_bytes(), UTF8_BOM + b"[image](new.png)\r\n")
 
@@ -270,6 +282,7 @@ class MoveCommitTests(unittest.TestCase):
                 "destination": "new.png",
                 "updated": ["b.md"],
                 "failures": [{"path": "a.md", "error": "Note changed on disk"}],
+                "history_failures": [],
             },
         )
         self.assertEqual((self.root / "new.png").read_bytes(), b"image")

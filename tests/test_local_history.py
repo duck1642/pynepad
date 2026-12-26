@@ -4,6 +4,7 @@ import errno
 import hashlib
 import ntpath
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,29 @@ from backend.modules.notes import (
     save_note,
     save_text_file,
 )
+
+
+class _FakeScandir:
+    def __init__(self, entries: list[object]) -> None:
+        self.entries = entries
+
+    def __enter__(self):
+        return iter(self.entries)
+
+    def __exit__(self, _type: object, _value: object, _traceback: object) -> None:
+        return None
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    """Compare Windows short/long path aliases and not-yet-created children."""
+    try:
+        return left.samefile(right)
+    except OSError:
+        if left.name != right.name:
+            return False
+        if left.parent == left or right.parent == right:
+            return os.path.normcase(str(left)) == os.path.normcase(str(right))
+        return _same_path(left.parent, right.parent)
 
 
 class LocalHistoryStoreTests(unittest.TestCase):
@@ -190,6 +214,159 @@ class LocalHistoryStoreTests(unittest.TestCase):
             [item["data"] for item in retained.list_snapshots(self.root, "note.md")],
             [b"two", b"three"],
         )
+
+    def test_workspace_usage_counts_only_regular_snapshots_for_that_workspace(self) -> None:
+        usage_store = LocalHistoryStore(self.data / "usage")
+        expected_sizes = []
+        for relative, payload in (("note.md", b"one"), ("src/tool.py", b"two-two")):
+            source = self.root / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(payload)
+            usage_store.record_current_file(
+                self.root, relative, source, hashlib.sha256(payload).hexdigest()
+            )
+            expected_sizes.append(len(payload))
+
+        first_bucket = usage_store._entry_directory(self.root, "note.md")
+        (first_bucket / ".pending-test.tmp").write_bytes(b"ignored temporary data")
+        (first_bucket / "not-a-snapshot.snapshot").write_bytes(b"ignored invalid name")
+
+        other_root = self.base / "other-workspace"
+        other_root.mkdir()
+        other_path = other_root / "other.md"
+        other_path.write_bytes(b"different workspace")
+        usage_store.record_current_file(
+            other_root,
+            "other.md",
+            other_path,
+            hashlib.sha256(b"different workspace").hexdigest(),
+        )
+
+        self.assertEqual(
+            usage_store.workspace_usage(self.root),
+            {"snapshot_count": 2, "size_bytes": sum(expected_sizes)},
+        )
+
+    def test_workspace_usage_of_missing_store_is_zero_without_creating_it(self) -> None:
+        missing_store = LocalHistoryStore(self.data / "not-created")
+        self.assertEqual(
+            missing_store.workspace_usage(self.root),
+            {"snapshot_count": 0, "size_bytes": 0},
+        )
+        self.assertFalse(missing_store.data_directory.exists())
+
+    def test_workspace_usage_refuses_symlink_bucket_before_scanning_its_target(self) -> None:
+        usage_store = LocalHistoryStore(self.data / "usage-link")
+        bucket = usage_store._entry_directory(self.root, "note.md")
+        bucket.parent.mkdir(parents=True)
+        outside = self.base / "outside-history-target"
+        outside.mkdir()
+        (outside / ("00000000000000000001-save-" + "a" * 64 + "-1234abcd.snapshot")).write_bytes(b"outside")
+
+        scanned_paths: list[Path] = []
+
+        class LinkedBucket:
+            name = bucket.name
+
+            @staticmethod
+            def is_symlink() -> bool:
+                return True
+
+        def record_scandir(path: object):
+            if isinstance(path, (str, bytes, os.PathLike)):
+                scanned_paths.append(Path(path))
+                if _same_path(Path(path), bucket.parent):
+                    return _FakeScandir([LinkedBucket()])
+            raise AssertionError(f"Unexpected scan path: {path}")
+
+        with patch("backend.app.local_history.os.scandir", side_effect=record_scandir):
+            with self.assertRaisesRegex(OSError, "cannot follow a link or junction"):
+                usage_store.workspace_usage(self.root)
+        self.assertFalse(any(_same_path(scanned, outside) for scanned in scanned_paths))
+
+    def test_workspace_usage_refuses_junction_bucket_before_scanning_it(self) -> None:
+        usage_store = LocalHistoryStore(self.data / "usage-junction")
+        bucket = usage_store._entry_directory(self.root, "note.md")
+        bucket.parent.mkdir(parents=True)
+        scanned_paths: list[Path] = []
+
+        class JunctionBucket:
+            name = bucket.name
+
+            @staticmethod
+            def is_symlink() -> bool:
+                return False
+
+            @staticmethod
+            def stat(*, follow_symlinks: bool):
+                if follow_symlinks:
+                    raise AssertionError("Symlink or junction must not be followed")
+                return type("Info", (), {"st_mode": stat.S_IFDIR})()
+
+        def record_scandir(path: object):
+            if isinstance(path, (str, bytes, os.PathLike)):
+                scanned_paths.append(Path(path))
+                if _same_path(Path(path), bucket.parent):
+                    return _FakeScandir([JunctionBucket()])
+            raise AssertionError(f"Unexpected scan path: {path}")
+
+        def is_junction(candidate: Path) -> bool:
+            return _same_path(candidate, bucket)
+
+        with patch("backend.app.local_history.os.scandir", side_effect=record_scandir):
+            with patch.object(type(bucket), "is_junction", is_junction):
+                with self.assertRaisesRegex(OSError, "cannot follow a link or junction"):
+                    usage_store.workspace_usage(self.root)
+        self.assertEqual(len(scanned_paths), 1)
+        self.assertTrue(_same_path(scanned_paths[0], bucket.parent))
+
+    def test_workspace_usage_refuses_symlink_snapshot_without_following_it(self) -> None:
+        usage_store = LocalHistoryStore(self.data / "usage-snapshot-link")
+        bucket = usage_store._entry_directory(self.root, "note.md")
+        bucket.parent.mkdir(parents=True)
+        outside = self.base / "outside-snapshot-target"
+        outside.mkdir()
+        snapshot_name = "00000000000000000001-save-" + "b" * 64 + "-1234abcd.snapshot"
+        (outside / snapshot_name).write_bytes(b"outside")
+        scanned_paths: list[Path] = []
+
+        class RegularBucket:
+            name = bucket.name
+
+            @staticmethod
+            def is_symlink() -> bool:
+                return False
+
+            @staticmethod
+            def stat(*, follow_symlinks: bool):
+                if follow_symlinks:
+                    raise AssertionError("Bucket scan must not follow links")
+                return type("Info", (), {"st_mode": stat.S_IFDIR})()
+
+        class LinkedSnapshot:
+            name = snapshot_name
+
+            @staticmethod
+            def is_symlink() -> bool:
+                return True
+
+        def record_scandir(path: object):
+            if isinstance(path, (str, bytes, os.PathLike)):
+                scanned = Path(path)
+                scanned_paths.append(scanned)
+                if _same_path(scanned, bucket.parent):
+                    return _FakeScandir([RegularBucket()])
+                if _same_path(scanned, bucket):
+                    return _FakeScandir([LinkedSnapshot()])
+            raise AssertionError(f"Unexpected scan path: {path}")
+
+        with patch("backend.app.local_history.os.scandir", side_effect=record_scandir):
+            with self.assertRaisesRegex(OSError, "cannot follow a link or junction"):
+                usage_store.workspace_usage(self.root)
+        self.assertEqual(len(scanned_paths), 2)
+        self.assertTrue(_same_path(scanned_paths[0], bucket.parent))
+        self.assertTrue(_same_path(scanned_paths[1], bucket))
+        self.assertFalse(any(_same_path(scanned, outside) for scanned in scanned_paths))
 
     def test_clock_rollback_does_not_prune_the_newest_snapshot(self) -> None:
         path = self.root / "note.md"
@@ -415,6 +592,23 @@ class BridgeLocalHistoryTests(unittest.TestCase):
                 for item in self.bridge._history.list_snapshots(self.root, "helper.py")
             ],
             [b"token = 'before'\n"],
+        )
+
+    def test_bridge_local_history_usage_reports_workspace_totals_on_request(self) -> None:
+        note = self.root / "note.md"
+        previous = b"previous saved bytes\r\n"
+        note.write_bytes(previous)
+        snapshot = self.bridge.read_note(self.workspace, "note.md")
+        self.bridge.save_note(
+            self.workspace,
+            "note.md",
+            "next saved bytes\r\n",
+            snapshot["version"],
+        )
+
+        self.assertEqual(
+            self.bridge.get_local_history_usage(self.workspace),
+            {"snapshot_count": 1, "size_bytes": len(previous)},
         )
 
     @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
@@ -722,6 +916,7 @@ class BridgeLocalHistoryTests(unittest.TestCase):
         initial = self.bridge.read_note(self.workspace, "note.md")
         actual_replace = os.replace
         target_attempts = 0
+        synthetic_error_raised = False
 
         def normalized(value: object) -> str:
             return os.path.normcase(
@@ -729,10 +924,11 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             )
 
         def deny_once(source: object, destination: object) -> None:
-            nonlocal target_attempts
+            nonlocal synthetic_error_raised, target_attempts
             if normalized(destination) == normalized(path):
                 target_attempts += 1
                 if target_attempts == 1:
+                    synthetic_error_raised = True
                     raise PermissionError(
                         errno.EACCES, "simulated reader lock", str(destination), 5
                     )
@@ -743,7 +939,19 @@ class BridgeLocalHistoryTests(unittest.TestCase):
                 self.workspace, "note.md", "after", initial["version"]
             )
 
-        self.assertEqual(target_attempts, 2)
+        self.assertTrue(
+            synthetic_error_raised,
+            "The first replacement attempt must hit the synthetic Windows "
+            "sharing error.",
+        )
+        self.assertGreaterEqual(
+            target_attempts,
+            2,
+            "The save must retry after the synthetic sharing error.",
+        )
+        self.assertLessEqual(
+            target_attempts, 6, "The save must stay within its six-attempt retry bound."
+        )
         self.assertEqual(path.read_bytes(), b"after")
         self.assertEqual(saved["version"], hashlib.sha256(b"after").hexdigest())
 

@@ -5,6 +5,7 @@
     LocalHistoryEntry,
     LocalHistoryList,
     LocalHistorySnapshot,
+    LocalHistoryUsage,
   } from '../app/bridgeTypes'
   import type { LoadedFileSnapshot } from '../sharedTypes'
 
@@ -45,6 +46,10 @@
   let copying = $state(false)
   let loading = $state(false)
   let message = $state('')
+  let usageExpanded = $state(false)
+  let usageLoading = $state(false)
+  let usageError = $state('')
+  let usage = $state<LocalHistoryUsage | null>(null)
   let generation = 0
   let restoreAllowed = $derived(
     Boolean(currentVersion)
@@ -104,6 +109,10 @@
     selectedId = ''
     currentVersion = ''
     message = ''
+    usageExpanded = false
+    usageLoading = false
+    usageError = ''
+    usage = null
     loading = true
     requestAnimationFrame(() => dialogEl?.focus())
     if (!api?.list_local_history) {
@@ -123,6 +132,46 @@
       }
     } finally {
       if (token === generation) loading = false
+    }
+  }
+
+  async function toggleWorkspaceUsage() {
+    if (usageExpanded && !usageError) {
+      usageExpanded = false
+      return
+    }
+
+    usageExpanded = true
+    if (usageLoading || usage) return
+    const api = window.pywebview?.api
+    const token = generation
+    if (!api?.get_local_history_usage) {
+      usageError = 'Workspace Local History usage is unavailable in this app session.'
+      return
+    }
+
+    usageLoading = true
+    usageError = ''
+    try {
+      const result = await api.get_local_history_usage(workspaceId)
+      if (token !== generation) return
+      if (
+        !Number.isSafeInteger(result.snapshot_count)
+        || result.snapshot_count < 0
+        || !Number.isSafeInteger(result.size_bytes)
+        || result.size_bytes < 0
+      ) {
+        throw new Error('The workspace Local History usage result is invalid.')
+      }
+      usage = result
+    } catch (error) {
+      if (token === generation) {
+        usageError = error instanceof Error
+          ? error.message
+          : 'Could not calculate workspace Local History usage.'
+      }
+    } finally {
+      if (token === generation) usageLoading = false
     }
   }
 
@@ -284,6 +333,29 @@
               {/each}
             </div>
           {/if}
+          <div class="history-usage">
+            <button
+              type="button"
+              class="history-usage-toggle"
+              aria-expanded={usageExpanded}
+              aria-controls="history-workspace-usage"
+              disabled={usageLoading}
+              onclick={() => void toggleWorkspaceUsage()}
+            >
+              {!usageExpanded ? 'Show workspace usage' : usageError ? 'Retry workspace usage' : 'Hide workspace usage'}
+            </button>
+            {#if usageExpanded}
+              <div id="history-workspace-usage" class="history-usage-result">
+                {#if usageLoading}
+                  <p role="status">Calculating workspace usage…</p>
+                {:else if usageError}
+                  <p role="alert">{usageError}</p>
+                {:else if usage}
+                  <p role="status">{usage.snapshot_count} {usage.snapshot_count === 1 ? 'snapshot' : 'snapshots'} · {sizeLabel(usage.size_bytes)} in this workspace</p>
+                {/if}
+              </div>
+            {/if}
+          </div>
         </div>
 
         <div class="history-preview-column">
@@ -346,6 +418,7 @@
   .history-content{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);flex:1;min-height:0}
   .history-list-column,.history-preview-column{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px}.history-list-column{border-right:1px solid var(--border)}.history-content h3{margin:0 0 10px;font-size:.82rem;font-weight:600;color:var(--ink-muted)}
   .history-list{display:flex;flex-direction:column;gap:4px;overflow:auto}.history-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.history-entry:hover{background:var(--bg-elevated)}.history-entry.selected{border-color:var(--border);background:var(--bg-elevated)}.history-entry strong{font-size:.82rem;font-weight:550}.history-entry span,.history-muted,.history-version-meta{font-size:.75rem;color:var(--ink-muted)}
+  .history-usage{margin-top:auto;padding-top:10px}.history-usage-toggle{padding:5px 0;border:0;background:transparent;color:var(--link);font:inherit;font-size:.76rem;text-align:left;cursor:pointer}.history-usage-toggle:hover{text-decoration:underline}.history-usage-toggle:disabled{opacity:.6;cursor:wait}.history-usage-result p{margin:5px 0 0;font-size:.75rem;color:var(--ink-muted);overflow-wrap:anywhere}.history-usage-result [role=alert]{color:var(--error)}
   .history-version-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.history-version-meta span+span::before{content:'·';margin-right:8px;color:var(--ink-faint)}
   .history-preview{flex:1;min-height:120px;margin:0;padding:12px;overflow:auto;border:1px solid var(--border);border-radius:7px;background:var(--bg-app);color:var(--ink);font:12px/1.5 var(--font-mono);white-space:pre;tab-size:4}
   .history-copy-form{display:grid;grid-template-columns:minmax(180px,auto) minmax(0,1fr);align-items:center;gap:8px 12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-app)}.history-copy-form label{font-size:.8rem;color:var(--ink-muted)}.history-copy-form input{min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-sheet);color:var(--ink);font:inherit;font-size:.82rem}.history-copy-form p{grid-column:1/-1;margin:0;color:var(--ink-muted);font-size:.76rem}.history-copy-form>div{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}.history-copy-form button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-copy-form button:disabled{opacity:.45;cursor:default}.history-copy-form .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}

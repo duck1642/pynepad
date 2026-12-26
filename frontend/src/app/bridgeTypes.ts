@@ -56,6 +56,11 @@ export type LocalHistoryList = {
   entries: LocalHistoryEntry[]
 }
 
+export type LocalHistoryUsage = {
+  snapshot_count: number
+  size_bytes: number
+}
+
 export type LocalHistorySnapshot = Omit<LocalHistoryEntry, 'size_bytes'> & {
   content: string
   has_bom: boolean
@@ -228,6 +233,7 @@ export type TreeApi = {
   read_note: (id: string, path: string) => Promise<NoteSnapshot>
   read_text_file?: (id: string, path: string) => Promise<TextFileReadResult>
   list_local_history?: (id: string, path: string) => Promise<LocalHistoryList>
+  get_local_history_usage?: (id: string) => Promise<LocalHistoryUsage>
   get_local_history_snapshot?: (
     id: string,
     path: string,

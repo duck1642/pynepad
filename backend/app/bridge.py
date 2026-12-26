@@ -17,6 +17,7 @@ from backend.app import recovery
 from backend.app.local_history import (
     HistoryEntry,
     HistoryMoveFailure,
+    HistoryUsage,
     LocalHistoryStore,
 )
 from backend.app.settings import (
@@ -1184,6 +1185,12 @@ class Bridge:
                 "current_version": current["version"],
                 "entries": self._history.list_entries(root, path),
             }
+
+    def get_local_history_usage(self, workspace_id: str) -> HistoryUsage:
+        """Count retained snapshots for the active workspace on demand."""
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            return self._history.workspace_usage(root)
 
     def get_local_history_snapshot(
         self, workspace_id: str, path: str, snapshot_id: str

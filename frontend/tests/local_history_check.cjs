@@ -75,6 +75,8 @@ const net = require('node:net');
         otherEntry,
         restoreCalls: [],
         copyCalls: [],
+        usageCalls: [],
+        usageFails: false,
         treeRefreshCalls: [],
         preservedContent: null,
         holdNextRestore: false,
@@ -126,6 +128,11 @@ const net = require('node:net');
             note.version = `saved-${Date.now()}`;
             note.has_bom = hasBom;
             return { ...note };
+          },
+          get_local_history_usage: async (id) => {
+            window.historyTest.usageCalls.push(id);
+            if (window.historyTest.usageFails) throw Error('Could not inspect Local History because a linked folder was found.');
+            return { snapshot_count: 6, size_bytes: 4096 };
           },
           list_local_history: async (_id, filePath) => {
             if (filePath === note.path) return { path: filePath, current_version: note.version, entries: [historyEntry] };
@@ -195,6 +202,18 @@ const net = require('node:net');
     const dialog = await openHistory();
     await dialog.getByRole('heading', { name: 'Saved versions' }).waitFor();
     await dialog.getByText(/Older saved version/).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), [],
+      'Opening a per-file history dialog must not scan workspace history usage automatically.');
+    await dialog.getByRole('button', { name: 'Show workspace usage' }).click();
+    await dialog.getByRole('status').getByText('6 snapshots · 4.0 KB in this workspace').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), ['history-workspace'],
+      'Workspace usage is requested only after the user asks for it.');
+    await dialog.getByRole('button', { name: 'Hide workspace usage' }).click();
+    await dialog.getByRole('button', { name: 'Show workspace usage' }).click();
+    await dialog.getByText('6 snapshots · 4.0 KB in this workspace').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), ['history-workspace'],
+      'Reopening already loaded usage does not repeat the scan.');
+
     const restoreButton = dialog.getByRole('button', { name: 'Restore this version' });
     assert.equal(await restoreButton.isDisabled(), false,
       'A clean file with a matching saved version can be restored without first opening a comparison.');
@@ -309,6 +328,22 @@ const net = require('node:net');
       'The file tree should refresh after the copy is created.');
     assert.equal(await dirtyDialog.isVisible(), true, 'Creating a copy should leave the original history dialog open.');
     await dirtyDialog.getByRole('button', { name: 'Close Local History' }).click();
+
+    await page.evaluate(() => { window.historyTest.usageFails = true; });
+    const usageErrorDialog = await openHistory();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), ['history-workspace'],
+      'Opening a new history dialog still must not start a usage scan.');
+    await usageErrorDialog.getByRole('button', { name: 'Show workspace usage' }).click();
+    await usageErrorDialog.getByRole('alert').getByText(/linked folder was found/).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), ['history-workspace', 'history-workspace'],
+      'The user-visible error follows the single on-demand scan.');
+    await page.evaluate(() => { window.historyTest.usageFails = false; });
+    await usageErrorDialog.getByRole('button', { name: 'Retry workspace usage' }).click();
+    await usageErrorDialog.getByRole('status').getByText('6 snapshots · 4.0 KB in this workspace').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.historyTest.usageCalls), [
+      'history-workspace', 'history-workspace', 'history-workspace',
+    ], 'An explicit retry performs one new usage request.');
+    await usageErrorDialog.getByRole('button', { name: 'Close Local History' }).click();
 
     assert.deepEqual(pageErrors, [], 'The page should not report runtime errors.');
     console.log('headless Local History checks passed');

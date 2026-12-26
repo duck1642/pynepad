@@ -19,6 +19,7 @@ _SNAPSHOT_NAME = re.compile(
     r"^(\d{20})-(?:(save|replace|link-rewrite|restore)-)?"
     r"([0-9a-f]{64})-([0-9a-f]{8})\.snapshot$"
 )
+_BUCKET_NAME = re.compile(r"^[0-9a-f]{64}$")
 _CHUNK_SIZE = 1024 * 1024
 HistoryReason = Literal["save", "replace", "link-rewrite", "restore"]
 
@@ -40,6 +41,11 @@ class HistoryEntry(TypedDict):
     created_ns: int
     version: str
     reason: HistoryReason
+    size_bytes: int
+
+
+class HistoryUsage(TypedDict):
+    snapshot_count: int
     size_bytes: int
 
 
@@ -392,6 +398,75 @@ class LocalHistoryStore:
         """Apply the retention limit after a deferred restore has committed."""
         directory = self._entry_directory(workspace_root, relative_path)
         self._prune(self._entries(directory))
+
+    def workspace_usage(self, workspace_root: Path) -> HistoryUsage:
+        """Count this workspace's snapshot files without reading their contents."""
+        root = Path(workspace_root).resolve(strict=True)
+        data_directory = Path(os.path.abspath(self.data_directory))
+        if data_directory == root or data_directory.is_relative_to(root):
+            raise OSError("Local History storage must stay outside the workspace")
+
+        # Inspect path components with lstat before opening the storage root. This
+        # rejects configured symlinks/junctions instead of silently scanning their
+        # targets. A missing component simply means there is no history yet.
+        cursor = Path(data_directory.anchor)
+        for part in data_directory.parts[1:]:
+            cursor /= part
+            try:
+                info = cursor.lstat()
+            except FileNotFoundError:
+                return {"snapshot_count": 0, "size_bytes": 0}
+            if stat.S_ISLNK(info.st_mode) or getattr(
+                cursor, "is_junction", lambda: False
+            )():
+                raise OSError("Local History usage cannot follow a link or junction")
+        if not data_directory.is_dir():
+            raise OSError("Local History storage is not a directory")
+
+        workspace_key = hashlib.sha256(
+            os.fsencode(_workspace_identity(root))
+        ).hexdigest()
+        workspace_directory = data_directory / workspace_key
+        try:
+            workspace_info = workspace_directory.lstat()
+        except FileNotFoundError:
+            return {"snapshot_count": 0, "size_bytes": 0}
+        if stat.S_ISLNK(workspace_info.st_mode) or getattr(
+            workspace_directory, "is_junction", lambda: False
+        )():
+            raise OSError("Local History usage cannot follow a link or junction")
+        if not stat.S_ISDIR(workspace_info.st_mode):
+            raise OSError("Local History workspace storage is not a directory")
+
+        snapshot_count = 0
+        size_bytes = 0
+        with os.scandir(workspace_directory) as buckets:
+            for bucket_entry in buckets:
+                if _BUCKET_NAME.fullmatch(bucket_entry.name) is None:
+                    continue
+                bucket_path = workspace_directory / bucket_entry.name
+                if bucket_entry.is_symlink() or getattr(
+                    bucket_path, "is_junction", lambda: False
+                )():
+                    raise OSError("Local History usage cannot follow a link or junction")
+                bucket_info = bucket_entry.stat(follow_symlinks=False)
+                if not stat.S_ISDIR(bucket_info.st_mode):
+                    raise OSError("Local History snapshot bucket is not a directory")
+
+                with os.scandir(bucket_path) as snapshots:
+                    for snapshot_entry in snapshots:
+                        if _SNAPSHOT_NAME.fullmatch(snapshot_entry.name) is None:
+                            continue
+                        snapshot_path = bucket_path / snapshot_entry.name
+                        if snapshot_entry.is_symlink() or getattr(
+                            snapshot_path, "is_junction", lambda: False
+                        )():
+                            raise OSError("Local History usage cannot follow a link or junction")
+                        snapshot_info = snapshot_entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(snapshot_info.st_mode):
+                            snapshot_count += 1
+                            size_bytes += snapshot_info.st_size
+        return {"snapshot_count": snapshot_count, "size_bytes": size_bytes}
 
     def list_entries(
         self, workspace_root: Path, relative_path: str

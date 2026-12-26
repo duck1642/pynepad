@@ -24,6 +24,15 @@
             "body": 400,
             "monospace": 400
         },
+        "markdown": {
+            "heading_font": null,
+            "heading_weight": null,
+            "heading_italic": false,
+            "blockquote_weight": null,
+            "blockquote_italic": false,
+            "table_striped": false,
+            "frontmatter_font": "ui"
+        },
         "theme_overrides": {},
         "custom_themes": {},
         "file_icons": {
@@ -33,6 +42,10 @@
     },
     "attachment_folder": ".attachments",
     "new_notes_folder": ".",
+    "templates_folder": null,
+    "template_date_format": "YYYY-MM-DD",
+    "template_time_format": "HH:mm",
+    "default_note_mode": "live",
     "deletion_mode": "recycle_bin",
     "trash_bin_folder": null,
     "automatic_link_update": true,

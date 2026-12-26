@@ -28,6 +28,9 @@ const net = require('node:net');
         body: Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex'),
       });
     });
+    if (process.env.ACORN_SELECTION_TOOLBAR_ONLY) {
+      await page.addInitScript(() => { window.testSelectionToolbar = true; });
+    }
     await page.addInitScript(() => {
       let rev = 0, hold = false, release;
       const notes = new Map([
@@ -78,6 +81,10 @@ const net = require('node:net');
         return revision;
       };
       window.pywebview.api.discard_draft = async (_id, _path, revision) => { drafts.delete(revision); };
+      if (window.testSelectionToolbar) {
+        const getSettings = window.pywebview.api.get_settings;
+        window.pywebview.api.get_settings = async () => ({ ...await getSettings(), selection_toolbar: {mode:'auto', delay:500} });
+      }
       let holdAttachmentSave = false; let releaseAttachmentSave; let failNextAttachment = false;
       window.attachmentCalls = [];
       window.holdAttachmentSave = () => { holdAttachmentSave = true; };
@@ -105,6 +112,74 @@ const net = require('node:net');
       await page.getByRole('option', {name: new RegExp(label, 'i')}).click();
     };
     const originalTemplateDoc = await editorFor('note.md').innerText();
+    if (process.env.ACORN_HIGHLIGHT_ONLY) {
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Source'}).click();
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.insertText('==blue:Blue== and ==Default== and `==code==`');
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Live'}).click();
+      await notePanel('note.md').locator('.cm-lp-highlight').first().waitFor();
+      assert.equal(await notePanel('note.md').locator('.cm-lp-highlight').count(), 2);
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Read'}).click();
+      assert.equal(await notePanel('note.md').locator('.note-read mark[data-highlight="blue"]').innerText(), 'Blue');
+      assert.equal(await notePanel('note.md').locator('.note-read mark').count(), 2);
+      console.log('headless Live and Read highlight checks passed');
+      return;
+    }
+    if (process.env.ACORN_SELECTION_TOOLBAR_ONLY) {
+      await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Source'}).click();
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.press('Control+Shift+ArrowLeft');
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.keyboard.press('Escape');
+      await page.locator('.selection-format-toolbar').waitFor({state:'detached'});
+      await page.keyboard.press('Control+End');
+      await page.keyboard.press('Control+Shift+ArrowLeft');
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Bold'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# **Initial**');
+      await editorFor('note.md').press('Control+z');
+      assert.equal(await editorFor('note.md').innerText(), '# Initial');
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.press('Control+Shift+ArrowLeft');
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      assert.equal(await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).getAttribute('aria-expanded'), 'true');
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'blue highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# ==blue:Initial==');
+      // Switch color while inner text stays selected
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'green highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# ==green:Initial==');
+      // Clicking the same color toggles highlight off
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'green highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# Initial');
+      // Re-apply and remove using Clear highlight button
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'purple highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# ==purple:Initial==');
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Clear highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# Initial');
+      // Verify single undo restores previous highlight state
+      await editorFor('note.md').press('Control+z');
+      assert.equal(await editorFor('note.md').innerText(), '# ==purple:Initial==');
+      // Default highlight has no name prefix
+      await editorFor('note.md').focus();
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Default highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '# ==Initial==');
+      console.log('headless selection toolbar formatting, color, clear and undo passed');
+      return;
+    }
     if (process.env.ACORN_TEMPLATE_YAML_ONLY) {
       // Insertion inside YAML targets the real document and undoes as one edit.
       for (const mode of ['Source', 'Live']) {

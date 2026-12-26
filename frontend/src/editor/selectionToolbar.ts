@@ -1,0 +1,280 @@
+import { syntaxTree } from '@codemirror/language'
+import { isolateHistory } from '@codemirror/commands'
+import { EditorSelection } from '@codemirror/state'
+import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { icons } from '../components/icons'
+import { findFrontmatterBounds } from './frontmatter'
+import {
+  DEFAULT_HIGHLIGHT_COLORS,
+  buildHighlightColorMap,
+  type HighlightColor,
+} from './highlightSyntax'
+import { insertLink, wrapSelection } from './markdownEditor'
+
+export type SelectionToolbarOptions = { mode: 'off' | 'auto' | 'context'; delay: number }
+
+function svgIcon(name: keyof typeof icons, extraClass = ''): string {
+  const cls = extraClass ? ` class="${extraClass}"` : ''
+  return `<svg${cls} viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`
+}
+
+/** Keep toolbar actions on the same CodeMirror document and selection. */
+export function selectionToolbarExtension(
+  options: () => SelectionToolbarOptions,
+  getHighlightColors: () => HighlightColor[] = () => DEFAULT_HIGHLIGHT_COLORS,
+) {
+  return ViewPlugin.fromClass(class {
+    private toolbar: HTMLDivElement | null = null
+    private timer: ReturnType<typeof setTimeout> | undefined
+    private dismissed = false
+    private selecting = false
+    private outside = (event: PointerEvent) => {
+      if (this.toolbar && !this.toolbar.contains(event.target as Node)) this.hide()
+    }
+    private closeOnScroll = () => this.hide()
+    private releaseSelection = () => {
+      if (!this.selecting) return
+      this.selecting = false
+      if (options().mode === 'auto' && this.view.hasFocus) this.schedule()
+    }
+    constructor(private view: EditorView) {
+      document.addEventListener('pointerdown', this.outside, true)
+      document.addEventListener('mouseup', this.releaseSelection)
+      window.addEventListener('scroll', this.closeOnScroll, true)
+      window.addEventListener('resize', this.closeOnScroll)
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet) {
+        this.hide()
+        this.dismissed = false
+        if (options().mode === 'auto' && !this.selecting) this.schedule()
+      }
+    }
+    private eligible(): boolean {
+      const { state } = this.view
+      const selection = state.selection.main
+      if (state.readOnly || state.selection.ranges.length !== 1 || selection.empty) return false
+      if (state.doc.lineAt(selection.from).number !== state.doc.lineAt(selection.to).number) return false
+      const firstLine = state.doc.line(1).text.replace(/^\uFEFF/, '')
+      const fm = /^---[ \t]*$/.test(firstLine) ? findFrontmatterBounds(state.doc.toString()) : null
+      if (fm && selection.from < fm.blockTo) return false
+      for (const position of [selection.from, Math.max(selection.from, selection.to - 1)]) {
+        for (let node = syntaxTree(state).resolveInner(position, 1); node; node = node.parent!) {
+          if (['InlineCode', 'FencedCode', 'CodeBlock', 'Link', 'Image'].includes(node.name)) return false
+          if (!node.parent) break
+        }
+      }
+      return true
+    }
+    private schedule() {
+      clearTimeout(this.timer)
+      if (!this.eligible()) return
+      this.timer = setTimeout(() => { if (!this.dismissed) this.show(false) }, options().delay)
+    }
+    private hide() {
+      clearTimeout(this.timer)
+      this.toolbar?.remove()
+      this.toolbar = null
+    }
+    private show(context: boolean) {
+      if (!this.eligible() || !this.view.hasFocus) return
+      this.hide()
+      const selection = this.view.state.selection.main
+      const from = this.view.coordsAtPos(selection.from)
+      const to = this.view.coordsAtPos(selection.to)
+      if (!from || !to) return
+
+      const palette = getHighlightColors()
+      const colorMap = buildHighlightColorMap(palette)
+
+      const resolveHighlightRange = (view: EditorView): {
+        replaceFrom: number
+        replaceTo: number
+        innerText: string
+        colorId: string | null
+        alreadyHighlighted: boolean
+      } | null => {
+        const { from: selFrom, to: selTo } = view.state.selection.main
+        const selected = view.state.sliceDoc(selFrom, selTo)
+        if (!selected) return null
+        const parseBody = (body: string) => {
+          const named = /^([a-z0-9_-]{1,32}):([\s\S]+)$/i.exec(body)
+          if (named && colorMap.has(named[1].toLowerCase())) {
+            return { colorId: named[1].toLowerCase(), innerText: named[2] }
+          }
+          return { colorId: 'default', innerText: body }
+        }
+        // Case 1: full ==[name:]text== selected
+        const fullMatch = /^==([\s\S]*?)==$/.exec(selected)
+        if (fullMatch && fullMatch[1]) {
+          const parsed = parseBody(fullMatch[1])
+          if (!parsed.innerText.trim()) return null
+          return { replaceFrom: selFrom, replaceTo: selTo, ...parsed, alreadyHighlighted: true }
+        }
+        // Case 2: inner text selected inside ==[name:]text==
+        const suffix = view.state.sliceDoc(selTo, Math.min(selTo + 2, view.state.doc.length))
+        if (suffix === '==') {
+          const line = view.state.doc.lineAt(selFrom)
+          const before = view.state.sliceDoc(line.from, selFrom)
+          const openIdx = before.lastIndexOf('==')
+          if (openIdx !== -1) {
+            const prefix = before.slice(openIdx + 2)
+            if (!prefix) {
+              return { replaceFrom: line.from + openIdx, replaceTo: selTo + 2, colorId: 'default', innerText: selected, alreadyHighlighted: true }
+            }
+            const nameMatch = /^([a-z0-9_-]{1,32}):$/i.exec(prefix)
+            if (nameMatch && colorMap.has(nameMatch[1].toLowerCase())) {
+              return { replaceFrom: line.from + openIdx, replaceTo: selTo + 2, colorId: nameMatch[1].toLowerCase(), innerText: selected, alreadyHighlighted: true }
+            }
+          }
+        }
+        return { replaceFrom: selFrom, replaceTo: selTo, colorId: null, innerText: selected, alreadyHighlighted: false }
+      }
+
+      const applyHighlight = (colorId: string | null) => {
+        const view = this.view
+        const resolved = resolveHighlightRange(view)
+        if (!resolved) return
+        const { replaceFrom, replaceTo, innerText, colorId: currentId, alreadyHighlighted } = resolved
+        if (!alreadyHighlighted) {
+          for (let node = syntaxTree(view.state).resolveInner(replaceFrom, 1); node; node = node.parent!) {
+            if (node.name === 'AcornHighlight') return
+            if (!node.parent) break
+          }
+        }
+        if (colorId === null || (alreadyHighlighted && currentId === colorId)) {
+          if (!alreadyHighlighted) { this.hide(); return }
+          this.hide()
+          view.focus()
+          view.dispatch({
+            changes: { from: replaceFrom, to: replaceTo, insert: innerText },
+            selection: EditorSelection.range(replaceFrom, replaceFrom + innerText.length),
+            annotations: isolateHistory.of('full'),
+            userEvent: 'input.format',
+          })
+          return
+        }
+        const prefix = colorId === 'default' ? '' : `${colorId}:`
+        const inserted = `==${prefix}${innerText}==`
+        const innerStart = replaceFrom + 2 + prefix.length
+        this.hide()
+        view.focus()
+        view.dispatch({
+          changes: { from: replaceFrom, to: replaceTo, insert: inserted },
+          selection: EditorSelection.range(innerStart, innerStart + innerText.length),
+          annotations: isolateHistory.of('full'),
+          userEvent: 'input.format',
+        })
+      }
+
+      const toolbar = document.createElement('div')
+      toolbar.className = 'selection-format-toolbar'
+      toolbar.setAttribute('role', context ? 'menu' : 'toolbar')
+      toolbar.setAttribute('aria-label', 'Selection formatting')
+      toolbar.addEventListener('pointerdown', (event) => event.preventDefault())
+
+      const actions: Array<[string, string, (view: EditorView) => boolean]> = [
+        ['<strong>B</strong>', 'Bold', wrapSelection('**')],
+        ['<em>I</em>', 'Italic', wrapSelection('*')],
+        ['<del>S</del>', 'Strikethrough', wrapSelection('~~')],
+        [svgIcon('link'), 'Link', insertLink],
+        [svgIcon('code'), 'Inline code', wrapSelection('`')],
+      ]
+      for (const [html, title, action] of actions) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.innerHTML = html
+        button.title = title
+        button.setAttribute('aria-label', title)
+        button.addEventListener('click', () => {
+          this.hide()
+          this.view.focus()
+          this.view.dispatch({ annotations: isolateHistory.of('before') })
+          action(this.view)
+          this.view.dispatch({ annotations: isolateHistory.of('after') })
+        })
+        toolbar.append(button)
+      }
+
+      const colors = document.createElement('div')
+      colors.className = 'selection-highlight-colors'
+      colors.hidden = true
+
+      const highlight = document.createElement('button')
+      highlight.type = 'button'
+      highlight.innerHTML = `${svgIcon('palette')}${svgIcon('chevron-down', 'selection-toolbar-chevron')}`
+      highlight.title = 'Highlight color'
+      highlight.setAttribute('aria-label', 'Highlight color')
+      highlight.setAttribute('aria-expanded', 'false')
+      highlight.addEventListener('click', () => {
+        colors.hidden = !colors.hidden
+        highlight.setAttribute('aria-expanded', String(!colors.hidden))
+        if (!colors.hidden) {
+          colors.style.top = 'calc(100% + 5px)'; colors.style.bottom = 'auto'
+          colors.style.left = '0'; colors.style.right = 'auto'
+          const rect = colors.getBoundingClientRect()
+          if (rect.bottom > window.innerHeight - 4) {
+            colors.style.top = 'auto'; colors.style.bottom = 'calc(100% + 5px)'
+          }
+          if (rect.right > window.innerWidth - 4) {
+            colors.style.left = 'auto'; colors.style.right = '0'
+          }
+        }
+      })
+      toolbar.insertBefore(highlight, toolbar.children[3] ?? null)
+
+      const currentHighlight = resolveHighlightRange(this.view)
+      const swatches = document.createElement('div')
+      swatches.className = 'selection-highlight-swatches'
+      for (const item of palette) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.title = item.id === 'default' ? 'Default' : item.id
+        button.setAttribute('aria-label', `${item.id === 'default' ? 'Default' : item.id} highlight`)
+        button.style.backgroundColor = item.hex
+        if (currentHighlight?.alreadyHighlighted && currentHighlight.colorId === item.id) {
+          button.classList.add('is-active')
+        }
+        button.addEventListener('click', () => applyHighlight(item.id))
+        swatches.append(button)
+      }
+      colors.append(swatches)
+
+      const clearBtn = document.createElement('button')
+      clearBtn.type = 'button'
+      clearBtn.className = 'selection-highlight-clear'
+      clearBtn.innerHTML = svgIcon('x')
+      clearBtn.title = 'Clear highlight'
+      clearBtn.setAttribute('aria-label', 'Clear highlight')
+      clearBtn.addEventListener('click', () => applyHighlight(null))
+      colors.append(clearBtn)
+
+      toolbar.append(colors)
+      document.body.append(toolbar)
+      this.toolbar = toolbar
+      const box = toolbar.getBoundingClientRect()
+      toolbar.style.left = `${Math.max(4, Math.min(window.innerWidth - box.width - 4, (from.left + to.right - box.width) / 2))}px`
+      const top = from.top - box.height - 8
+      toolbar.style.top = `${Math.max(4, Math.min(window.innerHeight - box.height - 4, top >= 4 ? top : to.bottom + 8))}px`
+    }
+    destroy() {
+      this.hide()
+      document.removeEventListener('pointerdown', this.outside, true)
+      document.removeEventListener('mouseup', this.releaseSelection)
+      window.removeEventListener('scroll', this.closeOnScroll, true)
+      window.removeEventListener('resize', this.closeOnScroll)
+    }
+    onContextMenu(_event: MouseEvent) {
+      return false
+    }
+    onMouseDown() { this.selecting = true; this.hide(); return false }
+    onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') { this.dismissed = true; this.hide() }
+      return false
+    }
+  }, { eventHandlers: {
+    contextmenu(event) { return this.onContextMenu(event) },
+    mousedown() { return this.onMouseDown() },
+    keydown(event) { return this.onKeyDown(event) },
+  } })
+}

@@ -32,6 +32,7 @@ from backend.app.settings import (
     ZOOM_STEP,
     load_settings,
     save_settings,
+    validate_highlight_colors,
     validate_palette_prefixes,
 )
 from backend.app.workspace import (
@@ -349,6 +350,25 @@ class Bridge:
             settings["tab_size"] = tab_size
             save_settings(SETTINGS_PATH, settings)
             return tab_size
+
+    def set_selection_toolbar(self, mode: str, delay: int) -> dict[str, object]:
+        """Persist the selection toolbar trigger and a predefined delay."""
+        if mode not in ("off", "auto", "context") or type(delay) is not int or delay not in (0, 250, 500, 900):
+            raise ValueError("Invalid selection toolbar mode or delay")
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["selection_toolbar"] = {"mode": mode, "delay": delay}
+            save_settings(SETTINGS_PATH, settings)
+            return {"mode": mode, "delay": delay}
+
+    def set_highlight_colors(self, colors: list[dict[str, str]]) -> list[dict[str, str]]:
+        """Persist validated custom highlight colors without duplicates."""
+        normalized = validate_highlight_colors(colors)
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["highlight_colors"] = normalized
+            save_settings(SETTINGS_PATH, settings)
+            return normalized
 
     def _attach_window(self, window: Window) -> None:
         self._window = window

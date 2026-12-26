@@ -134,6 +134,8 @@ export type TreeApi = {
     debug?: boolean
     zoom?: number
     tab_size?: number
+    selection_toolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
+    highlight_colors?: Array<{ id: string; hex: string }>
     shortcuts?: Record<string, string>
     palette_prefixes?: Record<string, string>
     editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean }
@@ -142,6 +144,8 @@ export type TreeApi = {
   set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
   set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
   set_tab_size?: (size: number) => Promise<number>
+  set_selection_toolbar?: (mode: 'off' | 'auto' | 'context', delay: number) => Promise<{ mode: 'off' | 'auto' | 'context'; delay: number }>
+  set_highlight_colors?: (colors: Array<{ id: string; hex: string }>) => Promise<Array<{ id: string; hex: string }>>
   get_zoom?: () => Promise<number>
   set_zoom?: (percent: number) => Promise<number>
   zoom_in?: () => Promise<number>

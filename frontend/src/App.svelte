@@ -33,6 +33,7 @@
   import FileTreePanel from './components/FileTreePanel.svelte'
   import CommandSearch from './components/CommandSearch.svelte'
   import PaneTabBar, { type PaneTabEntry } from './components/PaneTabBar.svelte'
+  import { DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from './editor/highlightSyntax'
   import { fileIconFor as classifyFileIcon } from './components/fileIcons'
   import { setFileIconColors } from './components/fileIconColors'
   import NoteEditor from './editor/NoteEditor.svelte'
@@ -170,6 +171,12 @@
   let effectivePalettePrefixes = $derived(resolvePalettePrefixes(palettePrefixOverrides))
   let zoomPercent = $state(100)
   let tabSize = $state(4)
+  let selectionToolbar = $state<{ mode: 'off' | 'auto' | 'context'; delay: number }>({ mode: 'off', delay: 500 })
+  let selectionToolbarSaving = $state(false)
+  let selectionToolbarMessage = $state('')
+  let highlightColors = $state<HighlightColor[]>(DEFAULT_HIGHLIGHT_COLORS.map((item) => ({ ...item })))
+  let highlightColorsSaving = $state(false)
+  let highlightColorsMessage = $state('')
   let tabSizeSaving = $state(false)
   let tabSizeMessage = $state('')
   let editorPreferenceSaving = $state<Partial<Record<keyof EditorPreferences, boolean>>>({})
@@ -759,6 +766,10 @@
       palettePrefixOverrides = settings.palette_prefixes ?? {}
       zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
       tabSize = typeof settings.tab_size === 'number' ? settings.tab_size : 4
+      selectionToolbar = settings.selection_toolbar ?? { mode: 'off', delay: 500 }
+      highlightColors = Array.isArray(settings.highlight_colors) && settings.highlight_colors.length > 0
+        ? settings.highlight_colors
+        : DEFAULT_HIGHLIGHT_COLORS.map((item) => ({ ...item }))
       editorPreferencesLoaded = true
       workspacesLoaded = true
     }
@@ -790,6 +801,28 @@
       const next = await api.reset_zoom()
       if (typeof next === 'number') zoomPercent = next
     } catch (error) { console.error(error) }
+  }
+
+  async function updateSelectionToolbar(next: { mode: 'off' | 'auto' | 'context'; delay: number }) {
+    const api = window.pywebview?.api
+    if (!api?.set_selection_toolbar || selectionToolbarSaving) return
+    selectionToolbarSaving = true
+    selectionToolbarMessage = ''
+    try { selectionToolbar = await api.set_selection_toolbar(next.mode, next.delay) }
+    catch (error) { selectionToolbarMessage = 'Could not save selection toolbar settings.'; console.error(error) }
+    finally { selectionToolbarSaving = false }
+  }
+
+  async function updateHighlightColors(next: HighlightColor[]) {
+    const api = window.pywebview?.api
+    if (!api?.set_highlight_colors || highlightColorsSaving) return
+    highlightColorsSaving = true
+    highlightColorsMessage = ''
+    try { highlightColors = await api.set_highlight_colors(next) }
+    catch (error) {
+      highlightColorsMessage = error instanceof Error ? error.message : 'Could not save highlight colors.'
+      console.error(error)
+    } finally { highlightColorsSaving = false }
   }
 
   async function updateTabSize(nextSize: number) {
@@ -3174,6 +3207,8 @@
                   showLineNumbers={editorViewSettings.markdown.lineNumbers}
                   wordWrap={editorViewSettings.markdown.wordWrap}
                   {tabSize}
+                  {selectionToolbar}
+                  {highlightColors}
                   readSurface={appearance.surface_mode}
                   onSetReadSurface={(surface) => setAppearance({ surface_mode: surface })}
                   pageWidth={appearance.page_width}
@@ -3358,6 +3393,12 @@
           {editorPreferences}
           {editorPreferencesLoaded}
           {tabSize}
+          {selectionToolbar}
+          {selectionToolbarSaving}
+          {selectionToolbarMessage}
+          {highlightColors}
+          {highlightColorsSaving}
+          {highlightColorsMessage}
           {tabSizeSaving}
           {tabSizeMessage}
           {debugEnabled}
@@ -3402,6 +3443,8 @@
           onSetAppearance={setAppearance}
           onSetEditorPreference={setEditorPreference}
           onSetTabSize={updateTabSize}
+          onSetSelectionToolbar={updateSelectionToolbar}
+          onSetHighlightColors={updateHighlightColors}
           onSaveCreationFolder={saveCreationFolder}
           onSaveAttachmentFolder={saveAttachmentFolder}
           onSetDefaultNoteMode={setDefaultNoteMode}

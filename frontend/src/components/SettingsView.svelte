@@ -53,6 +53,12 @@
     editorPreferences,
     editorPreferencesLoaded,
     tabSize = 4,
+    selectionToolbar = { mode: 'off', delay: 500 },
+    selectionToolbarSaving = false,
+    selectionToolbarMessage = '',
+    highlightColors = [],
+    highlightColorsSaving = false,
+    highlightColorsMessage = '',
     tabSizeSaving = false,
     tabSizeMessage = '',
     debugEnabled,
@@ -97,6 +103,8 @@
     onSetAppearance,
     onSetEditorPreference,
     onSetTabSize,
+    onSetSelectionToolbar,
+    onSetHighlightColors,
     onSaveCreationFolder,
     onSaveAttachmentFolder,
     onSetDefaultNoteMode,
@@ -122,6 +130,12 @@
     editorPreferences: EditorPreferences
     editorPreferencesLoaded: boolean
     tabSize?: number
+    selectionToolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
+    selectionToolbarSaving?: boolean
+    selectionToolbarMessage?: string
+    highlightColors?: Array<{ id: string; hex: string }>
+    highlightColorsSaving?: boolean
+    highlightColorsMessage?: string
     tabSizeSaving?: boolean
     tabSizeMessage?: string
     debugEnabled: boolean
@@ -166,6 +180,8 @@
     onSetAppearance: (patch: AppearancePatch) => void | Promise<void>
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
     onSetTabSize?: (size: number) => void | Promise<void>
+    onSetSelectionToolbar?: (value: { mode: 'off' | 'auto' | 'context'; delay: number }) => void | Promise<void>
+    onSetHighlightColors?: (colors: Array<{ id: string; hex: string }>) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
     onSaveAttachmentFolder?: (folder?: string) => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
@@ -482,7 +498,40 @@
   let showAutoReload = $derived(matches('auto-reload', 'reload notes', 'disk version', 'editor'))
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
   let showTabSize = $derived(matches('tab size', 'indent', 'spaces', 'tab', 'editor'))
-  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showTabSize))
+  let showSelectionToolbar = $derived(matches('selection toolbar', 'formatting', 'highlight', 'editor'))
+  let showHighlightColors = $derived(matches('highlight colors', 'highlight', 'color', 'selection', 'editor'))
+  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showTabSize || showSelectionToolbar || showHighlightColors))
+  let newHighlightName = $state('')
+  let newHighlightHex = $state('#e08f6a')
+  let highlightColorError = $state('')
+
+  function addHighlightColor(event: SubmitEvent) {
+    event.preventDefault()
+    highlightColorError = ''
+    const id = newHighlightName.trim().toLowerCase()
+    const hex = newHighlightHex.trim().toLowerCase()
+    if (!/^[a-z0-9_-]{1,32}$/.test(id)) {
+      highlightColorError = 'Use 1-32 lowercase letters, numbers, "-" or "_".'
+      return
+    }
+    if (highlightColors.some((c) => c.id.toLowerCase() === id)) {
+      highlightColorError = `Name "${id}" already exists.`
+      return
+    }
+    if (highlightColors.some((c) => c.hex.toLowerCase() === hex)) {
+      const owner = highlightColors.find((c) => c.hex.toLowerCase() === hex)
+      highlightColorError = `Color ${hex} is already used by "${owner?.id ?? ''}".`
+      return
+    }
+    newHighlightName = ''
+    void onSetHighlightColors?.([...highlightColors, { id, hex }])
+  }
+
+  function removeHighlightColor(id: string) {
+    if (id === 'default') return
+    highlightColorError = ''
+    void onSetHighlightColors?.(highlightColors.filter((c) => c.id !== id))
+  }
 
   let recordingShortcutId = $state<ShortcutActionId | null>(null)
   let shortcutConflict = $state('')
@@ -1602,6 +1651,40 @@
                   />
                 </div>
               </label>
+            {/if}
+            {#if showSelectionToolbar}
+              <div class="setting-row">
+                <div class="setting-info"><div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Selection toolbar</span></div><span class="setting-desc">Experimental: currently available for a single-line selection outside code, links and frontmatter.</span>{#if selectionToolbarMessage}<span role="alert" class="setting-feedback setting-feedback-error">{selectionToolbarMessage}</span>{/if}</div>
+                <div class="setting-control">
+                  <label>Open <select aria-label="Selection toolbar mode" value={selectionToolbar.mode} disabled={selectionToolbarSaving} onchange={(event) => onSetSelectionToolbar?.({ ...selectionToolbar, mode: event.currentTarget.value as 'off' | 'auto' | 'context' })}><option value="off">Off</option><option value="auto">After selection</option><option value="context" disabled>Right-click menu (not yet available)</option></select></label>
+                  <label>Delay <select aria-label="Selection toolbar delay" value={selectionToolbar.delay} disabled={selectionToolbarSaving || selectionToolbar.mode !== 'auto'} onchange={(event) => onSetSelectionToolbar?.({ ...selectionToolbar, delay: Number(event.currentTarget.value) })}><option value={0}>Immediate</option><option value={250}>Short</option><option value={500}>Normal</option><option value={900}>Long</option></select></label>
+                </div>
+              </div>
+            {/if}
+            {#if showHighlightColors}
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Highlight colors</span></div>
+                  <span class="setting-desc">Plain <code>==text==</code> uses default. Named highlights use <code>==name:text==</code>. Duplicate names or colors are rejected.</span>
+                  {#if highlightColorError || highlightColorsMessage}<span role="alert" class="setting-feedback setting-feedback-error">{highlightColorError || highlightColorsMessage}</span>{/if}
+                  <div class="setting-highlight-chips" aria-label="Configured highlight colors">
+                    {#each highlightColors as item (item.id)}
+                      <span class="setting-highlight-chip">
+                        <span class="setting-highlight-dot" style:background-color={item.hex}></span>
+                        <span>{item.id}</span>
+                        {#if item.id !== 'default'}
+                          <button type="button" aria-label={`Remove ${item.id} highlight color`} disabled={highlightColorsSaving} onclick={() => removeHighlightColor(item.id)}>×</button>
+                        {/if}
+                      </span>
+                    {/each}
+                  </div>
+                </div>
+                <form class="setting-control setting-highlight-form" onsubmit={addHighlightColor}>
+                  <input type="text" aria-label="Highlight color name" placeholder="name (e.g. urgent)" bind:value={newHighlightName} disabled={highlightColorsSaving} />
+                  <input type="color" aria-label="Highlight color value" bind:value={newHighlightHex} disabled={highlightColorsSaving} />
+                  <button type="submit" disabled={highlightColorsSaving}>Add</button>
+                </form>
+              </div>
             {/if}
             {#if showTabSize}
               <div class="setting-row" class:is-modified={tabSize !== 4}>

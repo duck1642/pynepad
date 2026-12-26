@@ -16,6 +16,12 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
+import {
+  DEFAULT_HIGHLIGHT_COLORS,
+  buildHighlightColorMap,
+  parseHighlightBody,
+  type HighlightColor,
+} from './highlightSyntax'
 import { isPdfAttachmentPath } from '../app/attachments'
 import { localMediaKind } from '../app/media'
 import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
@@ -52,6 +58,7 @@ export type LivePreviewOptions = {
   renderMarkdownNoteEmbed: (data: MarkdownNoteEmbedData) => HTMLElement
   onMarkdownNoteEmbedMounted: (node: HTMLElement) => void | (() => void)
   getMediaUrl?: () => string
+  getHighlightColors?: () => HighlightColor[]
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -466,11 +473,25 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           return
         }
 
-        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough') {
+        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough' || name === 'AcornHighlight') {
           const active = isCursorInRange(state, from, to)
-          const markName = name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
-          const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
-          ranges.push(Decoration.mark({ class: cls }).range(from, to))
+          const markName = name === 'AcornHighlight' ? 'AcornHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
+          if (name === 'AcornHighlight') {
+            const colorMap = buildHighlightColorMap(options.getHighlightColors?.() ?? DEFAULT_HIGHLIGHT_COLORS)
+            const body = state.sliceDoc(from + 2, to - 2)
+            const parsed = parseHighlightBody(body, colorMap)
+            if (!parsed) return
+            ranges.push(Decoration.mark({
+              class: 'cm-lp-highlight',
+              attributes: { style: `--hl-color: ${parsed.hex}` },
+            }).range(from, to))
+            if (parsed.prefixLength > 0) {
+              addHideOrSyntax(from + 2, from + 2 + parsed.prefixLength, active)
+            }
+          } else {
+            const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
+            ranges.push(Decoration.mark({ class: cls }).range(from, to))
+          }
           for (const mark of node.getChildren(markName)) {
             addHideOrSyntax(mark.from, mark.to, active)
           }

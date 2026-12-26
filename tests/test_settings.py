@@ -42,6 +42,41 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(loaded["palette_prefixes"], {})
             self.assertEqual(loaded["zoom"], ZOOM_DEFAULT)
             self.assertEqual(loaded["tab_size"], TAB_SIZE_DEFAULT)
+            self.assertEqual(loaded["selection_toolbar"], {"mode": "off", "delay": 500})
+
+    def test_selection_toolbar_settings_persist_and_reject_invalid_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with patch.object(bridge_mod, "SETTINGS_PATH", path):
+                b = bridge_mod.Bridge(recovery_directory=Path(tmp))
+                self.assertEqual(b.set_selection_toolbar("auto", 250), {"mode": "auto", "delay": 250})
+                self.assertEqual(load_settings(path)["selection_toolbar"], {"mode": "auto", "delay": 250})
+                for mode, delay in [("invalid", 250), ("auto", -1), ("auto", True), ("auto", 300)]:
+                    with self.subTest(mode=mode, delay=delay), self.assertRaises(ValueError):
+                        b.set_selection_toolbar(mode, delay)
+                self.assertEqual(load_settings(path)["selection_toolbar"], {"mode": "auto", "delay": 250})
+
+    def test_highlight_colors_persist_and_reject_duplicates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with patch.object(bridge_mod, "SETTINGS_PATH", path):
+                b = bridge_mod.Bridge(recovery_directory=Path(tmp))
+                valid = [
+                    {"id": "default", "hex": "#e2c968"},
+                    {"id": "urgent", "hex": "#e08f6a"},
+                ]
+                self.assertEqual(b.set_highlight_colors(valid), valid)
+                self.assertEqual(load_settings(path)["highlight_colors"], valid)
+                # Duplicate name
+                with self.assertRaises(ValueError):
+                    b.set_highlight_colors([{"id": "default", "hex": "#e2c968"}, {"id": "DEFAULT", "hex": "#112233"}])
+                # Duplicate hex
+                with self.assertRaises(ValueError):
+                    b.set_highlight_colors([{"id": "default", "hex": "#e2c968"}, {"id": "dup", "hex": "#E2C968"}])
+                # Missing default
+                with self.assertRaises(ValueError):
+                    b.set_highlight_colors([{"id": "blue", "hex": "#89bce5"}])
+                self.assertEqual(load_settings(path)["highlight_colors"], valid)
 
     def test_validate_palette_prefixes_accepts_valid_and_atomic_swap(self) -> None:
         validate_palette_prefixes({})

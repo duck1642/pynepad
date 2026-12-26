@@ -311,6 +311,14 @@
   font-size: 0.7857rem;
 }
 .setting-feedback-error { color: var(--error); }
+.setting-highlight-chips { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 6px 0 2px; scrollbar-width: thin; }
+.setting-highlight-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-elevated, var(--bg)); font-size: 12px; }
+.setting-highlight-dot { width: 11px; height: 11px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); flex: 0 0 auto; }
+.setting-highlight-chip button { border: 0; background: transparent; color: var(--ink-muted); padding: 0 2px; cursor: pointer; font-size: 12px; line-height: 1; }
+.setting-highlight-chip button:hover { color: var(--ink); }
+.setting-highlight-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.setting-highlight-form input[type="text"] { width: 128px; padding: 4px 7px; font-size: 12px; }
+.setting-highlight-form input[type="color"] { width: 32px; height: 28px; padding: 2px; border-radius: 5px; }
 
 .setting-control {
   flex: 0 0 auto;

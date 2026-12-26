@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import tempfile
 import unicodedata
 from pathlib import Path
@@ -14,6 +15,49 @@ ZOOM_DEFAULT = 100
 TAB_SIZE_MIN = 2
 TAB_SIZE_MAX = 8
 TAB_SIZE_DEFAULT = 4
+DEFAULT_HIGHLIGHT_COLORS: list[dict[str, str]] = [
+    {"id": "default", "hex": "#e2c968"},
+    {"id": "red", "hex": "#e78981"},
+    {"id": "orange", "hex": "#e5aa75"},
+    {"id": "yellow", "hex": "#dfc761"},
+    {"id": "green", "hex": "#a3cd8a"},
+    {"id": "blue", "hex": "#89bce5"},
+    {"id": "purple", "hex": "#c49cdb"},
+]
+_HIGHLIGHT_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_HIGHLIGHT_HEX_RE = re.compile(r"^#[0-9a-f]{6}$")
+
+
+def validate_highlight_colors(colors: object) -> list[dict[str, str]]:
+    """Validate custom highlight colors and reject duplicate names or hex values."""
+    if not isinstance(colors, list) or not colors:
+        raise ValueError("highlight_colors must be a non-empty list")
+    normalized: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    seen_hex: set[str] = set()
+    for item in colors:
+        if not isinstance(item, dict) or set(item) != {"id", "hex"}:
+            raise ValueError("Each highlight color must contain id and hex")
+        raw_id = item["id"]
+        raw_hex = item["hex"]
+        if not isinstance(raw_id, str) or not isinstance(raw_hex, str):
+            raise ValueError("Highlight color id and hex must be strings")
+        color_id = raw_id.strip().lower()
+        color_hex = raw_hex.strip().lower()
+        if not _HIGHLIGHT_ID_RE.match(color_id):
+            raise ValueError(f"Invalid highlight color name: {raw_id}")
+        if not _HIGHLIGHT_HEX_RE.match(color_hex):
+            raise ValueError(f"Invalid highlight color hex: {raw_hex}")
+        if color_id in seen_ids:
+            raise ValueError(f"Duplicate highlight color name: {color_id}")
+        if color_hex in seen_hex:
+            raise ValueError(f"Duplicate highlight color value: {color_hex}")
+        seen_ids.add(color_id)
+        seen_hex.add(color_hex)
+        normalized.append({"id": color_id, "hex": color_hex})
+    if "default" not in seen_ids:
+        raise ValueError("highlight_colors must include the default color")
+    return normalized
 DEFAULT_BLOCKED_EXTENSIONS = (
     ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".msc", ".msi", ".msp", ".scr", ".hta", ".cpl",
@@ -93,6 +137,8 @@ def default_settings() -> dict[str, object]:
         "palette_prefixes": {},
         "zoom": ZOOM_DEFAULT,
         "tab_size": TAB_SIZE_DEFAULT,
+        "selection_toolbar": {"mode": "off", "delay": 500},
+        "highlight_colors": [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS],
     }
 
 
@@ -158,6 +204,14 @@ def validate_settings(settings: dict[str, object]) -> None:
     if type(tab_size) is not int or not TAB_SIZE_MIN <= tab_size <= TAB_SIZE_MAX:
         raise ValueError(f"tab_size must be an integer between {TAB_SIZE_MIN} and {TAB_SIZE_MAX}")
 
+    toolbar = settings["selection_toolbar"]
+    if not isinstance(toolbar, dict) or set(toolbar) != {"mode", "delay"}:
+        raise ValueError("selection_toolbar must contain mode and delay")
+    if toolbar["mode"] not in ("off", "auto", "context") or type(toolbar["delay"]) is not int or toolbar["delay"] not in (0, 250, 500, 900):
+        raise ValueError("Invalid selection toolbar mode or delay")
+
+    validate_highlight_colors(settings["highlight_colors"])
+
 
 def create_settings(path: Path) -> None:
     """Create default settings if the file does not already exist."""
@@ -218,5 +272,9 @@ def load_settings(path: Path) -> dict[str, object]:
         data["zoom"] = ZOOM_DEFAULT
     if "tab_size" not in data:
         data["tab_size"] = TAB_SIZE_DEFAULT
+    if "selection_toolbar" not in data:
+        data["selection_toolbar"] = {"mode": "off", "delay": 500}
+    if "highlight_colors" not in data:
+        data["highlight_colors"] = [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS]
     validate_settings(data)
     return data

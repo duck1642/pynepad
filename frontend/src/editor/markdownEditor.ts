@@ -12,6 +12,7 @@ import {
   wordWrapExtension,
 } from './editorCore'
 import { findFrontmatterBounds } from './frontmatter'
+import { highlightMarkdown } from './highlightSyntax'
 
 export { lineNumbersExtension, tabSizeExtension, wordWrapExtension }
 
@@ -44,7 +45,7 @@ function resolveItalicMarkers(
   return null
 }
 
-function wrapSelection(marker: string): (view: EditorView) => boolean {
+export function wrapSelection(marker: string): (view: EditorView) => boolean {
   return (view) => {
     if (view.state.readOnly) return false
     const length = marker.length
@@ -95,7 +96,7 @@ function wrapSelection(marker: string): (view: EditorView) => boolean {
   }
 }
 
-function insertLink(view: EditorView): boolean {
+export function insertLink(view: EditorView): boolean {
   if (view.state.readOnly) return false
   const changes = view.state.changeByRange((range) => {
     if (range.empty) {
@@ -731,7 +732,7 @@ export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] 
   return createBaseEditorExtensions(
     [
       // Keep structural folding while treating ordinary multiline paragraphs as text.
-      markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: { props: [foldNodeProp.add({ Paragraph: () => null })] } }),
+      markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: [highlightMarkdown, { props: [foldNodeProp.add({ Paragraph: () => null })] }] }),
       Prec.highest(keymap.of(createSmartListKeymap())),
       markdownLineStyles,
       listWrapIndentField,

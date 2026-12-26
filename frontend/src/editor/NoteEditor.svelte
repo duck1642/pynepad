@@ -3,6 +3,8 @@
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
+  import { createHighlightMarked, DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from './highlightSyntax'
+  import { selectionToolbarExtension, type SelectionToolbarOptions } from './selectionToolbar'
   import DOMPurify from 'dompurify'
   import Icon from '../components/Icon.svelte'
   import { icons } from '../components/icons'
@@ -52,7 +54,7 @@
     SurfaceMode,
   } from '../sharedTypes'
 
-  const markdownParser = new Marked()
+  const markdownParser = new Marked(createHighlightMarked(() => highlightColors))
 
   function extractCodeLanguage(codeEl: Element | null): string {
     const className = codeEl?.getAttribute('class') ?? ''
@@ -75,6 +77,8 @@
     showLineNumbers = false,
     wordWrap = true,
     tabSize = 4,
+    selectionToolbar = { mode: 'off', delay: 500 },
+    highlightColors = DEFAULT_HIGHLIGHT_COLORS,
     readSurface = 'seamless',
     defaultMode = 'live',
     onSetReadSurface,
@@ -104,6 +108,8 @@
     showLineNumbers?: boolean
     wordWrap?: boolean
     tabSize?: number
+    selectionToolbar?: SelectionToolbarOptions
+    highlightColors?: HighlightColor[]
     readSurface?: SurfaceMode
     defaultMode?: NoteMode
     onSetReadSurface?: (surface: SurfaceMode) => void | Promise<void>
@@ -1025,6 +1031,7 @@
     return createLivePreviewExtensions({
       resolveImageSrc: (src) => resolveMediaSrc(src),
       getMediaUrl: () => effectiveMediaUrl,
+      getHighlightColors: () => highlightColors,
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
       loadTextEmbed: loadTextEmbedInFlight,
@@ -1216,6 +1223,7 @@
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
       attachmentInputExtensions(),
+      selectionToolbarExtension(() => selectionToolbar, () => highlightColors),
       EditorView.updateListener.of((update) => {
         if (update.docChanged || update.selectionSet) cursor = editorCursor(update.state)
         if (update.docChanged) {

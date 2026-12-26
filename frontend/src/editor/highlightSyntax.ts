@@ -1,0 +1,94 @@
+import type { MarkdownConfig } from '@lezer/markdown'
+import type { MarkedExtension, Token } from 'marked'
+
+export type HighlightColor = { id: string; hex: string }
+
+export const DEFAULT_HIGHLIGHT_COLORS: HighlightColor[] = [
+  { id: 'default', hex: '#e2c968' },
+  { id: 'red', hex: '#e78981' },
+  { id: 'orange', hex: '#e5aa75' },
+  { id: 'yellow', hex: '#dfc761' },
+  { id: 'green', hex: '#a3cd8a' },
+  { id: 'blue', hex: '#89bce5' },
+  { id: 'purple', hex: '#c49cdb' },
+]
+
+const HIGHLIGHT_NAME_PREFIX_RE = /^([a-z0-9_-]{1,32}):([\s\S]*)$/i
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
+const highlightDelimiter = { resolve: 'AcornHighlight', mark: 'AcornHighlightMark' }
+
+export function buildHighlightColorMap(colors: HighlightColor[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const item of colors) {
+    const id = item.id.trim().toLowerCase()
+    const hex = item.hex.trim().toLowerCase()
+    if (id && HEX_COLOR_RE.test(hex) && !map.has(id)) {
+      map.set(id, hex)
+    }
+  }
+  return map
+}
+
+export function parseHighlightBody(
+  body: string,
+  colorMap: Map<string, string>,
+): { colorId: string; hex: string; prefixLength: number; text: string } | null {
+  const defaultHex = colorMap.get('default') ?? DEFAULT_HIGHLIGHT_COLORS[0].hex
+  const named = HIGHLIGHT_NAME_PREFIX_RE.exec(body)
+  if (named) {
+    const candidateId = named[1].toLowerCase()
+    const hex = colorMap.get(candidateId)
+    if (hex) {
+      if (!named[2].trim()) return null
+      return { colorId: candidateId, hex, prefixLength: named[1].length + 1, text: named[2] }
+    }
+  }
+  if (!body.trim()) return null
+  return { colorId: 'default', hex: defaultHex, prefixLength: 0, text: body }
+}
+
+/** Parse == delimiters as inline Markdown, so code and escapes retain precedence. */
+export const highlightMarkdown: MarkdownConfig = {
+  defineNodes: ['AcornHighlight', 'AcornHighlightMark'],
+  parseInline: [{
+    name: 'AcornHighlight',
+    after: 'Emphasis',
+    parse(cx, next, pos) {
+      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61) return -1
+      const before = cx.slice(pos - 1, pos)
+      const after = cx.slice(pos + 2, pos + 3)
+      return cx.addDelimiter(highlightDelimiter, pos, pos + 2, Boolean(after) && !/\s/.test(after), Boolean(before) && !/\s/.test(before))
+    },
+  }],
+}
+
+/** Read-mode rendering uses the normal inline lexer and is sanitized by the caller. */
+export function createHighlightMarked(getColors: () => HighlightColor[]): MarkedExtension {
+  return {
+    extensions: [{
+      name: 'acornHighlight',
+      level: 'inline',
+      start(src) { return src.indexOf('==') },
+      tokenizer(src) {
+        const match = /^==(?=\S)([\s\S]*?\S)==(?![=])/.exec(src)
+        if (!match) return undefined
+        const colorMap = buildHighlightColorMap(getColors())
+        const parsed = parseHighlightBody(match[1], colorMap)
+        if (!parsed) return undefined
+        return {
+          type: 'acornHighlight',
+          raw: match[0],
+          text: parsed.text,
+          hex: parsed.hex,
+          colorId: parsed.colorId,
+          tokens: this.lexer.inlineTokens(parsed.text),
+        }
+      },
+      renderer(token) {
+        const hex = typeof token.hex === 'string' && HEX_COLOR_RE.test(token.hex) ? token.hex : DEFAULT_HIGHLIGHT_COLORS[0].hex
+        const colorAttr = typeof token.colorId === 'string' && token.colorId !== 'default' ? ` data-highlight="${token.colorId}"` : ''
+        return `<mark class="note-highlight"${colorAttr} style="--hl-color: ${hex}">${this.parser.parseInline(token.tokens as Token[])}</mark>`
+      },
+    }],
+  }
+}

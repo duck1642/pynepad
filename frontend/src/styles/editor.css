@@ -357,6 +357,19 @@
 .note-read h5 { margin: 1em 0 0.35em; color: var(--md-h5-color, var(--ink-muted)); font-size: 0.92em; letter-spacing: 0.04em; text-transform: uppercase; }
 .note-read h6 { margin: 1em 0 0.35em; color: var(--md-h6-color, var(--ink-muted)); font-size: 0.88em; }
 .note-read strong { color: var(--md-bold-color, inherit); }
+.note-read mark.note-highlight, .note-content.live-preview .cm-lp-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; }
+.selection-format-toolbar { position: fixed; z-index: 1000; display: flex; align-items: center; gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-elevated, #302d28); box-shadow: 0 6px 20px #0006; }
+.selection-format-toolbar button { min-width: 30px; height: 30px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+.selection-format-toolbar button:hover, .selection-format-toolbar button:focus-visible { background: var(--bg-chip, #4b463d); }
+.selection-format-toolbar svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+.selection-format-toolbar svg.selection-toolbar-chevron { width: 11px; height: 11px; opacity: 0.72; }
+.selection-highlight-colors { position: absolute; top: calc(100% + 5px); left: 0; display: flex; align-items: center; gap: 6px; padding: 7px; max-width: 240px; background: var(--bg-elevated, #302d28); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 6px 20px #0006; }
+.selection-highlight-colors[hidden] { display: none; }
+.selection-highlight-swatches { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: thin; padding: 2px 1px; }
+.selection-highlight-colors button { flex: 0 0 auto; min-width: 20px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); }
+.selection-highlight-colors button.is-active { outline: 2px solid var(--ink); outline-offset: 1px; }
+.selection-highlight-colors button.selection-highlight-clear { flex: 0 0 auto; background: transparent; color: var(--ink-muted); border: 0; border-left: 1px solid var(--border); border-radius: 0; padding-left: 6px; min-width: auto; width: auto; height: 22px; display: inline-flex; align-items: center; justify-content: center; }
+.selection-highlight-colors button.selection-highlight-clear:hover, .selection-highlight-colors button.selection-highlight-clear:focus-visible { color: var(--ink); background: transparent; }
 .note-read em { color: var(--md-italic-color, inherit); }
 .note-read p { margin: 0 0 0.95em; }
 .note-read hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }

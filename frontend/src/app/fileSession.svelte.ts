@@ -555,7 +555,11 @@ export class FileSession {
       const currentDiskVersion = this.conflict && this.diskVersion ? this.diskVersion : this.version
       const currentDiskText = this.conflict && this.diskVersion ? this.diskText : this.savedText
       const currentDiskHasBom = this.conflict && this.diskVersion ? this.diskHasBom : this.hasBom
-      if (draft.text === currentDiskText || draft.text === file.content) {
+      if (this.missing) {
+        this.draftRecovery = { status: 'available', reason: 'version-mismatch', draft }
+        return
+      }
+      if (draft.text === currentDiskText) {
         if (!(await this.clearDraft(file.path))) {
           this.draftRecovery = { status: 'available', reason: 'discard-failed', draft }
         }

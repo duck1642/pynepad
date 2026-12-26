@@ -45,6 +45,34 @@ try {
 
   // 3. The first edit is persisted immediately, with both trailing and periodic updates.
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+  // A delayed recovery read must not discard a draft based on an obsolete opening snapshot.
+  for (const missing of [false, true]) {
+    const opening = { path: 'race.txt', content: 'draft content', version: '2', has_bom: false }
+    let releaseDraft
+    const draftGate = new Promise((resolve) => { releaseDraft = resolve })
+    const discarded = []
+    const raceSession = new FileSession({
+      initialPath: opening.path,
+      initialSnapshot: opening,
+      draftId: 'race-workspace',
+      getDraft: async () => { await draftGate; return { path: opening.path, text: 'draft content', version: '1' } },
+      discardDraft: async (_id, path) => { discarded.push(path) },
+      read: async () => missing
+        ? { ok: false, reason: 'missing' }
+        : { ok: true, file: { ...opening, content: 'external replacement', version: '3' } },
+      save: async () => { throw new Error('Unexpected save') },
+      getPreferences: () => ({ autosave: false, auto_reload: true, reload_notice: true }),
+      getFreezeEditors: () => false,
+      onDocumentLoaded: () => {},
+    })
+    raceSession.start()
+    await raceSession.checkExternalNow()
+    releaseDraft()
+    await raceSession.waitForLoad()
+    assert.equal(raceSession.draftRecovery.status, 'available')
+    assert.deepEqual(discarded, [])
+    raceSession.dispose()
+  }
   const persistedDrafts = []
   const removedDrafts = []
   let failCloseDiscard = false

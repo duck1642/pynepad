@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.modules.notes import UTF8_BOM
 from backend.services.content_replace import apply_replace, preview_replace
@@ -18,6 +19,40 @@ class ContentReplaceTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._temp.cleanup()
+
+    def test_apply_rejects_linked_parent_before_resolved_target_is_written(self) -> None:
+        original = self.root / "original"
+        other = self.root / "unrelated"
+        original.mkdir()
+        other.mkdir()
+        (original / "note.md").write_bytes(b"old bytes")
+        (other / "note.md").write_bytes(b"old bytes")
+        preview = preview_replace(self.root, "old", "new", path_filter="original/")
+        target = preview["files"][0]
+        original.rename(self.root / "relocated")
+
+        path_type = type(self.root)
+        original_resolve = path_type.resolve
+        original_is_junction = path_type.is_junction
+
+        def simulated_resolve(candidate: Path, *args: object, **kwargs: object) -> Path:
+            if candidate == original / "note.md":
+                return other / "note.md"
+            return original_resolve(candidate, *args, **kwargs)
+
+        def simulated_junction(candidate: Path) -> bool:
+            return candidate == original or original_is_junction(candidate)
+
+        with patch.object(path_type, "resolve", simulated_resolve), patch.object(
+            path_type, "is_junction", simulated_junction
+        ):
+            result = apply_replace(
+                self.root, "old", "new", [{"path": target["path"], "version": target["version"]}]
+            )
+        self.assertEqual(result["updated"], [])
+        self.assertEqual(result["failures"][0]["path"], "original/note.md")
+        self.assertEqual((other / "note.md").read_bytes(), b"old bytes")
+        self.assertEqual((self.root / "relocated" / "note.md").read_bytes(), b"old bytes")
 
     def test_literal_preview_and_apply_preserves_bom_and_crlf(self) -> None:
         note = self.root / "note.md"

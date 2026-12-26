@@ -107,12 +107,21 @@ def _apply_to_text(
     return pattern.subn(replacement, text)
 
 
+def _replace_file_path(root: Path, relative: str) -> Path:
+    """Resolve an eligible path only after checking its original components."""
+    resolved = workspace_file_path(root, relative)
+    current = root
+    for part in Path(relative).parts:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            raise ValueError("Cannot replace inside a linked workspace file")
+    return resolved
+
+
 def _read_versioned_text(root: Path, relative: str) -> tuple[str, str, bool] | None:
     """Read an eligible regular text file and return (content, sha256_hex, has_bom)."""
     try:
-        path = workspace_file_path(root, relative)
-        if path.is_symlink() or path.is_junction():
-            return None
+        path = _replace_file_path(root, relative)
         info = path.stat(follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode):
             return None
@@ -357,9 +366,7 @@ def apply_replace(
         seen.add(key)
 
         try:
-            resolved = workspace_file_path(root, normalized)
-            if resolved.is_symlink() or resolved.is_junction():
-                raise ValueError("Cannot replace inside a linked workspace file")
+            _replace_file_path(root, normalized)
             if workspace_ignore.is_excluded(normalized):
                 raise ValueError("File is excluded by workspace ignore rules")
             if not is_editor_text_file(normalized):

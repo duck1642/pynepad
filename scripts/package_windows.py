@@ -11,15 +11,15 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-RG_VERSION = "15.1.0"
+RG_VERSION = "16.0.0"
 RG_TARGETS = {
     "amd64": (
         "x86_64-pc-windows-msvc",
-        "124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a",
+        "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
     ),
     "arm64": (
         "aarch64-pc-windows-msvc",
-        "00d931fb5237c9696ca49308818edb76d8eb6fc132761cb2a1bd616b2df02f8e",
+        "3302ede09745d33ca2b287bf3c6434c54cb35c3b408a7d3a265939961add5a1a",
     ),
 }
 

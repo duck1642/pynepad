@@ -284,6 +284,12 @@ const net = require('node:net');
     }));
     await page.getByRole('button', { name: 'Copy text', exact: true }).click();
     assert.equal(await page.evaluate(() => window.copiedPrevious), 'extra/test.md/version1');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async () => { throw Error('clipboard denied'); } },
+    }));
+    await page.getByRole('button', { name: 'Copy text', exact: true }).click();
+    await page.getByRole('status').getByText('Copy the selected text using your system Copy command.').waitFor();
+    assert.equal(await previous.evaluate(el => document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length), true);
     await page.evaluate(() => { delete navigator.clipboard; });
     await page.getByLabel('Previous workspace path').fill('other');
     assert.equal(await previous.count(), 0);

@@ -1680,8 +1680,8 @@
                   </div>
                 </div>
                 <form class="setting-control setting-highlight-form" onsubmit={addHighlightColor}>
-                  <input type="text" aria-label="Highlight color name" placeholder="name (e.g. urgent)" bind:value={newHighlightName} disabled={highlightColorsSaving} />
-                  <input type="color" aria-label="Highlight color value" bind:value={newHighlightHex} disabled={highlightColorsSaving} />
+                  <input type="text" aria-label="Highlight color name" placeholder="name (e.g. urgent)" bind:value={newHighlightName} oninput={() => { highlightColorError = '' }} disabled={highlightColorsSaving} />
+                  <input type="color" aria-label="Highlight color value" bind:value={newHighlightHex} oninput={() => { highlightColorError = '' }} disabled={highlightColorsSaving} />
                   <button type="submit" disabled={highlightColorsSaving}>Add</button>
                 </form>
               </div>

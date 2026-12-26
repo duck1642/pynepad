@@ -177,6 +177,47 @@ const net = require('node:net');
       await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
       await page.locator('.selection-format-toolbar').getByRole('button', {name:'Default highlight'}).click();
       assert.equal(await editorFor('note.md').innerText(), '# ==Initial==');
+      // Escape closes the color popover before dismissing the toolbar
+      await editorFor('note.md').focus();
+      await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      assert.equal(await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).getAttribute('aria-expanded'), 'true');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.selection-format-toolbar').isVisible(), true);
+      assert.equal(await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).getAttribute('aria-expanded'), 'false');
+      await page.keyboard.press('Escape');
+      await page.locator('.selection-format-toolbar').waitFor({state:'detached'});
+      // Partial and overlapping highlight selections do not nest or corrupt delimiters
+      const setAndSelect = async (text, start, end) => {
+        await editorFor('note.md').focus();
+        await page.keyboard.press('Control+a');
+        await page.keyboard.insertText(text);
+        await page.keyboard.press('Home');
+        for (let i = 0; i < start; i++) await page.keyboard.press('ArrowRight');
+        for (let i = start; i < end; i++) await page.keyboard.press('Shift+ArrowRight');
+        await page.locator('.selection-format-toolbar').waitFor({state:'visible'});
+      };
+      await setAndSelect('==blue:text==', 2, 11);
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'green highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '==green:text==');
+      await setAndSelect('==blue:text==', 0, 4);
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'green highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '==blue:text==');
+      await page.locator('.selection-format-toolbar').waitFor({state:'detached'});
+      await setAndSelect('foo ==bar==', 0, 11);
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'green highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), 'foo ==bar==');
+      await setAndSelect('==one== text ==two==', 0, 20);
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Highlight color'}).click();
+      await page.locator('.selection-format-toolbar').getByRole('button', {name:'Clear highlight'}).click();
+      assert.equal(await editorFor('note.md').innerText(), '==one== text ==two==');
+      // Blur hides visible toolbar (e.g., opening Settings via keyboard)
+      await setAndSelect('hello world', 0, 5);
+      await page.keyboard.press('Control+,');
+      await page.locator('.selection-format-toolbar').waitFor({state:'detached'});
       console.log('headless selection toolbar formatting, color, clear and undo passed');
       return;
     }

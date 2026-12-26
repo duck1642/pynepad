@@ -12,7 +12,7 @@
   import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
-  import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshImagesEffect } from './livePreview'
+  import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
   import { readNoteFast, readTextFileResultFast } from '../app/fastFileRead'
@@ -155,6 +155,7 @@
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
   let prevMediaUrl: string | undefined
+  let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
   let prevMediaActive: boolean | undefined
 
@@ -324,6 +325,20 @@
     prevMediaUrl = url
     if (url && untrack(() => mode === 'live' && session.text.includes('!['))) {
       currentView.dispatch({ effects: refreshImagesEffect.of(null) })
+    }
+  })
+
+  function highlightPaletteKey(colors: HighlightColor[]): string {
+    return colors.map((item) => `${item.id}\0${item.hex}`).join('\n')
+  }
+
+  $effect(() => {
+    const key = highlightPaletteKey(highlightColors)
+    const currentView = view
+    if (!currentView || prevHighlightKey === undefined || prevHighlightKey === key) return
+    prevHighlightKey = key
+    if (untrack(() => mode === 'live' && session.text.includes('=='))) {
+      currentView.dispatch({ effects: refreshHighlightsEffect.of(null) })
     }
   })
 
@@ -1245,6 +1260,7 @@
     prevWordWrap = wordWrap
     prevMode = mode
     prevMediaUrl = effectiveMediaUrl
+    prevHighlightKey = highlightPaletteKey(highlightColors)
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
     cursor = editorCursor(view.state)
     session.start()

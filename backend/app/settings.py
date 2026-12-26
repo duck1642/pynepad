@@ -277,4 +277,5 @@ def load_settings(path: Path) -> dict[str, object]:
     if "highlight_colors" not in data:
         data["highlight_colors"] = [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS]
     validate_settings(data)
+    data["highlight_colors"] = validate_highlight_colors(data["highlight_colors"])
     return data

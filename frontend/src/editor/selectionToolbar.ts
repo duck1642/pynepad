@@ -25,6 +25,8 @@ export function selectionToolbarExtension(
 ) {
   return ViewPlugin.fromClass(class {
     private toolbar: HTMLDivElement | null = null
+    private colorsPopover: HTMLDivElement | null = null
+    private highlightButton: HTMLButtonElement | null = null
     private timer: ReturnType<typeof setTimeout> | undefined
     private dismissed = false
     private selecting = false
@@ -37,17 +39,30 @@ export function selectionToolbarExtension(
       this.selecting = false
       if (options().mode === 'auto' && this.view.hasFocus) this.schedule()
     }
+    private editorKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && this.handleEscape()) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
     constructor(private view: EditorView) {
       document.addEventListener('pointerdown', this.outside, true)
       document.addEventListener('mouseup', this.releaseSelection)
       window.addEventListener('scroll', this.closeOnScroll, true)
       window.addEventListener('resize', this.closeOnScroll)
+      this.view.contentDOM.addEventListener('keydown', this.editorKeyDown, true)
     }
     update(update: ViewUpdate) {
       if (update.docChanged || update.selectionSet) {
         this.hide()
         this.dismissed = false
         if (options().mode === 'auto' && !this.selecting) this.schedule()
+      } else if (options().mode !== 'auto') {
+        if (this.timer !== undefined) {
+          clearTimeout(this.timer)
+          this.timer = undefined
+        }
+        if (this.toolbar && options().mode === 'off') this.hide()
       }
     }
     private eligible(): boolean {
@@ -68,16 +83,36 @@ export function selectionToolbarExtension(
     }
     private schedule() {
       clearTimeout(this.timer)
+      this.timer = undefined
       if (!this.eligible()) return
-      this.timer = setTimeout(() => { if (!this.dismissed) this.show(false) }, options().delay)
+      this.timer = setTimeout(() => {
+        this.timer = undefined
+        if (!this.dismissed && options().mode === 'auto' && this.view.hasFocus) this.show(false)
+      }, options().delay)
     }
     private hide() {
       clearTimeout(this.timer)
+      this.timer = undefined
       this.toolbar?.remove()
       this.toolbar = null
+      this.colorsPopover = null
+      this.highlightButton = null
+    }
+    private handleEscape(): boolean {
+      if (this.colorsPopover && !this.colorsPopover.hidden) {
+        this.colorsPopover.hidden = true
+        this.highlightButton?.setAttribute('aria-expanded', 'false')
+        return true
+      }
+      if (this.toolbar) {
+        this.dismissed = true
+        this.hide()
+        return true
+      }
+      return false
     }
     private show(context: boolean) {
-      if (!this.eligible() || !this.view.hasFocus) return
+      if ((!context && options().mode !== 'auto') || !this.eligible() || !this.view.hasFocus) return
       this.hide()
       const selection = this.view.state.selection.main
       const from = this.view.coordsAtPos(selection.from)
@@ -106,21 +141,23 @@ export function selectionToolbarExtension(
         }
         // Case 1: full ==[name:]text== selected
         const fullMatch = /^==([\s\S]*?)==$/.exec(selected)
-        if (fullMatch && fullMatch[1]) {
+        if (fullMatch && fullMatch[1] && !fullMatch[1].includes('==')) {
           const parsed = parseBody(fullMatch[1])
           if (!parsed.innerText.trim()) return null
           return { replaceFrom: selFrom, replaceTo: selTo, ...parsed, alreadyHighlighted: true }
         }
         // Case 2: inner text selected inside ==[name:]text==
         const suffix = view.state.sliceDoc(selTo, Math.min(selTo + 2, view.state.doc.length))
-        if (suffix === '==') {
+        if (suffix === '==' && !selected.includes('==')) {
           const line = view.state.doc.lineAt(selFrom)
           const before = view.state.sliceDoc(line.from, selFrom)
           const openIdx = before.lastIndexOf('==')
           if (openIdx !== -1) {
             const prefix = before.slice(openIdx + 2)
             if (!prefix) {
-              return { replaceFrom: line.from + openIdx, replaceTo: selTo + 2, colorId: 'default', innerText: selected, alreadyHighlighted: true }
+              const parsed = parseBody(selected)
+              if (!parsed.innerText.trim()) return null
+              return { replaceFrom: line.from + openIdx, replaceTo: selTo + 2, ...parsed, alreadyHighlighted: true }
             }
             const nameMatch = /^([a-z0-9_-]{1,32}):$/i.exec(prefix)
             if (nameMatch && colorMap.has(nameMatch[1].toLowerCase())) {
@@ -134,13 +171,21 @@ export function selectionToolbarExtension(
       const applyHighlight = (colorId: string | null) => {
         const view = this.view
         const resolved = resolveHighlightRange(view)
-        if (!resolved) return
+        if (!resolved) { this.hide(); return }
         const { replaceFrom, replaceTo, innerText, colorId: currentId, alreadyHighlighted } = resolved
         if (!alreadyHighlighted) {
-          for (let node = syntaxTree(view.state).resolveInner(replaceFrom, 1); node; node = node.parent!) {
-            if (node.name === 'AcornHighlight') return
-            if (!node.parent) break
-          }
+          let overlapsHighlight = false
+          syntaxTree(view.state).iterate({
+            from: replaceFrom,
+            to: replaceTo,
+            enter: (node) => {
+              if (node.name === 'AcornHighlight' && node.from < replaceTo && node.to > replaceFrom) {
+                overlapsHighlight = true
+                return false
+              }
+            },
+          })
+          if (overlapsHighlight) { this.hide(); return }
         }
         if (colorId === null || (alreadyHighlighted && currentId === colorId)) {
           if (!alreadyHighlighted) { this.hide(); return }
@@ -172,6 +217,18 @@ export function selectionToolbarExtension(
       toolbar.setAttribute('role', context ? 'menu' : 'toolbar')
       toolbar.setAttribute('aria-label', 'Selection formatting')
       toolbar.addEventListener('pointerdown', (event) => event.preventDefault())
+      toolbar.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && this.handleEscape()) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (!this.toolbar) this.view.focus()
+        }
+      })
+      toolbar.addEventListener('focusout', (event) => {
+        const next = event.relatedTarget as Node | null
+        if (next && (toolbar.contains(next) || this.view.dom.contains(next))) return
+        this.hide()
+      })
 
       const actions: Array<[string, string, (view: EditorView) => boolean]> = [
         ['<strong>B</strong>', 'Bold', wrapSelection('**')],
@@ -199,6 +256,7 @@ export function selectionToolbarExtension(
       const colors = document.createElement('div')
       colors.className = 'selection-highlight-colors'
       colors.hidden = true
+      this.colorsPopover = colors
 
       const highlight = document.createElement('button')
       highlight.type = 'button'
@@ -206,18 +264,32 @@ export function selectionToolbarExtension(
       highlight.title = 'Highlight color'
       highlight.setAttribute('aria-label', 'Highlight color')
       highlight.setAttribute('aria-expanded', 'false')
+      this.highlightButton = highlight
       highlight.addEventListener('click', () => {
         colors.hidden = !colors.hidden
         highlight.setAttribute('aria-expanded', String(!colors.hidden))
         if (!colors.hidden) {
           colors.style.top = 'calc(100% + 5px)'; colors.style.bottom = 'auto'
           colors.style.left = '0'; colors.style.right = 'auto'
-          const rect = colors.getBoundingClientRect()
+          const toolbarBox = toolbar.getBoundingClientRect()
+          let rect = colors.getBoundingClientRect()
           if (rect.bottom > window.innerHeight - 4) {
             colors.style.top = 'auto'; colors.style.bottom = 'calc(100% + 5px)'
+            rect = colors.getBoundingClientRect()
+            if (rect.top < 4) {
+              colors.style.bottom = 'auto'
+              colors.style.top = `${Math.max(4 - toolbarBox.top, window.innerHeight - 4 - rect.height - toolbarBox.top)}px`
+            }
           }
           if (rect.right > window.innerWidth - 4) {
             colors.style.left = 'auto'; colors.style.right = '0'
+            rect = colors.getBoundingClientRect()
+            if (rect.left < 4) {
+              colors.style.right = 'auto'
+              colors.style.left = `${4 - toolbarBox.left}px`
+            }
+          } else if (rect.left < 4) {
+            colors.style.left = `${4 - toolbarBox.left}px`
           }
         }
       })
@@ -263,18 +335,21 @@ export function selectionToolbarExtension(
       document.removeEventListener('mouseup', this.releaseSelection)
       window.removeEventListener('scroll', this.closeOnScroll, true)
       window.removeEventListener('resize', this.closeOnScroll)
+      this.view.contentDOM.removeEventListener('keydown', this.editorKeyDown, true)
     }
     onContextMenu(_event: MouseEvent) {
       return false
     }
     onMouseDown() { this.selecting = true; this.hide(); return false }
-    onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') { this.dismissed = true; this.hide() }
+    onBlur(event: FocusEvent) {
+      const next = event.relatedTarget as Node | null
+      if (next && this.toolbar?.contains(next)) return false
+      this.hide()
       return false
     }
   }, { eventHandlers: {
     contextmenu(event) { return this.onContextMenu(event) },
     mousedown() { return this.onMouseDown() },
-    keydown(event) { return this.onKeyDown(event) },
+    blur(event) { return this.onBlur(event) },
   } })
 }

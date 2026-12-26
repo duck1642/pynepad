@@ -54,12 +54,52 @@ export const highlightMarkdown: MarkdownConfig = {
     name: 'AcornHighlight',
     after: 'Emphasis',
     parse(cx, next, pos) {
-      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61) return -1
+      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos - 1) === 61 || cx.char(pos + 2) === 61) return -1
       const before = cx.slice(pos - 1, pos)
       const after = cx.slice(pos + 2, pos + 3)
       return cx.addDelimiter(highlightDelimiter, pos, pos + 2, Boolean(after) && !/\s/.test(after), Boolean(before) && !/\s/.test(before))
     },
   }],
+}
+
+function findHighlightClose(src: string): number {
+  let i = 2
+  while (i < src.length) {
+    if (src[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (src[i] === '`') {
+      let run = 0
+      while (i + run < src.length && src[i + run] === '`') run++
+      let j = i + run
+      let closedAt = -1
+      while (j < src.length) {
+        if (src[j] === '`') {
+          let closeRun = 0
+          while (j + closeRun < src.length && src[j + closeRun] === '`') closeRun++
+          if (closeRun === run) {
+            closedAt = j + closeRun
+            break
+          }
+          j += closeRun
+        } else {
+          j++
+        }
+      }
+      i = closedAt !== -1 ? closedAt : i + run
+      continue
+    }
+    if (src[i] === '=') {
+      let j = i
+      while (j < src.length && src[j] === '=') j++
+      if (j - i === 2 && !/\s/.test(src[i - 1])) return i
+      i = j
+      continue
+    }
+    i++
+  }
+  return -1
 }
 
 /** Read-mode rendering uses the normal inline lexer and is sanitized by the caller. */
@@ -70,14 +110,20 @@ export function createHighlightMarked(getColors: () => HighlightColor[]): Marked
       level: 'inline',
       start(src) { return src.indexOf('==') },
       tokenizer(src) {
-        const match = /^==(?=\S)([\s\S]*?\S)==(?![=])/.exec(src)
-        if (!match) return undefined
+        if (!src.startsWith('==')) return undefined
+        if (src[2] === '=') {
+          const eqRun = /^={3,}/.exec(src)
+          return eqRun ? { type: 'text', raw: eqRun[0], text: eqRun[0] } : undefined
+        }
+        if (!src[2] || /\s/.test(src[2])) return undefined
+        const closeAt = findHighlightClose(src)
+        if (closeAt === -1) return undefined
         const colorMap = buildHighlightColorMap(getColors())
-        const parsed = parseHighlightBody(match[1], colorMap)
+        const parsed = parseHighlightBody(src.slice(2, closeAt), colorMap)
         if (!parsed) return undefined
         return {
           type: 'acornHighlight',
-          raw: match[0],
+          raw: src.slice(0, closeAt + 2),
           text: parsed.text,
           hex: parsed.hex,
           colorId: parsed.colorId,

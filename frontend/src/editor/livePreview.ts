@@ -77,6 +77,7 @@ const INITIAL_BLOCK_PARSE_BUDGET_MS = 25
 const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
 export const refreshImagesEffect = StateEffect.define<null>()
+export const refreshHighlightsEffect = StateEffect.define<null>()
 
 function getFrontmatterBlockTo(state: EditorView['state']): number {
   const info = state.field(liveFrontmatterField, false)?.info
@@ -734,10 +735,11 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         }
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
         const imagesRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshImagesEffect)))
+        const highlightsRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshHighlightsEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || wrapToggled || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || wrapToggled || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }

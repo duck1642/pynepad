@@ -67,15 +67,32 @@ class SettingsTests(unittest.TestCase):
                 ]
                 self.assertEqual(b.set_highlight_colors(valid), valid)
                 self.assertEqual(load_settings(path)["highlight_colors"], valid)
-                # Duplicate name
-                with self.assertRaises(ValueError):
-                    b.set_highlight_colors([{"id": "default", "hex": "#e2c968"}, {"id": "DEFAULT", "hex": "#112233"}])
-                # Duplicate hex
-                with self.assertRaises(ValueError):
-                    b.set_highlight_colors([{"id": "default", "hex": "#e2c968"}, {"id": "dup", "hex": "#E2C968"}])
-                # Missing default
-                with self.assertRaises(ValueError):
-                    b.set_highlight_colors([{"id": "blue", "hex": "#89bce5"}])
+                # Uppercase hex and padded id normalize on write and load
+                padded = [{"id": " DEFAULT ", "hex": "#E2C968"}, {"id": "a" * 32, "hex": "#ABCDEF"}]
+                expected_norm = [{"id": "default", "hex": "#e2c968"}, {"id": "a" * 32, "hex": "#abcdef"}]
+                self.assertEqual(b.set_highlight_colors(padded), expected_norm)
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                raw["highlight_colors"] = padded
+                path.write_text(json.dumps(raw), encoding="utf-8")
+                self.assertEqual(load_settings(path)["highlight_colors"], expected_norm)
+                b.set_highlight_colors(valid)
+                invalid_payloads: list[object] = [
+                    "red",
+                    {"default": "#e2c968"},
+                    [],
+                    [{"id": "default", "hex": "#e2c968", "extra": "x"}],
+                    [{"id": "default", "hex": "#fff"}],
+                    [{"id": "default", "hex": ""}],
+                    [{"id": "default", "hex": "#e2c968"}, {"id": "", "hex": "#112233"}],
+                    [{"id": "default", "hex": "#e2c968"}, {"id": "   ", "hex": "#112233"}],
+                    [{"id": "default", "hex": "#e2c968"}, {"id": "a" * 33, "hex": "#112233"}],
+                    [{"id": "default", "hex": "#e2c968"}, {"id": "DEFAULT", "hex": "#112233"}],
+                    [{"id": "default", "hex": "#e2c968"}, {"id": "dup", "hex": "#E2C968"}],
+                    [{"id": "blue", "hex": "#89bce5"}],
+                ]
+                for payload in invalid_payloads:
+                    with self.subTest(payload=payload), self.assertRaises(ValueError):
+                        b.set_highlight_colors(payload)  # type: ignore[arg-type]
                 self.assertEqual(load_settings(path)["highlight_colors"], valid)
 
     def test_validate_palette_prefixes_accepts_valid_and_atomic_swap(self) -> None:

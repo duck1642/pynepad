@@ -1,7 +1,8 @@
 """Serve workspace images to the WebView through a local HTTP address."""
 
+import os
 import secrets
-import shutil
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +14,21 @@ IMAGE_TYPES = {
     ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
     ".svg": "image/svg+xml",
 }
+
+AUDIO_TYPES = {
+    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg",
+    ".opus": "audio/ogg", ".flac": "audio/flac", ".weba": "audio/webm",
+    ".aif": "audio/aiff", ".aiff": "audio/aiff",
+}
+
+VIDEO_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
+    ".ogv": "video/ogg", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
+    ".mkv": "video/x-matroska",
+}
+
+MEDIA_TYPES = {**IMAGE_TYPES, **AUDIO_TYPES, **VIDEO_TYPES}
 
 
 EXPOSED_FILE_HEADERS = (
@@ -42,8 +58,43 @@ def _allowed_cors_origin(origin: str | None) -> str | None:
     return None
 
 
+def _parse_byte_range(value: str | None, size: int) -> tuple[int, int] | None:
+    """Parse one RFC 7233 byte range, returning inclusive endpoints."""
+    if not value:
+        return None
+    unit, separator, spec = value.partition("=")
+    if not separator or unit.strip().lower() != "bytes":
+        return None
+    if "," in spec:
+        raise ValueError("Multiple byte ranges are not supported")
+    first, dash, last = spec.strip().partition("-")
+    if not dash or size <= 0:
+        raise ValueError("Invalid byte range")
+    if first:
+        if not first.isascii() or not first.isdecimal():
+            raise ValueError("Invalid byte range")
+        start = int(first)
+        if start >= size:
+            raise ValueError("Byte range starts after end of file")
+        if last:
+            if not last.isascii() or not last.isdecimal():
+                raise ValueError("Invalid byte range")
+            end = int(last)
+            if end < start:
+                raise ValueError("Byte range end precedes start")
+        else:
+            end = size - 1
+        return start, min(end, size - 1)
+    if not last or not last.isascii() or not last.isdecimal():
+        raise ValueError("Invalid suffix byte range")
+    suffix_length = int(last)
+    if suffix_length <= 0:
+        raise ValueError("Invalid suffix byte range")
+    return max(0, size - suffix_length), size - 1
+
+
 class MediaServer:
-    """Serve workspace images and optional raw UTF-8 files over local HTTP."""
+    """Serve workspace media and optional raw UTF-8 files over local HTTP."""
 
     def __init__(
         self,
@@ -112,6 +163,72 @@ class MediaServer:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
+            def _handle_media(self, query: str, *, head_only: bool = False) -> None:
+                params = parse_qs(query)
+                try:
+                    workspace, note, src = (
+                        params[key][0] for key in ("workspace", "note", "src")
+                    )
+                    path = resolve(workspace, note, src)
+                    content_type = MEDIA_TYPES[path.suffix.lower()]
+                    media = path.open("rb")
+                except (KeyError, IndexError, ValueError, OSError):
+                    self.send_error(404)
+                    return
+
+                with media:
+                    try:
+                        info = os.fstat(media.fileno())
+                        if not stat.S_ISREG(info.st_mode):
+                            self.send_error(404)
+                            return
+                        size = info.st_size
+                        try:
+                            byte_range = _parse_byte_range(self.headers.get("Range"), size)
+                        except ValueError:
+                            self.send_response(416)
+                            self.send_header("Accept-Ranges", "bytes")
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.send_header("Content-Length", "0")
+                            self.send_header("X-Content-Type-Options", "nosniff")
+                            self.end_headers()
+                            return
+
+                        if byte_range is None:
+                            status = 200
+                            start = 0
+                            end = size - 1
+                        else:
+                            status = 206
+                            start, end = byte_range
+                        content_length = max(0, end - start + 1)
+                        self.send_response(status)
+                        self.send_header("Content-Type", content_type)
+                        self.send_header("Content-Length", str(content_length))
+                        self.send_header("Accept-Ranges", "bytes")
+                        if byte_range is not None:
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header(
+                            "Content-Security-Policy", "default-src 'none'; sandbox"
+                        )
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        if head_only or content_length == 0:
+                            return
+
+                        media.seek(start)
+                        remaining = content_length
+                        while remaining:
+                            chunk = media.read(min(64 * 1024, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        # A cancelled media request cannot receive another response.
+                        pass
+
             def do_GET(self) -> None:
                 parts = urlsplit(self.path)
                 if parts.path == file_path:
@@ -120,31 +237,14 @@ class MediaServer:
                 if parts.path != image_path:
                     self.send_error(404)
                     return
-                params = parse_qs(parts.query)
-                try:
-                    workspace, note, src = (
-                        params[key][0] for key in ("workspace", "note", "src")
-                    )
-                    path = resolve(workspace, note, src)
-                    content_type = IMAGE_TYPES[path.suffix.lower()]
-                    image = path.open("rb")
-                except (KeyError, IndexError, ValueError, OSError):
+                self._handle_media(parts.query)
+
+            def do_HEAD(self) -> None:
+                parts = urlsplit(self.path)
+                if parts.path != image_path:
                     self.send_error(404)
                     return
-                with image:
-                    try:
-                        self.send_response(200)
-                        self.send_header("Content-Type", content_type)
-                        self.send_header("X-Content-Type-Options", "nosniff")
-                        self.send_header(
-                            "Content-Security-Policy", "default-src 'none'; sandbox"
-                        )
-                        self.send_header("Cache-Control", "no-store")
-                        self.end_headers()
-                        shutil.copyfileobj(image, self.wfile)
-                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                        # A cancelled image request cannot receive another response.
-                        pass
+                self._handle_media(parts.query, head_only=True)
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

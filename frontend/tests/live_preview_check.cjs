@@ -39,7 +39,34 @@ async function maybeScreenshot(page, filename) {
     page.on('pageerror', (err) => { console.error('PAGEERROR:', err.message); pageErrors.push(err); });
     page.on('console', (msg) => { if (msg.type() === 'error') console.error('CONSOLE_ERR:', msg.text()); });
 
+    const pendingVideoRoutes = [];
     await page.route('**/mock-media*', async (route) => {
+      const source = new URL(route.request().url()).searchParams.get('src');
+      if (source === 'clip.mp4') {
+        pendingVideoRoutes.push(route);
+        return;
+      }
+      if (source === 'missing.mp4') {
+        await route.fulfill({ status: 404, body: 'missing media' });
+        return;
+      }
+      if (source === 'voice.wav') {
+        const wav = Buffer.alloc(44 + 80);
+        wav.write('RIFF', 0);
+        wav.writeUInt32LE(wav.length - 8, 4);
+        wav.write('WAVEfmt ', 8);
+        wav.writeUInt32LE(16, 16);
+        wav.writeUInt16LE(1, 20);
+        wav.writeUInt16LE(1, 22);
+        wav.writeUInt32LE(8000, 24);
+        wav.writeUInt32LE(8000, 28);
+        wav.writeUInt16LE(1, 32);
+        wav.writeUInt16LE(8, 34);
+        wav.write('data', 36);
+        wav.writeUInt32LE(80, 40);
+        await route.fulfill({ status: 200, contentType: 'audio/wav', body: wav });
+        return;
+      }
       const pngBytes = Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC',
         'base64',
@@ -49,6 +76,12 @@ async function maybeScreenshot(page, filename) {
 
     await page.addInitScript((mediaEndpoint) => {
       window.__copiedText = null;
+      window.__mediaPauseCount = 0;
+      const originalPause = HTMLMediaElement.prototype.pause;
+      HTMLMediaElement.prototype.pause = function (...args) {
+        window.__mediaPauseCount += 1;
+        return originalPause.apply(this, args);
+      };
       Object.defineProperty(navigator, 'clipboard', {
         value: {
           writeText: async (text) => {
@@ -83,6 +116,14 @@ async function maybeScreenshot(page, filename) {
               '```',
               '',
               '![Sample](sample.png)',
+              '',
+              '![Audio](voice.wav)',
+              '',
+              '![Video](clip.mp4)',
+              '',
+              '![Missing](missing.mp4)',
+              '',
+              '[Video file](clip.mp4)',
               '',
               '| Name | Role |',
               '| --- | --- |',
@@ -280,6 +321,14 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await panel.locator('.cm-lp-code-header .cm-lp-code-wrap').getAttribute('aria-pressed'), 'false');
     assert.equal(await panel.locator('.cm-lp-codeblock.cm-lp-codeblock-wrapped').count(), 0);
     assert.equal(await panel.locator('.cm-lp-image-block img').count(), 1);
+    const liveAudio = panel.locator('.cm-lp-audio');
+    const liveVideo = panel.locator('.cm-lp-video');
+    await liveAudio.waitFor();
+    await liveVideo.waitFor();
+    await panel.locator('.cm-lp-media-fallback').waitFor();
+    assert.equal(await liveAudio.evaluate((el) => el.controls), true, 'Live audio uses native controls');
+    assert.equal(await liveVideo.evaluate((el) => el.controls), true, 'Live video uses native controls');
+    assert.ok((await panel.locator('.cm-lp-media-fallback').textContent()).includes('missing or format unsupported'));
 
     await maybeScreenshot(page, 'live_preview_idle.png');
 
@@ -318,8 +367,10 @@ async function maybeScreenshot(page, filename) {
     // 6. Idle link has pointer cursor and plain left-click opens target.md; moving cursor inside reveals syntax with text cursor
     const linkEl = panel.locator('.cm-lp-link', { hasText: 'Target Note' });
     assert.equal(await linkEl.evaluate((el) => getComputedStyle(el).cursor), 'pointer');
+    const pausesBeforeTabSwitch = await page.evaluate(() => window.__mediaPauseCount);
     await linkEl.click();
     await page.locator('.note-panel[data-note-path="target.md"]:not(.inactive)').waitFor();
+    await page.waitForFunction((previous) => window.__mediaPauseCount > previous, pausesBeforeTabSwitch);
 
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
     await panel.locator('.cm-content').waitFor();
@@ -340,6 +391,14 @@ async function maybeScreenshot(page, filename) {
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
     await panel.locator('.note-read .read-code-copy').waitFor();
+    const readAudio = panel.locator('.note-read audio[aria-label="Audio"]');
+    const readVideo = panel.locator('.note-read video[aria-label="Video"]');
+    await readAudio.waitFor();
+    await readVideo.waitFor();
+    await panel.locator('.note-read .read-media-fallback').waitFor();
+    assert.equal(await readAudio.evaluate((el) => el.controls), true, 'Read audio uses native controls');
+    assert.equal(await readVideo.evaluate((el) => el.controls), true, 'Read video uses native controls');
+    assert.ok(await panel.locator('.note-read a').filter({ hasText: 'Video file' }).count() === 1, 'Ordinary Markdown video link stays a link');
     assert.equal((await panel.locator('.note-read .read-code-copy').textContent()).trim(), '');
     const readWrapBtn = panel.locator('.note-read .read-code-wrap');
     assert.equal(await readWrapBtn.getAttribute('aria-pressed'), 'false');
@@ -350,6 +409,10 @@ async function maybeScreenshot(page, filename) {
     await panel.getByRole('button', { name: 'Source', exact: true }).click();
     await panel.locator('.cm-content').waitFor();
     assert.equal(await panel.locator('.cm-lp-h1').count(), 0);
+    const sourceText = await panel.locator('.cm-content').innerText();
+    assert.ok(sourceText.includes('![Audio](voice.wav)'));
+    assert.ok(sourceText.includes('![Video](clip.mp4)'));
+    assert.ok(sourceText.includes('![Missing](missing.mp4)'));
     assert.equal(await panel.getByRole('button', { name: 'Source', exact: true }).getAttribute('aria-pressed'), 'true');
 
     await panel.getByRole('button', { name: 'Live', exact: true }).click();

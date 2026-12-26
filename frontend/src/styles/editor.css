@@ -717,6 +717,22 @@
   color: var(--ink-muted);
   font-size: 0.85em;
 }
+.note-content.live-preview .cm-lp-media-block { max-width: 100%; margin: 8px 0; }
+.note-content.live-preview .cm-lp-audio { display: block; width: min(100%, 540px); }
+.note-content.live-preview .cm-lp-video { display: block; max-width: 100%; max-height: 460px; border: 1px solid var(--border); border-radius: 6px; }
+.note-content.live-preview .cm-lp-media-fallback,
+.note-read .read-media-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: 0.85em;
+}
+.note-read .read-media { display: block; max-width: 100%; margin: 8px 0; }
+.note-read .read-audio { width: min(100%, 540px); }
+.note-read .read-video { max-height: 460px; border: 1px solid var(--border); border-radius: 6px; }
 .note-read img { max-width: 100%; height: auto; border-radius: 4px; }
 .read-fm-card {
   position: relative;

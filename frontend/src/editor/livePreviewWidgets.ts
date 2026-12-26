@@ -2,6 +2,7 @@ import { isolateHistory } from '@codemirror/commands'
 import { StateEffect } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { icons } from '../components/icons'
+import type { LocalMediaKind } from '../app/media'
 
 export const toggleCodeWrapEffect = StateEffect.define<number>()
 
@@ -200,6 +201,50 @@ export class ImageWidget extends WidgetType {
     })
     wrap.appendChild(img)
     return wrap
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
+export class MediaWidget extends WidgetType {
+  constructor(readonly src: string, readonly alt: string, readonly kind: LocalMediaKind) {
+    super()
+  }
+
+  eq(other: MediaWidget): boolean {
+    return other.src === this.src && other.alt === this.alt && other.kind === this.kind
+  }
+
+  override get estimatedHeight(): number {
+    return this.kind === 'video' ? 220 : 60
+  }
+
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = `cm-lp-media-block cm-lp-${this.kind}-block`
+    const media = document.createElement(this.kind)
+    media.className = `cm-lp-${this.kind}`
+    media.controls = true
+    media.preload = 'metadata'
+    media.setAttribute('aria-label', this.alt || `${this.kind} attachment`)
+    if (this.kind === 'video') media.setAttribute('playsinline', '')
+    media.addEventListener('error', () => {
+      const fallback = document.createElement('span')
+      fallback.className = 'cm-lp-media-fallback'
+      fallback.textContent = `${this.kind === 'audio' ? 'Audio' : 'Video'} unavailable: file missing or format unsupported.`
+      wrap.replaceChildren(fallback)
+    }, { once: true })
+    media.src = this.src
+    wrap.appendChild(media)
+    return wrap
+  }
+
+  override destroy(dom: HTMLElement): void {
+    const media = dom.querySelector<HTMLMediaElement>('audio,video')
+    if (!media) return
+    media.pause()
+    media.removeAttribute('src')
+    media.load()
   }
 
   ignoreEvent(): boolean { return true }

@@ -16,6 +16,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
+import { localMediaKind } from '../app/media'
 import {
   extractFrontmatterPrefix,
   liveFrontmatterField,
@@ -24,6 +25,7 @@ import {
   BulletWidget,
   CodeHeaderWidget,
   ImageWidget,
+  MediaWidget,
   TaskCheckboxWidget,
   toggleCodeWrapEffect,
 } from './livePreviewWidgets'
@@ -607,9 +609,12 @@ function buildImageBlocks(state: EditorView['state'], options: LivePreviewOption
       const resolved = options.resolveImageSrc(parsed.src)
       if (!resolved) return
       const line = state.doc.lineAt(nodeRef.from)
+      const mediaKind = localMediaKind(parsed.src)
       ranges.push(
         Decoration.widget({
-          widget: new ImageWidget(resolved, parsed.alt),
+          widget: mediaKind
+            ? new MediaWidget(resolved, parsed.alt, mediaKind)
+            : new ImageWidget(resolved, parsed.alt),
           block: true,
           side: 1,
         }).range(line.to),

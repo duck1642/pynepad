@@ -14,6 +14,7 @@
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
   import { createAttachmentInsertion, markdownImageReference } from '../app/attachments'
+  import { localMediaKind } from '../app/media'
   import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
@@ -130,6 +131,8 @@
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
   let prevMediaUrl: string | undefined
+  let prevMediaMode: NoteMode | undefined
+  let prevMediaActive: boolean | undefined
 
   const session = new FileSession({
     entityLabel: 'note',
@@ -300,6 +303,19 @@
     }
   })
 
+  $effect.pre(() => {
+    const currentMode = mode
+    const currentActive = active
+    const currentPanel = panel
+    const shouldPause =
+      (prevMediaMode !== undefined && prevMediaMode !== currentMode)
+      || (prevMediaActive === true && !currentActive)
+    prevMediaMode = currentMode
+    prevMediaActive = currentActive
+    if (!shouldPause || !currentPanel) return
+    currentPanel.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media.pause())
+  })
+
   export async function navigateToFragment(fragment: string) {
     if (!fragment) return
     await session.waitForLoad()
@@ -371,9 +387,22 @@
       heading.id = id
     }
     for (const image of template.content.querySelectorAll('img')) {
-      const resolved = resolveMediaSrc(image.getAttribute('src') ?? '', note, endpoint)
+      const source = image.getAttribute('src') ?? ''
+      const resolved = resolveMediaSrc(source, note, endpoint)
       if (!resolved) {
         image.removeAttribute('src')
+        continue
+      }
+      const mediaKind = localMediaKind(source)
+      if (mediaKind) {
+        const media = document.createElement(mediaKind)
+        media.className = `read-media read-${mediaKind}`
+        media.controls = true
+        media.preload = 'metadata'
+        media.setAttribute('aria-label', image.alt || `${mediaKind} attachment`)
+        if (mediaKind === 'video') media.setAttribute('playsinline', '')
+        media.dataset.readMediaSrc = resolved
+        image.replaceWith(media)
         continue
       }
       image.setAttribute('src', resolved)
@@ -580,19 +609,47 @@
     return observer
   }
 
+  function startReadMedia(node: HTMLElement) {
+    for (const media of node.querySelectorAll<HTMLMediaElement>('audio[data-read-media-src], video[data-read-media-src]')) {
+      const src = media.dataset.readMediaSrc
+      if (!src) continue
+      delete media.dataset.readMediaSrc
+      const kind = media.tagName.toLowerCase()
+      media.addEventListener('error', () => {
+        const fallback = document.createElement('span')
+        fallback.className = 'read-media-fallback'
+        fallback.setAttribute('role', 'status')
+        fallback.textContent = `${kind === 'audio' ? 'Audio' : 'Video'} unavailable: file missing or format unsupported.`
+        media.replaceWith(fallback)
+      }, { once: true })
+      media.src = src
+    }
+  }
+
+  function stopReadMedia(node: HTMLElement) {
+    node.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
+      media.pause()
+      media.removeAttribute('src')
+      media.load()
+    })
+  }
+
   function linkHandler(node: HTMLElement, _html: string) {
     node.addEventListener('click', handleReadClick)
     node.addEventListener('auxclick', handleReadClick)
     node.addEventListener('mousedown', linkMousedown)
+    startReadMedia(node)
     let codeObserver = observeReadCodeBlocks(node)
     return {
       update() {
         codeObserver?.disconnect()
+        startReadMedia(node)
         codeObserver = observeReadCodeBlocks(node)
       },
       destroy: () => {
         codeObserver?.disconnect()
         codeObserver = null
+        stopReadMedia(node)
         node.removeEventListener('click', handleReadClick)
         node.removeEventListener('auxclick', handleReadClick)
         node.removeEventListener('mousedown', linkMousedown)
@@ -828,6 +885,7 @@
     session.start()
     return () => {
       if (outlineTimer !== undefined) clearTimeout(outlineTimer)
+      panel?.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media.pause())
       session.dispose()
       view.destroy()
     }

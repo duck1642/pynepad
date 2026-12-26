@@ -264,6 +264,13 @@ export type TreeApi = {
   reveal_workspace_file: (id: string, path: string) => Promise<void>
   set_blocked_extensions: (extensions: string[]) => Promise<void>
   media_url: (id: string) => Promise<string>
+  save_image_attachment: (
+    id: string,
+    note: string,
+    filename: string,
+    mimeType: string,
+    encodedData: string,
+  ) => Promise<{ path: string; relative_href: string; name: string }>
   file_read_url?: (id: string) => Promise<string>
   open_external_link: (url: string) => Promise<void>
   save_note: (id: string, path: string, content: string, version: string, hasBom?: boolean) => Promise<NoteSnapshot>

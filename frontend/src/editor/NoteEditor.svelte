@@ -13,6 +13,7 @@
   import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
   import { extractOutlineFromMarkdown, slugifyHeading } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
+  import { createAttachmentInsertion, markdownImageReference } from '../app/attachments'
   import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
@@ -632,6 +633,165 @@
     })
   }
 
+  const imageMimeByExtension: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.bmp': 'image/bmp',
+  }
+
+  function imageMimeType(file: File): string {
+    if (file.type.toLowerCase().startsWith('image/')) return file.type.toLowerCase()
+    const extension = file.name.match(/\.[^.]+$/)?.[0]?.toLowerCase() ?? ''
+    return imageMimeByExtension[extension] ?? ''
+  }
+
+  function imageFilesFromTransfer(transfer: DataTransfer | null): File[] {
+    if (!transfer) return []
+    const fromItems = Array.from(transfer.items)
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file))
+    const files = [...fromItems, ...Array.from(transfer.files)]
+    const seen = new Set<string>()
+    return files.filter((file) => {
+      if (!imageMimeType(file)) return false
+      const key = `${file.name}\u0000${file.size}\u0000${file.type}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }
+
+  function transferHasFiles(transfer: DataTransfer | null): boolean {
+    return Boolean(transfer && (
+      Array.from(transfer.types).includes('Files')
+      || Array.from(transfer.items).some((item) => item.kind === 'file')
+    ))
+  }
+
+  async function encodeImage(file: File): Promise<string> {
+    if (file.size > 20 * 1024 * 1024) throw new Error('Images must be 20 MiB or smaller.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let binary = ''
+    for (let offset = 0; offset < bytes.length; offset += 32_768) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768))
+    }
+    return btoa(binary)
+  }
+
+  function attachmentContextIsCurrent(sourceView: EditorView, sourcePath: string, sourceTabKey: string): boolean {
+    return !session.isDisposed
+      && view === sourceView
+      && session.path === sourcePath
+      && tabKey === sourceTabKey
+      && active
+      && mode !== 'read'
+      && !editorReadOnly
+  }
+
+  async function addImageFiles(
+    files: File[],
+    sourceView: EditorView,
+    userEvent: 'input.paste' | 'input.drop',
+    dropPosition?: number,
+  ) {
+    const sourcePath = session.path
+    const sourceTabKey = tabKey
+    const originalState = sourceView.state
+    const originalSelection = originalState.selection.main
+    const insertionRange = dropPosition === undefined
+      ? { from: originalSelection.from, to: originalSelection.to }
+      : { from: dropPosition, to: dropPosition }
+    const api = window.pywebview?.api
+    if (!sourcePath || !attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
+    if (!api?.save_image_attachment) {
+      session.error = 'Image attachments are unavailable because the workspace backend is not connected.'
+      return
+    }
+
+    const references: string[] = []
+    const errors: string[] = []
+    for (const file of files.slice(0, 10)) {
+      try {
+        const mimeType = imageMimeType(file)
+        const saved = await api.save_image_attachment(
+          workspaceId,
+          sourcePath,
+          file.name || 'pasted-image',
+          mimeType,
+          await encodeImage(file),
+        )
+        const reference = markdownImageReference(saved.name, saved.relative_href)
+        if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) {
+          if (!session.isDisposed && view === sourceView && tabKey === sourceTabKey) {
+            session.error = `The image was saved at ${saved.path}, but the editor changed before its link could be inserted.`
+          }
+          return
+        }
+        references.push(reference)
+      } catch (reason) {
+        errors.push(reason instanceof Error ? reason.message : 'Could not save an image attachment.')
+      }
+    }
+
+    if (!attachmentContextIsCurrent(sourceView, sourcePath, sourceTabKey)) return
+    if (references.length && !sourceView.state.doc.eq(originalState.doc)) {
+      session.error = `The image was saved, but the note changed before its link could be inserted. Add this link manually: ${references.join(' ')}`
+      return
+    }
+    const transaction = createAttachmentInsertion(sourceView.state, references, userEvent, insertionRange)
+    if (transaction) {
+      sourceView.dispatch(transaction)
+      sourceView.focus()
+    }
+    if (files.length > 10) {
+      session.error = 'Only the first 10 images were added. Paste or drop the remaining images separately.'
+    } else if (errors.length) {
+      session.error = errors[0] === 'This image format is not supported'
+        ? 'This image format is not supported yet.'
+        : errors[0].includes('20 MiB')
+          ? errors[0]
+          : 'Could not save an image attachment. Check the file and workspace attachment folder.'
+    }
+  }
+
+  function attachmentInputExtensions() {
+    return EditorView.domEventHandlers({
+      paste(event, currentView) {
+        if (mode === 'read' || editorReadOnly || !active) return false
+        const files = imageFilesFromTransfer(event.clipboardData)
+        if (!files.length) return false
+        event.preventDefault()
+        void addImageFiles(files, currentView, 'input.paste')
+        return true
+      },
+      dragover(event, currentView) {
+        if (mode === 'read' || editorReadOnly || !active) return false
+        if (!transferHasFiles(event.dataTransfer)) return false
+        event.preventDefault()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+        return true
+      },
+      drop(event, currentView) {
+        if (mode === 'read' || editorReadOnly || !active) return false
+        const files = imageFilesFromTransfer(event.dataTransfer)
+        if (!files.length) {
+          if (!transferHasFiles(event.dataTransfer)) return false
+          event.preventDefault()
+          session.error = 'Only PNG, JPEG, GIF, WebP, and BMP files can be added as attachments.'
+          return true
+        }
+        event.preventDefault()
+        const position = currentView.posAtCoords({ x: event.clientX, y: event.clientY })
+        void addImageFiles(files, currentView, 'input.drop', position ?? currentView.state.selection.main.head)
+        return true
+      },
+    })
+  }
+
   function extensions(content = '') {
     return createMarkdownEditorExtensions([
       noteLineEndings(content),
@@ -641,6 +801,7 @@
       livePreviewCompartment.of(mode === 'live' ? livePreviewExtensions() : []),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
+      attachmentInputExtensions(),
       EditorView.updateListener.of((update) => {
         if (update.docChanged || update.selectionSet) cursor = editorCursor(update.state)
         if (update.docChanged) {

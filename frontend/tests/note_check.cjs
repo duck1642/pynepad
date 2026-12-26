@@ -19,6 +19,15 @@ const net = require('node:net');
     }
     browser = await chromium.launch({headless:true, executablePath:process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'});
     const page = await browser.newPage();
+    const mediaRequests = [];
+    await page.route('http://127.0.0.1:12345/image**', route => {
+      mediaRequests.push(route.request().url());
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex'),
+      });
+    });
     await page.addInitScript(() => {
       let rev = 0, hold = false, release;
       const notes = new Map([
@@ -59,6 +68,17 @@ const net = require('node:net');
       window.releaseAppearanceSave = () => { holdAppearance = false; releaseAppearance?.(); releaseAppearance = undefined; };
       window.failNextAppearanceSave = () => { failNextAppearance = true; };
       window.pywebview = {state,api:{create_note:async(id,dir,name)=>{const file=name.endsWith('.md')?name:`${name}.md`;create(dir,file,false);return file},create_directory:async(id,dir,name)=>{create(dir,name,true);return name},set_directory_visible:async()=>snap(),media_url:async()=> 'http://127.0.0.1:12345/image',resolve_note_link:async(id,note,href)=>{const [path,fragment='']=href.split('#');return {path,fragment}},open_workspace_file:async(id,path)=>{window.openedFile = {id,path};return true},open_external_link:async()=>{},finish_close:async()=>{window.didClose=true},get_settings:async()=>({workspaces:['test'],blocked_extensions:[],editor:{autosave:false,auto_reload:true,reload_notice:true}}),set_editor_preference:async()=>{},set_new_items_folder:async()=>{},set_template_settings:async(id,folder,dateFormat,timeFormat)=>{window.templateSettings={folder,dateFormat,timeFormat};return {templates_folder:folder,template_date_format:dateFormat,template_time_format:timeFormat}},list_templates:async()=>[...templates.keys()],read_template:async(id,path)=>{const content=templates.get(path);if(content===undefined)throw Error('missing');return {path,content,version:'template-v1'}},search_workspace:async()=>({items:[{path:'Created/Draft.md',is_directory:false}],truncated:false,error:null}),set_open_notes:async(id,paths)=>{window.openNoteRegistrations.push([...paths])},get_workspace_settings:async()=>({automatic_link_update:true,new_notes_folder:'.',templates_folder:window.templateSettings.folder,template_date_format:window.templateSettings.dateFormat,template_time_format:window.templateSettings.timeFormat,appearance:window.appearance}),set_workspace_appearance:async(id,patch)=>{if(holdAppearance){holdAppearance=false;await new Promise(r=>releaseAppearance=r);}if(failNextAppearance){failNextAppearance=false;throw Error('disk error');}Object.assign(window.appearance,patch)},open_workspace:async()=>snap(),get_tree:async()=>snap(),refresh_tree:async()=>snap(),read_note:async(id,path)=>{const note=notes.get(path); if(!note || note.content===null) throw Error('missing'); return {path,content:note.content,version:note.version}},save_note:async(id,path,text,expected)=>{if(hold) await new Promise(r=>release=r); const note=notes.get(path); if(!note || note.content===null || expected!==note.version) throw Error('conflict'); note.content=text; note.version=String(Number(note.version)+1); return {path,content:text,version:note.version}}}};
+      let holdAttachmentSave = false; let releaseAttachmentSave; let failNextAttachment = false;
+      window.attachmentCalls = [];
+      window.holdAttachmentSave = () => { holdAttachmentSave = true; };
+      window.releaseAttachmentSave = () => { holdAttachmentSave = false; releaseAttachmentSave?.(); releaseAttachmentSave = undefined; };
+      window.failNextAttachmentSave = () => { failNextAttachment = true; };
+      window.pywebview.api.save_image_attachment = async (id, note, filename, mimeType, encodedData) => {
+        window.attachmentCalls.push({ id, note, filename, mimeType, encodedData });
+        if (holdAttachmentSave) await new Promise(resolve => { releaseAttachmentSave = resolve; });
+        if (failNextAttachment) { failNextAttachment = false; throw Error(mimeType === 'image/svg+xml' ? 'This image format is not supported' : 'write failed'); }
+        return { path: `assets/${filename}`, relative_href: `../assets/${filename}`, name: filename };
+      };
     });
     await page.goto(baseUrl);
     const notePanel = notePath => page.locator(`.note-panel[data-note-path="${notePath}"]`);
@@ -374,6 +394,123 @@ const net = require('node:net');
     await page.locator('.note-panel[data-note-path="other.md"] .note-more-menu > summary').click();
     assert.equal(await page.locator('.note-panel[data-note-path="other.md"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).isDisabled(), false);
     await page.keyboard.press('Escape');
+    const otherEditor = editorFor('other.md');
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Live', exact: true }).click();
+    await otherEditor.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Source', exact: true }).click();
+    const beforePastedImage = await otherEditor.innerText();
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Live', exact: true }).click();
+    await otherEditor.focus();
+    await page.keyboard.press('Control+End');
+    await page.evaluate(() => {
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.of(137,80,78,71,13,10,26,10)], 'Diagram #1 [final].png', { type: 'image/png' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.waitForFunction(() => window.attachmentCalls.length === 1);
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"] .cm-content')?.textContent?.includes('Diagram #1'));
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Source', exact: true }).click();
+    assert.ok((await otherEditor.innerText()).includes('![Diagram #1 final.png](../assets/Diagram%20%231%20%5Bfinal%5D.png)'));
+    assert.equal(await page.evaluate(() => window.attachmentCalls[0].note), 'other.md');
+    assert.ok(await page.evaluate(() => window.attachmentCalls[0].encodedData.length > 0));
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Live', exact: true }).click();
+    const liveImage = notePanel('other.md').locator('.cm-lp-image-block img');
+    await liveImage.waitFor();
+    const liveImageUrl = new URL(await liveImage.getAttribute('src'));
+    assert.equal(liveImageUrl.searchParams.get('note'), 'other.md');
+    assert.equal(liveImageUrl.searchParams.get('src'), '../assets/Diagram%20%231%20%5Bfinal%5D.png');
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.note-panel[data-note-path="other.md"] .cm-lp-image-block img');
+      return image?.complete && image.naturalWidth === 1;
+    });
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Read', exact: true }).click();
+    const readImage = notePanel('other.md').locator('.note-read img');
+    await readImage.waitFor();
+    const readImageUrl = new URL(await readImage.getAttribute('src'));
+    assert.equal(readImageUrl.searchParams.get('note'), 'other.md');
+    assert.equal(readImageUrl.searchParams.get('src'), '../assets/Diagram%20%231%20%5Bfinal%5D.png');
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.note-panel[data-note-path="other.md"] .note-read img');
+      return image?.complete && image.naturalWidth === 1;
+    });
+    assert.ok(mediaRequests.some((request) => {
+      const url = new URL(request);
+      return url.searchParams.get('note') === 'other.md' && url.searchParams.get('src') === '../assets/Diagram%20%231%20%5Bfinal%5D.png';
+    }), 'Live and Read image rendering use the existing workspace media URL');
+    await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Source', exact: true }).click();
+    await otherEditor.press('Control+z');
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'one undo removes the pasted image reference');
+
+    await page.evaluate(() => {
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.of(137,80,78,71,13,10,26,10)], 'Dropped image.png', { type: 'image/png' }));
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: { types: ['Files'], items: [{ kind: 'file', type: 'image/png', getAsFile: () => null }] } });
+      editor.dispatchEvent(over);
+      window.protectedDragoverAllowed = over.defaultPrevented;
+      const rect = editor.getBoundingClientRect();
+      const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: rect.left + 2, clientY: rect.top + 2 });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    assert.equal(await page.evaluate(() => window.protectedDragoverAllowed), true, 'file type metadata is enough to allow a protected-mode dragover');
+    await page.waitForFunction(() => window.attachmentCalls.length === 2);
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"] .cm-content')?.textContent?.includes('Dropped image.png'));
+    assert.ok((await otherEditor.innerText()).startsWith('![Dropped image.png](../assets/Dropped%20image.png)'), 'drop inserts at the event coordinate');
+    await otherEditor.press('Control+z');
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'one undo removes the dropped image reference');
+
+    await page.evaluate(() => {
+      window.failNextAttachmentSave();
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.of(60,115,118,103,47,62)], 'vector.svg', { type: 'image/svg+xml' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.getByText('This image format is not supported yet.', { exact: true }).waitFor();
+    assert.equal(await otherEditor.innerText(), beforePastedImage, 'a rejected image leaves the note unchanged');
+
+    await page.evaluate(() => {
+      window.holdAttachmentSave();
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.of(137,80,78,71,13,10,26,10)], 'Late image.png', { type: 'image/png' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.waitForFunction(() => window.attachmentCalls.length === 4);
+    await otherEditor.press('Control+Home');
+    await page.evaluate(() => window.releaseAttachmentSave());
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"] .cm-content')?.textContent?.includes('Late image.png'));
+    assert.ok((await otherEditor.innerText()).endsWith('![Late image.png](../assets/Late%20image.png)'), 'a moved caret does not change the original paste insertion position');
+    await otherEditor.press('Control+z');
+    assert.equal(await otherEditor.innerText(), beforePastedImage);
+
+    await page.evaluate(() => {
+      window.holdAttachmentSave();
+      const editor = document.querySelector('.note-panel[data-note-path="other.md"] .cm-content');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.of(137,80,78,71,13,10,26,10)], 'Stale image.png', { type: 'image/png' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: transfer });
+      editor.dispatchEvent(event);
+    });
+    await page.waitForFunction(() => window.attachmentCalls.length === 5);
+    await page.getByRole('button', { name: 'note.md', exact: true }).first().click();
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="other.md"]')?.classList.contains('inactive'));
+    await page.evaluate(() => window.releaseAttachmentSave());
+    await page.waitForTimeout(50);
+    assert.doesNotMatch(await otherEditor.innerText(), /Stale image\.png/, 'a late save does not insert into an inactive note');
     console.log('headless editor checks passed');
   } finally { if (browser) await browser.close(); vite.kill() }
 })().catch(error => { console.error(error); process.exit(1) });

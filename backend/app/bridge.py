@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import posixpath
 import stat
 import subprocess
 import sys
@@ -71,6 +72,7 @@ from backend.services.content_search import (
     SearchSnapshot,
     search_content,
 )
+from backend.services.attachments import save_image_attachment
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
 from backend.services.indexing import (
@@ -130,6 +132,12 @@ class DeleteResult(TypedDict):
     is_directory: bool
     mode: str
     warning: str | None
+
+
+class ImageAttachmentResult(TypedDict):
+    path: str
+    relative_href: str
+    name: str
 
 
 class Bridge:
@@ -1495,6 +1503,37 @@ class Bridge:
         with self._lock:
             self._require_tree(workspace_id)
             return self._media_url
+
+    def save_image_attachment(
+        self,
+        workspace_id: str,
+        note: str,
+        filename: str,
+        mime_type: str,
+        encoded_data: str,
+    ) -> ImageAttachmentResult:
+        """Save a raster image to the workspace attachment folder without overwrite."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            root = tree.root.resolve(strict=True)
+            note_path(root, note)
+            settings = load_workspace_settings(root)
+            folder = settings["attachment_folder"]
+            if not isinstance(folder, str):
+                raise ValueError("Workspace attachment folder setting is invalid")
+            saved = save_image_attachment(
+                root, folder, filename, mime_type, encoded_data
+            )
+            note_relative = Path(note).as_posix()
+            relative_href = posixpath.relpath(
+                saved["path"], posixpath.dirname(note_relative) or "."
+            )
+            self._tree_changed()
+            return {
+                "path": saved["path"],
+                "relative_href": relative_href,
+                "name": saved["name"],
+            }
 
     def file_read_url(self, workspace_id: str) -> str:
         """Return the local raw UTF-8 file read endpoint for the active workspace."""

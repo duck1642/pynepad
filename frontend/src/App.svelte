@@ -241,6 +241,7 @@
     beforeText: string
     afterText: string
   } | null>(null)
+  let diffReturnFocus: HTMLElement | null = null
   let tabStatuses = $state<Record<string, EditorStatus>>({})
   let documentInfo = $state<Record<string, DocumentInfo>>({})
   let activeDocumentInfo = $derived(activeTabKey ? documentInfo[activeTabKey] : undefined)
@@ -1979,6 +1980,7 @@
     if (!activeTabKey) return
     const snapshot = editors[activeTabKey]?.getCompareSnapshot?.()
     if (!snapshot || (target === 'disk' && !snapshot.conflict)) return
+    diffReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     diffPayload = {
       title: snapshot.path,
       beforeLabel: target === 'saved' ? 'Saved version' : 'Disk version',
@@ -1986,6 +1988,13 @@
       beforeText: target === 'saved' ? snapshot.savedText : (snapshot.diskText ?? snapshot.savedText),
       afterText: snapshot.currentText,
     }
+  }
+  function closeDiff() {
+    diffPayload = null
+    requestAnimationFrame(() => {
+      diffReturnFocus?.focus()
+      diffReturnFocus = null
+    })
   }
   let paletteCommands = $derived<PaletteCommand[]>(buildPaletteCommands({
     workspaceId,
@@ -2981,7 +2990,7 @@
     afterLabel={diffPayload?.afterLabel ?? ''}
     beforeText={diffPayload?.beforeText ?? ''}
     afterText={diffPayload?.afterText ?? ''}
-    onClose={() => diffPayload = null}
+    onClose={closeDiff}
   />
   {#if settingsTabOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

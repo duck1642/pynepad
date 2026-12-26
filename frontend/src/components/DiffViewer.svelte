@@ -79,6 +79,7 @@
 
   $effect(() => {
     if (!open) return
+    currentChange = -1
     requestAnimationFrame(() => dialogEl?.focus())
   })
 
@@ -118,6 +119,19 @@
     if (event.key === 'Escape') { event.preventDefault(); onClose() }
     else if (event.altKey && event.key === 'ArrowDown') { event.preventDefault(); navigate(1) }
     else if (event.altKey && event.key === 'ArrowUp') { event.preventDefault(); navigate(-1) }
+    else if (event.key === 'Tab' && dialogEl) {
+      const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'))
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
   }
 </script>
 
@@ -126,8 +140,7 @@
   {p.head}{#if p.changed}<mark>{p.changed}</mark>{/if}{p.tail}
 {/snippet}
 
-{#if open}
-  <div class="diff-backdrop" role="presentation">
+<div class="diff-backdrop" role="presentation" hidden={!open}>
     <div class="diff-dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label={title} onkeydown={handleKeys} tabindex="-1">
       <header class="diff-toolbar">
         <div class="diff-title"><strong>{title}</strong><span>{changeCount} changes</span></div>
@@ -148,12 +161,12 @@
             {#if row.kind === 'equal'}
               <div class="diff-row diff-equal"><span class="diff-number">{row.oldNumber}</span><span class="diff-number">{row.newNumber}</span><span class="diff-sign"> </span><code>{row.newLine}</code></div>
             {:else if row.kind === 'delete'}
-              <div class="diff-row diff-delete" data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code>{#each [parts(row.oldLine, undefined)] as p}<mark>{p.changed}</mark>{/each}</code></div>
+              <div class="diff-row diff-delete" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code>{#each [parts(row.oldLine, undefined)] as p}<mark>{p.changed}</mark>{/each}</code></div>
             {:else if row.kind === 'insert'}
-              <div class="diff-row diff-insert" data-diff-change={row.changeIndex}><span class="diff-number"></span><span class="diff-number">{row.newNumber}</span><span class="diff-sign">+</span><code><mark>{row.newLine}</mark></code></div>
+              <div class="diff-row diff-insert" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number"></span><span class="diff-number">{row.newNumber}</span><span class="diff-sign">+</span><code><mark>{row.newLine}</mark></code></div>
             {:else}
-              <div class="diff-row diff-delete diff-word" data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code>{@render wordLine(row.oldLine, row.newLine)}</code></div>
-              <div class="diff-row diff-insert diff-word" data-diff-change={row.changeIndex}><span class="diff-number"></span><span class="diff-number">{row.newNumber}</span><span class="diff-sign">+</span><code>{@render wordLine(row.newLine, row.oldLine)}</code></div>
+              <div class="diff-row diff-delete diff-word" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code>{@render wordLine(row.oldLine, row.newLine)}</code></div>
+              <div class="diff-row diff-insert diff-word" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number"></span><span class="diff-number">{row.newNumber}</span><span class="diff-sign">+</span><code>{@render wordLine(row.newLine, row.oldLine)}</code></div>
             {/if}
           {/each}
         </div>
@@ -162,14 +175,14 @@
         <div class="diff-side-panes">
           <div class="diff-rows" bind:this={firstPane} onscroll={(event) => syncScroll(event.currentTarget, secondPane)}>
             {#each rows as row (row.id)}
-              <div class="diff-row diff-side-row" class:diff-delete={row.kind === 'delete' || row.kind === 'change'} class:diff-equal={row.kind === 'equal'} data-diff-change={row.changeIndex >= 0 ? row.changeIndex : undefined}>
+              <div class="diff-row diff-side-row" class:diff-delete={row.kind === 'delete' || row.kind === 'change'} class:diff-equal={row.kind === 'equal'} class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex >= 0 ? row.changeIndex : undefined}>
                 <span class="diff-number">{row.oldNumber}</span><code>{@render wordLine(row.oldLine, row.newLine)}</code>
               </div>
             {/each}
           </div>
           <div class="diff-rows" bind:this={secondPane} onscroll={(event) => syncScroll(event.currentTarget, firstPane)}>
             {#each rows as row (row.id)}
-              <div class="diff-row diff-side-row" class:diff-insert={row.kind === 'insert' || row.kind === 'change'} class:diff-equal={row.kind === 'equal'} data-diff-change={row.changeIndex >= 0 ? row.changeIndex : undefined}>
+              <div class="diff-row diff-side-row" class:diff-insert={row.kind === 'insert' || row.kind === 'change'} class:diff-equal={row.kind === 'equal'} class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex >= 0 ? row.changeIndex : undefined}>
                 <span class="diff-number">{row.newNumber}</span><code>{@render wordLine(row.newLine, row.oldLine)}</code>
               </div>
             {/each}
@@ -178,11 +191,11 @@
       {/if}
       <footer class="diff-footer">Read only · Esc to close · Alt+↑ / Alt+↓ to navigate changes</footer>
     </div>
-  </div>
-{/if}
+</div>
 
 <style>
   .diff-backdrop{position:fixed;inset:0;z-index:1000;background:#0009;display:grid;place-items:center;padding:18px}
+  .diff-backdrop[hidden]{display:none}
   .diff-dialog{width:min(1120px,96vw);height:min(840px,92vh);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--bg-sheet);box-shadow:0 22px 70px #0008;color:var(--ink)}
   .diff-toolbar,.diff-controls,.diff-title,.diff-mode,.diff-labels,.diff-side-labels{display:flex;align-items:center}
   .diff-toolbar{min-height:54px;padding:8px 14px;gap:16px;justify-content:space-between;border-bottom:1px solid var(--border);background:var(--bg-sidebar)}
@@ -198,6 +211,7 @@
   .diff-row code{font:inherit}.diff-row mark{color:inherit;background:color-mix(in srgb,var(--accent) 22%,transparent);border-radius:2px}
   .diff-delete{background:color-mix(in srgb,var(--error) 11%,transparent)}.diff-delete .diff-sign{color:var(--error)}
   .diff-insert{background:color-mix(in srgb,var(--accent) 12%,transparent)}.diff-insert .diff-sign{color:var(--accent)}
+  .diff-active-change{box-shadow:inset 3px 0 var(--accent)}
   .diff-side-panes{display:flex;flex:1;min-height:0;overflow:hidden}.diff-side-panes>.diff-rows{width:50%;border-right:1px solid var(--border)}
   .diff-side-panes>.diff-rows:last-child{border-right:0}.diff-side-row{grid-template-columns:4.25em minmax(max-content,1fr);min-height:22px;padding-right:10px}
   .diff-side-row code{padding-left:3px}.diff-footer{min-height:28px;display:flex;align-items:center;padding:0 12px;border-top:1px solid var(--border)}

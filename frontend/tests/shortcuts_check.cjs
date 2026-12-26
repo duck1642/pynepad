@@ -34,7 +34,12 @@ const net = require('node:net');
       const notes = new Map([
         ['alpha.md', { content: '# Alpha\n\nword\n', version: '1', has_bom: false }],
         ['beta.md', { content: '# Beta\n\nSecond note.\n', version: '1', has_bom: false }],
+        ['diff.md', { content: '# Diff fixture\n\n' + Array.from({ length: 140 }, (_, index) => 'Stable line ' + (index + 1)).join('\n') + '\n', version: '1', has_bom: false }],
       ]);
+      window.updateNoteOnDisk = (path, content) => {
+        const note = notes.get(path);
+        if (note) notes.set(path, { ...note, content, version: String(Number(note.version) + 1) });
+      };
       const treeSnapshot = {
         workspace_id: 'w',
         revision: 1,
@@ -45,6 +50,7 @@ const net = require('node:net');
           items: [
             { name: 'alpha.md', is_directory: false, modified_time: null },
             { name: 'beta.md', is_directory: false, modified_time: null },
+            { name: 'diff.md', is_directory: false, modified_time: null },
           ],
           loading: false,
           stale: false,
@@ -88,6 +94,13 @@ const net = require('node:net');
           refresh_tree: async () => treeSnapshot,
           set_open_files: async () => {},
           read_note: async (_id, p) => ({ path: p, ...notes.get(p) }),
+          save_note: async (_id, p, content, expected, hasBom = false) => {
+            const note = notes.get(p);
+            if (!note || note.version !== expected) throw new Error('File changed on disk since preview');
+            const result = { path: p, content, version: String(Number(note.version) + 1), has_bom: hasBom };
+            notes.set(p, result);
+            return result;
+          },
           search_workspace: async () => ({ items: [], truncated: false, error: null }),
           search_workspace_content: async () => ({ results: [], truncated: false, cancelled: false, error: null }),
           cancel_workspace_content_search: async () => {},
@@ -283,6 +296,11 @@ const net = require('node:net');
     await alphaEditor.click();
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nDIFF_TEST_CURRENT');
+    const editorSelectionBeforeDiff = await alphaEditor.evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return { anchor: tile.view.state.selection.main.anchor, head: tile.view.state.selection.main.head };
+    });
     await page.keyboard.press('Control+Shift+p');
     await dropdown.waitFor();
     await searchInput.fill('>compare with saved version');
@@ -294,17 +312,40 @@ const net = require('node:net');
     await diffDialog.getByText('Saved version', { exact: true }).waitFor();
     await diffDialog.getByText('Current edits', { exact: true }).waitFor();
     await diffDialog.getByText('DIFF_TEST_CURRENT', { exact: true }).waitFor();
-    await diffDialog.screenshot({ path: 'tmp/diff-study/app-saved-unified.png' });
+    await diffDialog.getByRole('button', { name: 'Next change' }).click();
+    await diffDialog.locator('[data-diff-change="0"].diff-active-change').waitFor();
+    await diffDialog.screenshot({ path: path.resolve(__dirname, '../../tmp/diff-study/app-saved-unified.png') });
     await diffDialog.getByRole('button', { name: 'Side by Side' }).click();
-    await diffDialog.screenshot({ path: 'tmp/diff-study/app-saved-side-by-side.png' });
-    await diffDialog.getByRole('button', { name: 'Unified' }).click();
+    await diffDialog.screenshot({ path: path.resolve(__dirname, '../../tmp/diff-study/app-saved-side-by-side.png') });
+    await diffDialog.getByRole('button', { name: 'Close comparison' }).focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await diffDialog.evaluate((dialog) => dialog.contains(document.activeElement)), true, 'Tab focus should stay inside the modal');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await diffDialog.evaluate((dialog) => dialog.contains(document.activeElement)), true, 'Shift+Tab focus should stay inside the modal');
     await page.keyboard.press('Escape');
-    await diffDialog.waitFor({ state: 'detached' });
+    await diffDialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement === document.querySelector('.top-bar-center .cmd-search-input'));
     assert.equal(await page.locator('.pane-editor-slot:not(.inactive) .cm-content').first().evaluate((content) => {
       let tile = content.cmTile || null;
       while (tile && tile.parent) tile = tile.parent;
       return tile.view.state.doc.toString().includes('DIFF_TEST_CURRENT');
     }), true, 'Diff close must preserve the edited editor document');
+    assert.deepEqual(await alphaEditor.evaluate((content) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      return { anchor: tile.view.state.selection.main.anchor, head: tile.view.state.selection.main.head };
+    }), editorSelectionBeforeDiff, 'Diff open and close must preserve the editor selection');
+
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    await searchInput.fill('>compare with saved version');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Compare with saved version' }).waitFor();
+    await page.keyboard.press('Enter');
+    await diffDialog.waitFor({ state: 'visible' });
+    assert.equal(await diffDialog.getByRole('button', { name: 'Side by Side' }).getAttribute('aria-pressed'), 'true',
+      'Diff should remember the last layout after closing and reopening');
+    await page.keyboard.press('Escape');
+    await diffDialog.waitFor({ state: 'hidden' });
     await alphaEditor.click();
     await page.keyboard.press('Control+z');
     assert.equal(await page.locator('.pane-editor-slot:not(.inactive) .cm-content').first().evaluate((content) => {
@@ -312,6 +353,59 @@ const net = require('node:net');
       while (tile && tile.parent) tile = tile.parent;
       return tile.view.state.doc.toString().includes('DIFF_TEST_CURRENT');
     }), false, 'Diff open and close must preserve the editor undo history');
+
+    // 13. A real stale-save conflict compares local edits with the latest disk snapshot.
+    const diffFixture = await page.evaluate(() => {
+      const baseLines = Array.from({ length: 140 }, (_, index) => 'Stable line ' + (index + 1));
+      const localLines = [...baseLines];
+      localLines[2] = 'Local change near start';
+      localLines[80] = 'Local change in middle';
+      const diskLines = [...baseLines];
+      diskLines[125] = 'External disk change';
+      return { local: '# Diff fixture\n\n' + localLines.join('\n') + '\n', disk: '# Diff fixture\n\n' + diskLines.join('\n') + '\n' };
+    });
+    await alphaEditor.evaluate((content, local) => {
+      let tile = content.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      tile.view.dispatch({ changes: { from: 0, to: tile.view.state.doc.length, insert: local }, userEvent: 'input.type' });
+    }, diffFixture.local);
+    await page.evaluate((disk) => window.updateNoteOnDisk('alpha.md', disk), diffFixture.disk);
+    await alphaEditor.click();
+    await page.keyboard.press('Control+s');
+    await alphaPanel.locator('[role="alert"]', { hasText: 'File changed externally' }).waitFor();
+    await page.keyboard.press('Control+Shift+p');
+    await dropdown.waitFor();
+    await searchInput.fill('>compare with disk version');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Compare with disk version' }).waitFor();
+    await page.keyboard.press('Enter');
+    await diffDialog.waitFor({ state: 'visible' });
+    await diffDialog.getByText('Disk version', { exact: true }).waitFor();
+    await diffDialog.getByText('Current edits', { exact: true }).waitFor();
+    await diffDialog.getByText('External disk change', { exact: true }).waitFor();
+    await diffDialog.getByText('Local change near start', { exact: true }).waitFor();
+    const activeChanges = diffDialog.locator('.diff-side-panes [data-diff-change]');
+    assert.equal(await diffDialog.getByText('3 changes', { exact: true }).count(), 1);
+    await diffDialog.getByRole('button', { name: 'Next change' }).click();
+    await diffDialog.locator('[data-diff-change="0"].diff-active-change').first().waitFor();
+    await diffDialog.getByRole('button', { name: 'Next change' }).click();
+    await diffDialog.locator('[data-diff-change="1"].diff-active-change').first().waitFor();
+    await diffDialog.getByRole('button', { name: 'Previous change' }).click();
+    await diffDialog.locator('[data-diff-change="0"].diff-active-change').first().waitFor();
+    assert.ok(await activeChanges.count() >= 6, 'side-by-side should render both panes for each changed line');
+    await diffDialog.screenshot({ path: path.resolve(__dirname, '../../tmp/diff-study/app-disk-conflict-changes.png') });
+    await diffDialog.press('Alt+ArrowDown');
+    await diffDialog.locator('[data-diff-change="1"].diff-active-change').first().waitFor();
+    await diffDialog.press('Alt+ArrowUp');
+    await diffDialog.locator('[data-diff-change="0"].diff-active-change').first().waitFor();
+    const diffPanes = diffDialog.locator('.diff-side-panes > .diff-rows');
+    await diffPanes.nth(0).evaluate((pane) => { pane.scrollTop = 1100; pane.dispatchEvent(new Event('scroll')) });
+    await page.waitForFunction(() => {
+      const panes = document.querySelectorAll('.diff-side-panes > .diff-rows');
+      return panes.length === 2 && Math.abs(panes[0].scrollTop - panes[1].scrollTop) < 1 && panes[1].scrollTop > 1000;
+    });
+    await diffDialog.screenshot({ path: path.resolve(__dirname, '../../tmp/diff-study/app-disk-conflict-side-by-side.png') });
+    await page.keyboard.press('Escape');
+    await diffDialog.waitFor({ state: 'hidden' });
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('headless keyboard shortcut checks passed');

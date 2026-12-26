@@ -13,7 +13,7 @@ from typing import Literal, Protocol, Sequence, TypedDict
 from urllib.parse import urlsplit
 
 from backend.app import recovery
-from backend.app.local_history import LocalHistoryStore
+from backend.app.local_history import HistoryEntry, LocalHistoryStore
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
     SETTINGS_PATH,
@@ -36,6 +36,7 @@ from backend.app.workspace import (
 from backend.modules.link_paths import path_after_move, resolve_moved_targets
 from backend.modules.notes import (
     TEXT_FILE_MAX_BYTES,
+    UTF8_BOM,
     UTF16_UTF32_BOMS,
     NoteBatch,
     NoteConflictError,
@@ -50,6 +51,8 @@ from backend.modules.notes import (
     read_note_batch,
     read_text_file,
     resolve_note_link,
+    restore_note_bytes,
+    restore_text_file_bytes,
     save_note,
     save_text_file,
     validate_note_rewrites,
@@ -94,6 +97,21 @@ class Window(Protocol):
 class NoteTargets(TypedDict):
     path: str
     targets: list[str]
+
+
+class LocalHistoryList(TypedDict):
+    path: str
+    current_version: str
+    entries: list[HistoryEntry]
+
+
+class LocalHistorySnapshot(TypedDict):
+    id: str
+    created_ns: int
+    version: str
+    reason: str
+    content: str
+    has_bom: bool
 
 
 class MoveFailure(TypedDict):
@@ -972,6 +990,93 @@ class Bridge:
         with self._lock:
             return read_text_file(self._require_tree(workspace_id).root, path)
 
+    def list_local_history(
+        self, workspace_id: str, path: str
+    ) -> LocalHistoryList:
+        """List saved text versions and pin the disk version used for safe restore."""
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            kind = file_open_kind(Path(path).name)
+            if kind == "external":
+                raise ValueError("Local history is only available for editable text files")
+            if kind == "markdown":
+                current = read_note(root, path)
+            else:
+                current_result = read_text_file(root, path)
+                if not current_result["ok"]:
+                    raise ValueError("Current file cannot be read as editable UTF-8 text")
+                current = current_result
+            return {
+                "path": path,
+                "current_version": current["version"],
+                "entries": self._history.list_entries(root, path),
+            }
+
+    def get_local_history_snapshot(
+        self, workspace_id: str, path: str, snapshot_id: str
+    ) -> LocalHistorySnapshot:
+        """Read one retained version for preview or comparison."""
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            kind = file_open_kind(Path(path).name)
+            if kind == "external":
+                raise ValueError("Local history is only available for editable text files")
+            if kind == "markdown":
+                note_path(root, path)
+            else:
+                workspace_file_path(root, path)
+            snapshot = self._history.read_snapshot(root, path, snapshot_id)
+            body = (
+                snapshot["data"][len(UTF8_BOM):]
+                if snapshot["data"].startswith(UTF8_BOM)
+                else snapshot["data"]
+            )
+            return {
+                "id": snapshot["id"],
+                "created_ns": snapshot["created_ns"],
+                "version": snapshot["version"],
+                "reason": snapshot["reason"],
+                "content": body.decode("utf-8"),
+                "has_bom": snapshot["data"].startswith(UTF8_BOM),
+            }
+
+    def restore_local_history_snapshot(
+        self,
+        workspace_id: str,
+        path: str,
+        snapshot_id: str,
+        expected_version: str,
+    ) -> NoteSnapshot | TextFileSnapshot:
+        """Restore one snapshot only while the workspace file still matches the preview."""
+        with self._lock:
+            root = self._require_tree(workspace_id).root
+            kind = file_open_kind(Path(path).name)
+            if kind == "external":
+                raise ValueError("Local history is only available for editable text files")
+            if kind == "markdown":
+                note_path(root, path)
+            else:
+                workspace_file_path(root, path)
+            history_snapshot = self._history.read_snapshot(root, path, snapshot_id)
+            if kind == "markdown":
+                restored = restore_note_bytes(
+                    root,
+                    path,
+                    history_snapshot["data"],
+                    expected_version,
+                    history=self._history,
+                )
+            else:
+                restored = restore_text_file_bytes(
+                    root,
+                    path,
+                    history_snapshot["data"],
+                    expected_version,
+                    history=self._history,
+                )
+            self._recheck_index(path)
+            return restored
+
     def get_draft(self, workspace_id: str, path: str) -> recovery.RecoveryDraft | None:
         with self._lock:
             root = self._require_tree(workspace_id).root
@@ -1167,6 +1272,7 @@ class Bridge:
                         note["version"],
                         note.get("has_bom", False),
                         history=self._history,
+                        history_reason="link-rewrite",
                     )
                 except (OSError, NoteConflictError, ValueError) as error:
                     result["failures"].append({"path": path, "error": str(error)})

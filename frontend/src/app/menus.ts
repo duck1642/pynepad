@@ -140,6 +140,7 @@ export type PaletteCommandsDeps = {
   saveActiveFile: () => void
   compareWithSaved: () => void
   compareWithDisk: () => void
+  openLocalHistory: () => void
   canCompareWithDisk: boolean
   closeActiveTab: () => void
   toggleReadMode: () => void
@@ -217,6 +218,14 @@ export function buildPaletteCommands(deps: PaletteCommandsDeps): PaletteCommand[
       disabled: !deps.activeTabKey || !deps.canCompareWithDisk || deps.tabsLocked || deps.moving,
       opensOverlay: true,
       run: () => deps.compareWithDisk(),
+    },
+    {
+      id: 'open-local-history',
+      label: 'Open Local History',
+      category: 'File',
+      disabled: !deps.workspaceId || !deps.activeTab || deps.tabsLocked || deps.moving,
+      opensOverlay: true,
+      run: () => deps.openLocalHistory(),
     },
     {
       id: 'close-tab',

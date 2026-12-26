@@ -684,12 +684,14 @@
   export function getCompareSnapshot() {
     return {
       path: session.path ?? '',
+      version: session.version,
       currentText: session.text,
       savedText: session.savedText,
       diskText: session.conflict ? session.diskText : undefined,
       conflict: session.conflict,
     }
   }
+  export function canRestoreSavedVersion(): boolean { return session.canRestoreSavedVersion() }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
   export function discardForClose(): Promise<boolean> { return session.discardForClose() }
   export function relocatePath(newPath: string) { session.relocate(newPath) }

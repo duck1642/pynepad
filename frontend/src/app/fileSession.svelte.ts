@@ -321,6 +321,18 @@ export class FileSession {
     return { dirty: this.dirty, saving: this.saving, conflict: this.conflict }
   }
 
+  canRestoreSavedVersion(): boolean {
+    return Boolean(this.path)
+      && !this.dirty
+      && !this.saving
+      && !this.conflict
+      && !this.missing
+      && !this.draftRecoveryPending
+      && this.draftRecovery.status !== 'available'
+      && !this.prompt
+      && !this.options.getFreezeEditors()
+  }
+
   async discardForClose(): Promise<boolean> {
     clearTimeout(this.saveTimer)
     if (this.savePromise) await this.savePromise

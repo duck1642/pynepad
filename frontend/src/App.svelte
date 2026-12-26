@@ -40,6 +40,7 @@
   import TextEditor from './editor/TextEditor.svelte'
   import DraftRecovery from './components/DraftRecovery.svelte'
   import DiffViewer from './components/DiffViewer.svelte'
+  import LocalHistory from './components/LocalHistory.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
@@ -118,6 +119,7 @@
     TextFileReadResult,
     ThemeId,
   } from './sharedTypes'
+  import type { LocalHistorySnapshot } from './app/bridgeTypes'
   import type { WorkspaceSession } from './app/sessionLayout'
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './components/FileTreePanel.svelte'
 
@@ -242,6 +244,17 @@
     afterText: string
   } | null>(null)
   let diffReturnFocus: HTMLElement | null = null
+  let localHistoryPayload = $state<{
+    token: number
+    tabKey: string
+    editor: DocumentEditorHandle
+    workspaceId: string
+    path: string
+    editorVersion: string
+    currentText: string
+  } | null>(null)
+  let localHistoryGeneration = 0
+  let localHistoryReturnFocus: HTMLElement | null = null
   let tabStatuses = $state<Record<string, EditorStatus>>({})
   let documentInfo = $state<Record<string, DocumentInfo>>({})
   let activeDocumentInfo = $derived(activeTabKey ? documentInfo[activeTabKey] : undefined)
@@ -392,7 +405,7 @@
   let moving = $state(false)
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let inputPromptResolve: ((value: string | null) => void) | undefined
-  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload))
+  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload))
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
@@ -1989,6 +2002,69 @@
       afterText: snapshot.currentText,
     }
   }
+  function openLocalHistory() {
+    if (!activeTabKey || !activeTab || !workspaceId || tabsLocked || moving) return
+    const editor = editors[activeTabKey]
+    if (!editor) return
+    const snapshot = editor?.getCompareSnapshot?.()
+    if (!snapshot) return
+    closeOpenPopups()
+    localHistoryReturnFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    localHistoryPayload = {
+      token: ++localHistoryGeneration,
+      tabKey: activeTabKey,
+      editor,
+      workspaceId,
+      path: activeTab.path,
+      editorVersion: snapshot.version ?? '',
+      currentText: snapshot.currentText,
+    }
+  }
+  function closeLocalHistory(token: number) {
+    if (localHistoryPayload?.token !== token) return
+    localHistoryGeneration += 1
+    localHistoryPayload = null
+    requestAnimationFrame(() => {
+      localHistoryReturnFocus?.focus()
+      localHistoryReturnFocus = null
+    })
+  }
+  function compareHistorySnapshot(token: number, snapshot: LocalHistorySnapshot) {
+    const payload = localHistoryPayload
+    if (!payload || payload.token !== token) return
+    diffReturnFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    diffPayload = {
+      title: payload.path,
+      beforeLabel: `Local History · ${new Date(snapshot.created_ns / 1_000_000).toLocaleString()}`,
+      afterLabel: 'Current edits',
+      beforeText: snapshot.content,
+      afterText: payload.currentText,
+    }
+  }
+  async function handleHistoryRestored(
+    token: number,
+    editor: DocumentEditorHandle,
+    snapshot: LoadedFileSnapshot,
+  ) {
+    await editor.reloadAfterMove?.(snapshot.content)
+    closeLocalHistory(token)
+  }
+  async function handleHistoryRestoreError(token: number, editor: DocumentEditorHandle) {
+    await editor?.checkExternalNow?.()
+    const snapshot = editor?.getCompareSnapshot?.()
+    const payload = localHistoryPayload
+    if (snapshot && payload?.token === token) {
+      localHistoryPayload = {
+        ...payload,
+        editorVersion: snapshot.version ?? '',
+        currentText: snapshot.currentText,
+      }
+    }
+  }
   function closeDiff() {
     diffPayload = null
     requestAnimationFrame(() => {
@@ -2021,6 +2097,7 @@
     },
     compareWithSaved: () => openDiff('saved'),
     compareWithDisk: () => openDiff('disk'),
+    openLocalHistory,
     canCompareWithDisk: Boolean(activeTabKey && tabStatuses[activeTabKey]?.conflict),
     closeActiveTab: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
     toggleReadMode: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
@@ -2992,6 +3069,21 @@
     afterText={diffPayload?.afterText ?? ''}
     onClose={closeDiff}
   />
+  {#if localHistoryPayload}
+    {@const history = localHistoryPayload}
+    <LocalHistory
+      open={true}
+      workspaceId={history.workspaceId}
+      path={history.path}
+      editorVersion={history.editorVersion}
+      currentText={history.currentText}
+      canRestore={() => history.editor.canRestoreSavedVersion?.() ?? false}
+      onCompare={(snapshot) => compareHistorySnapshot(history.token, snapshot)}
+      onRestored={(snapshot) => handleHistoryRestored(history.token, history.editor, snapshot)}
+      onRestoreError={() => handleHistoryRestoreError(history.token, history.editor)}
+      onClose={() => closeLocalHistory(history.token)}
+    />
+  {/if}
   {#if settingsTabOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="settings-modal-backdrop" onpointerdown={(event) => { if (event.target === event.currentTarget) closeSettingsTab() }}>

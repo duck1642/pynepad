@@ -1,0 +1,286 @@
+<script lang="ts">
+  import { tick } from 'svelte'
+  import Icon from './Icon.svelte'
+  import type {
+    LocalHistoryEntry,
+    LocalHistoryList,
+    LocalHistorySnapshot,
+  } from '../app/bridgeTypes'
+  import type { LoadedFileSnapshot } from '../sharedTypes'
+
+  let {
+    open = false,
+    workspaceId,
+    path,
+    editorVersion = '',
+    currentText,
+    canRestore,
+    onCompare,
+    onRestored,
+    onRestoreError,
+    onClose,
+  }: {
+    open?: boolean
+    workspaceId: string
+    path: string
+    editorVersion?: string
+    currentText: string
+    canRestore: () => boolean
+    onCompare: (snapshot: LocalHistorySnapshot) => void
+    onRestored: (snapshot: LoadedFileSnapshot) => void | Promise<void>
+    onRestoreError?: () => void | Promise<void>
+    onClose: () => void
+  } = $props()
+
+  let dialogEl = $state<HTMLElement>()
+  let entries = $state<LocalHistoryEntry[]>([])
+  let selectedId = $state('')
+  let selected = $state<LocalHistorySnapshot | null>(null)
+  let currentVersion = $state('')
+  let busy = $state(false)
+  let loading = $state(false)
+  let message = $state('')
+  let generation = 0
+  let restoreAllowed = $derived(
+    Boolean(currentVersion)
+      && currentVersion === editorVersion
+      && canRestore(),
+  )
+
+  function reasonLabel(reason: LocalHistoryEntry['reason']): string {
+    if (reason === 'replace') return 'Find and replace'
+    if (reason === 'link-rewrite') return 'Link update'
+    if (reason === 'restore') return 'Restore'
+    return 'Save'
+  }
+
+  function timeLabel(createdNs: number): string {
+    const timestamp = Number.isFinite(createdNs)
+      ? Math.trunc(createdNs / 1_000_000)
+      : Number.NaN
+    return Number.isFinite(timestamp)
+      ? new Date(timestamp).toLocaleString()
+      : 'Unknown time'
+  }
+
+  function sizeLabel(size: number): string {
+    if (size < 1024) return `${size} B`
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  async function selectEntry(entry: LocalHistoryEntry, token = generation) {
+    selectedId = entry.id
+    selected = null
+    message = ''
+    const api = window.pywebview?.api
+    if (!api?.get_local_history_snapshot) {
+      message = 'Local History is unavailable in this app session.'
+      return
+    }
+    try {
+      const result = await api.get_local_history_snapshot(workspaceId, path, entry.id)
+      if (token !== generation || selectedId !== entry.id) return
+      selected = result
+    } catch (error) {
+      if (token === generation) {
+        message = error instanceof Error ? error.message : 'Could not read this version.'
+      }
+    }
+  }
+
+  async function load() {
+    const token = ++generation
+    const api = window.pywebview?.api
+    entries = []
+    selected = null
+    selectedId = ''
+    currentVersion = ''
+    message = ''
+    loading = true
+    requestAnimationFrame(() => dialogEl?.focus())
+    if (!api?.list_local_history) {
+      loading = false
+      message = 'Local History is unavailable in this app session.'
+      return
+    }
+    try {
+      const result: LocalHistoryList = await api.list_local_history(workspaceId, path)
+      if (token !== generation) return
+      currentVersion = result.current_version
+      entries = [...result.entries].reverse()
+      if (entries.length) await selectEntry(entries[0], token)
+    } catch (error) {
+      if (token === generation) {
+        message = error instanceof Error ? error.message : 'Could not list local history.'
+      }
+    } finally {
+      if (token === generation) loading = false
+    }
+  }
+
+  $effect(() => {
+    if (open) void load()
+    else generation += 1
+  })
+
+  function compareSelected() {
+    if (!selected) return
+    onCompare(selected)
+  }
+
+  async function restoreSelected() {
+    if (!selected || !restoreAllowed || busy) return
+    if (!window.confirm(
+      `Restore this saved version of ${path}? The current saved version will be kept in Local History before replacement.`,
+    )) return
+    const api = window.pywebview?.api
+    if (!api?.restore_local_history_snapshot) {
+      message = 'Local History restore is unavailable in this app session.'
+      return
+    }
+    const restoreCallback = onRestored
+    const restoreErrorCallback = onRestoreError
+    busy = true
+    message = ''
+    try {
+      const restored = await api.restore_local_history_snapshot(
+        workspaceId,
+        path,
+        selected.id,
+        currentVersion,
+      )
+      await restoreCallback(restored)
+    } catch (error) {
+      const errorMessage = error instanceof Error
+        ? error.message
+        : 'Could not restore this version. The current file was kept.'
+      await restoreErrorCallback?.()
+      await load()
+      message = errorMessage
+    } finally {
+      busy = false
+    }
+  }
+
+  async function handleKeys(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onClose()
+      return
+    }
+    if (event.key !== 'Tab' || !dialogEl) return
+    const focusable = Array.from(
+      dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+    )
+    if (!focusable.length) return
+    await tick()
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+</script>
+
+{#if open}
+  <div class="history-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) onClose() }} onkeydown={handleKeys}>
+    <div
+      class="history-dialog"
+      bind:this={dialogEl}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Local History for ${path}`}
+      tabindex="-1"
+    >
+      <header class="history-header">
+        <div class="history-heading">
+          <span class="history-icon"><Icon name="refresh" size={16} /></span>
+          <div><h2>Local History</h2><p title={path}>{path}</p></div>
+        </div>
+        <button class="history-close" type="button" aria-label="Close Local History" onclick={onClose}>×</button>
+      </header>
+
+      <div class="history-content">
+        <div class="history-list-column">
+          <h3>Saved versions</h3>
+          {#if loading}
+            <p class="history-muted" role="status">Loading versions…</p>
+          {:else if entries.length === 0 && !message}
+            <p class="history-muted">No saved versions yet.</p>
+          {:else}
+            <div class="history-list" role="listbox" aria-label="Saved versions">
+              {#each entries as entry (entry.id)}
+                <button
+                  type="button"
+                  class="history-entry"
+                  class:selected={entry.id === selectedId}
+                  aria-pressed={entry.id === selectedId}
+                  onclick={() => void selectEntry(entry)}
+                >
+                  <strong>{timeLabel(entry.created_ns)}</strong>
+                  <span>{reasonLabel(entry.reason)} · {sizeLabel(entry.size_bytes)}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <div class="history-preview-column">
+          <h3>Preview</h3>
+          {#if selected}
+            <div class="history-version-meta">
+              <span>{timeLabel(selected.created_ns)}</span>
+              <span>{reasonLabel(selected.reason)}</span>
+              {#if selected.has_bom}<span>UTF-8 BOM</span>{/if}
+            </div>
+            <pre class="history-preview">{selected.content}</pre>
+          {:else if !loading && !message}
+            <p class="history-muted">Choose a version to preview it.</p>
+          {/if}
+          {#if currentVersion && currentVersion !== editorVersion}
+            <p class="history-warning" role="status">The file on disk changed after this editor was loaded. Restore is disabled until the editor is checked again.</p>
+          {:else if !canRestore()}
+            <p class="history-warning" role="status">Restore is disabled while this file has unsaved edits, a disk conflict, or an unresolved recovery draft. Compare remains available.</p>
+          {/if}
+        </div>
+      </div>
+
+      {#if message}<p class="history-message" role="alert">{message}</p>{/if}
+      <footer class="history-actions">
+        <span>Current saved version is kept before a restore.</span>
+        <div>
+          <button type="button" class="history-secondary" disabled={!selected || busy} onclick={compareSelected}>Compare with current edits</button>
+          <button
+            type="button"
+            class="history-primary"
+            disabled={!selected || !restoreAllowed || busy}
+            onclick={() => void restoreSelected()}
+          >
+            {busy ? 'Restoring…' : 'Restore this version'}
+          </button>
+        </div>
+      </footer>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .history-backdrop{position:fixed;inset:0;z-index:950;display:grid;place-items:center;padding:18px;background:#0009}
+  .history-dialog{width:min(980px,96vw);height:min(700px,88vh);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--bg-sheet);box-shadow:0 22px 70px #0008;color:var(--ink);outline:none}
+  .history-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--bg-sidebar)}
+  .history-heading{display:flex;align-items:center;gap:12px;min-width:0}.history-heading h2{margin:0;font-size:1rem;font-weight:600}.history-heading p{max-width:min(70vw,700px);margin:3px 0 0;color:var(--ink-muted);font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.history-icon{display:grid;place-items:center;color:var(--ink-muted)}
+  .history-close{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:var(--ink-muted);font:inherit;font-size:20px;cursor:pointer}.history-close:hover{background:var(--bg-elevated);color:var(--ink)}
+  .history-content{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);flex:1;min-height:0}
+  .history-list-column,.history-preview-column{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px}.history-list-column{border-right:1px solid var(--border)}.history-content h3{margin:0 0 10px;font-size:.82rem;font-weight:600;color:var(--ink-muted)}
+  .history-list{display:flex;flex-direction:column;gap:4px;overflow:auto}.history-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.history-entry:hover{background:var(--bg-elevated)}.history-entry.selected{border-color:var(--border);background:var(--bg-elevated)}.history-entry strong{font-size:.82rem;font-weight:550}.history-entry span,.history-muted,.history-version-meta{font-size:.75rem;color:var(--ink-muted)}
+  .history-version-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.history-version-meta span+span::before{content:'·';margin-right:8px;color:var(--ink-faint)}
+  .history-preview{flex:1;min-height:120px;margin:0;padding:12px;overflow:auto;border:1px solid var(--border);border-radius:7px;background:var(--bg-app);color:var(--ink);font:12px/1.5 var(--font-mono);white-space:pre;tab-size:4}
+  .history-warning{margin:10px 0 0;padding:9px 10px;border:1px solid color-mix(in srgb,var(--warning) 38%,var(--border));border-radius:6px;color:var(--ink-muted);font-size:.78rem}.history-message{margin:0;padding:9px 16px;color:var(--error);font-size:.82rem}
+  .history-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg-sidebar)}.history-actions>span{color:var(--ink-muted);font-size:.76rem}.history-actions>div{display:flex;gap:8px}.history-actions button{min-height:34px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated);color:var(--ink);font:inherit;font-size:.82rem;cursor:pointer}.history-actions button:disabled{opacity:.45;cursor:default}.history-actions .history-primary{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent);color:var(--bg-app)}
+  @media(max-width:680px){.history-backdrop{padding:0}.history-dialog{width:100vw;height:100vh;border-radius:0}.history-content{grid-template-columns:1fr;grid-template-rows:minmax(120px,30%) minmax(0,1fr)}.history-list-column{border-right:0;border-bottom:1px solid var(--border)}.history-list{flex-direction:row;overflow:auto}.history-entry{min-width:190px}.history-actions{align-items:stretch;flex-direction:column}.history-actions>div{justify-content:flex-end}}
+</style>

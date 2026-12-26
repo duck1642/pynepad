@@ -160,6 +160,49 @@ try {
   assert.equal(autosaveCalls, 0)
   restoredSession.dispose()
 
+  // Local History restore is available only for a clean, checked editor without pending recovery work.
+  let historyFreeze = false
+  const historyGuardSession = new FileSession({
+    initialPath: 'history.md',
+    initialSnapshot: { path: 'history.md', content: 'saved', version: 'history-v1', has_bom: false },
+    read: async () => ({ ok: true, file: { path: 'history.md', content: 'saved', version: 'history-v1', has_bom: false } }),
+    save: async (path, content, _expectedVersion, hasBom) => ({ path, content, version: 'history-v2', has_bom: hasBom }),
+    getPreferences: () => ({ autosave: false, auto_reload: true, reload_notice: true }),
+    getFreezeEditors: () => historyFreeze,
+    onDocumentLoaded: () => {},
+  })
+  historyGuardSession.start()
+  await historyGuardSession.waitForLoad()
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), true)
+  historyGuardSession.onEditorTextChange('unsaved')
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'Unsaved edits must block restore.')
+  historyGuardSession.onEditorTextChange('saved')
+  historyGuardSession.conflict = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'A disk conflict must block restore.')
+  historyGuardSession.conflict = false
+  historyGuardSession.draftRecoveryPending = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'Draft lookup in progress must block restore.')
+  historyGuardSession.draftRecoveryPending = false
+  historyGuardSession.draftRecovery = {
+    status: 'available',
+    reason: 'version-mismatch',
+    draft: { path: 'history.md', text: 'recovered', version: 'old-version' },
+  }
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'An unresolved recovery draft must block restore.')
+  historyGuardSession.draftRecovery = { status: 'none' }
+  historyGuardSession.saving = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'A save in progress must block restore.')
+  historyGuardSession.saving = false
+  historyGuardSession.missing = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'A missing file must block restore.')
+  historyGuardSession.missing = false
+  historyGuardSession.prompt = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'A close prompt must block restore.')
+  historyGuardSession.prompt = false
+  historyFreeze = true
+  assert.equal(historyGuardSession.canRestoreSavedVersion(), false, 'Frozen editors must block restore.')
+  historyGuardSession.dispose()
+
   // 4. Version-mismatched drafts stay untouched until explicitly opened or discarded.
   let mismatchSaveExpected
   let failDraftClear = true

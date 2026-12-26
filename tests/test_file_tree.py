@@ -10,7 +10,7 @@ from typing import Callable
 from unittest.mock import patch
 
 from backend.app.bridge import Bridge
-from backend.app.local_history import LocalHistoryStore
+from backend.app.local_history import HistoryReason, LocalHistoryStore
 from backend.modules.notes import (
     UTF8_BOM,
     NoteConflictError,
@@ -245,11 +245,18 @@ class MoveCommitTests(unittest.TestCase):
             has_bom: bool,
             *,
             history: LocalHistoryStore | None = None,
+            history_reason: HistoryReason = "save",
         ) -> NoteSnapshot:
             if path == "a.md":
                 (root / path).write_bytes(b"external edit")
             return save_note(
-                root, path, content, version, has_bom, history=history
+                root,
+                path,
+                content,
+                version,
+                has_bom,
+                history=history,
+                history_reason=history_reason,
             )
 
         with patch("backend.app.bridge.save_note", side_effect=save_with_external_edit):

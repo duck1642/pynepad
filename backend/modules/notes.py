@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 from urllib.parse import unquote, urlsplit
 
-from backend.app.local_history import HistoryVersionConflict, LocalHistoryStore
+from backend.app.local_history import (
+    HistoryReason,
+    HistoryVersionConflict,
+    LocalHistoryStore,
+)
 
 UTF8_BOM = b"\xef\xbb\xbf"
 UTF16_UTF32_BOMS = (
@@ -299,6 +303,8 @@ def _save_workspace_bytes(
     history: LocalHistoryStore | None = None,
     workspace_root: Path | None = None,
     relative_path: str | None = None,
+    history_reason: HistoryReason = "save",
+    history_defer_prune: bool = False,
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
@@ -320,9 +326,23 @@ def _save_workspace_bytes(
                 raise ValueError("Local history needs a workspace and relative path")
             if hashlib.sha256(data).hexdigest() != expected_version:
                 try:
-                    history.record_current_file(
-                        workspace_root, relative_path, path, expected_version
-                    )
+                    if not history_defer_prune:
+                        history.record_current_file(
+                            workspace_root,
+                            relative_path,
+                            path,
+                            expected_version,
+                            reason=history_reason,
+                        )
+                    else:
+                        history.record_current_file(
+                            workspace_root,
+                            relative_path,
+                            path,
+                            expected_version,
+                            reason=history_reason,
+                            defer_prune=True,
+                        )
                 except HistoryVersionConflict as error:
                     raise NoteConflictError(f"{label} changed on disk") from error
 
@@ -335,6 +355,18 @@ def _save_workspace_bytes(
         # Another process can still write between the version check and replacement.
         os.replace(temporary, path)
         temporary = None
+        if (
+            history is not None
+            and workspace_root is not None
+            and relative_path is not None
+            and history_defer_prune
+        ):
+            # A failed restore leaves all prior versions intact. Once the restore
+            # commits, return to the normal retention count best-effort.
+            try:
+                history.prune_path(workspace_root, relative_path)
+            except OSError:
+                pass
     finally:
         if temporary is not None:
             # Make read-only temporary files writable before unlinking on Windows.
@@ -369,6 +401,7 @@ def save_note(
     has_bom: bool = False,
     *,
     history: LocalHistoryStore | None = None,
+    history_reason: HistoryReason = "save",
 ) -> NoteSnapshot:
     """Replace an unchanged note with UTF-8 content (with BOM when has_bom is True)."""
     if (
@@ -387,6 +420,7 @@ def save_note(
         history=history,
         workspace_root=root,
         relative_path=relative,
+        history_reason=history_reason,
     )
     return {
         "path": relative,
@@ -483,6 +517,7 @@ def save_text_file(
     has_bom: bool = False,
     *,
     history: LocalHistoryStore | None = None,
+    history_reason: HistoryReason = "save",
 ) -> TextFileSnapshot:
     """Replace an unchanged workspace text file atomically (writing BOM if has_bom)."""
     if (
@@ -504,6 +539,74 @@ def save_text_file(
         history=history,
         workspace_root=root,
         relative_path=relative,
+        history_reason=history_reason,
+    )
+    return {
+        "path": relative,
+        "content": content,
+        "version": version,
+        "has_bom": has_bom,
+    }
+
+
+def restore_note_bytes(
+    root: Path,
+    relative: str,
+    data: bytes,
+    expected_version: str,
+    *,
+    history: LocalHistoryStore,
+) -> NoteSnapshot:
+    """Restore exact saved note bytes while preserving the current disk version."""
+    if not isinstance(data, bytes) or not isinstance(expected_version, str):
+        raise TypeError("History bytes and expected version must have valid types")
+    content, has_bom = _decode_utf8_with_bom(data)
+    path = note_path(root, relative)
+    version = _save_workspace_bytes(
+        path,
+        data,
+        expected_version,
+        label="Note",
+        history=history,
+        workspace_root=root,
+        relative_path=relative,
+        history_reason="restore",
+        history_defer_prune=True,
+    )
+    return {
+        "path": relative,
+        "content": content,
+        "version": version,
+        "has_bom": has_bom,
+    }
+
+
+def restore_text_file_bytes(
+    root: Path,
+    relative: str,
+    data: bytes,
+    expected_version: str,
+    *,
+    history: LocalHistoryStore,
+) -> TextFileSnapshot:
+    """Restore exact saved UTF-8 text bytes after checking the current version."""
+    if not isinstance(data, bytes) or not isinstance(expected_version, str):
+        raise TypeError("History bytes and expected version must have valid types")
+    if len(data) > TEXT_FILE_MAX_BYTES:
+        raise ValueError(f"Text file exceeds the {TEXT_FILE_MAX_BYTES}-byte limit")
+    if data.startswith(UTF16_UTF32_BOMS) or b"\x00" in data:
+        raise ValueError("History version is not editable UTF-8 text")
+    content, has_bom = _decode_utf8_with_bom(data)
+    path = workspace_file_path(root, relative)
+    version = _save_workspace_bytes(
+        path,
+        data,
+        expected_version,
+        history=history,
+        workspace_root=root,
+        relative_path=relative,
+        history_reason="restore",
+        history_defer_prune=True,
     )
     return {
         "path": relative,

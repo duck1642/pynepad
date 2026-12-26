@@ -42,6 +42,25 @@ export type TreeSnapshot = {
 
 export type NoteSnapshot = LoadedFileSnapshot
 
+export type LocalHistoryEntry = {
+  id: string
+  created_ns: number
+  version: string
+  reason: 'save' | 'replace' | 'link-rewrite' | 'restore'
+  size_bytes: number
+}
+
+export type LocalHistoryList = {
+  path: string
+  current_version: string
+  entries: LocalHistoryEntry[]
+}
+
+export type LocalHistorySnapshot = Omit<LocalHistoryEntry, 'size_bytes'> & {
+  content: string
+  has_bom: boolean
+}
+
 export type DocumentTab = {
   key: string
   path: string
@@ -60,11 +79,13 @@ export type DocumentEditorHandle = {
   getDirtySnapshot?: () => SearchSnapshot | null
   getCompareSnapshot?: () => {
     path: string
+    version?: string
     currentText: string
     savedText: string
     diskText?: string
     conflict: boolean
   }
+  canRestoreSavedVersion?: () => boolean
   closeStatus: () => EditorStatus
   discardForClose: () => Promise<boolean>
   relocatePath: (newPath: string) => void
@@ -186,6 +207,18 @@ export type TreeApi = {
   refresh_tree: (id: string, path: string | null) => Promise<TreeSnapshot>
   read_note: (id: string, path: string) => Promise<NoteSnapshot>
   read_text_file?: (id: string, path: string) => Promise<TextFileReadResult>
+  list_local_history?: (id: string, path: string) => Promise<LocalHistoryList>
+  get_local_history_snapshot?: (
+    id: string,
+    path: string,
+    snapshotId: string,
+  ) => Promise<LocalHistorySnapshot>
+  restore_local_history_snapshot?: (
+    id: string,
+    path: string,
+    snapshotId: string,
+    expectedVersion: string,
+  ) => Promise<LoadedFileSnapshot>
   get_draft?: (id: string, path: string) => Promise<RecoveryDraft | null>
   list_draft_paths?: (id: string) => Promise<string[]>
   save_draft?: (id: string, path: string, text: string, version: string) => Promise<void>

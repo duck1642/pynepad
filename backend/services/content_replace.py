@@ -395,6 +395,7 @@ def apply_replace(
                     expected_version,
                     has_bom,
                     history=history,
+                    history_reason="replace",
                 )
             else:
                 save_text_file(
@@ -404,6 +405,7 @@ def apply_replace(
                     expected_version,
                     has_bom,
                     history=history,
+                    history_reason="replace",
                 )
         except (OSError, NoteConflictError, ValueError, re.error) as error:
             result["failures"].append({"path": normalized, "error": str(error)})

@@ -332,7 +332,7 @@
 .pyne-find-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "query options actions"; align-items: center; gap: 4px 8px; min-width: 0; }
 .pyne-find-query-controls { grid-area: query; display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pyne-find-tools { display: contents; }
-.pyne-find-panel .pyne-find-input { flex: 1 1 auto; width: 0; min-width: 48px; max-width: none; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--ink); background: var(--bg-app); font: inherit; }
+.pyne-find-panel .pyne-find-input { box-sizing: border-box; flex: 1 1 auto; width: 0; min-width: 48px; max-width: none; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--ink); background: var(--bg-app); font: inherit; }
 .pyne-find-panel input:focus-visible, .read-search input:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .pyne-find-panel input::selection { color: var(--ink); background: color-mix(in srgb, var(--accent) 32%, var(--bg-app)); }
 .pyne-find-panel .cm-search-count { flex: 0 0 auto; min-width: 44px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -363,6 +363,13 @@
   .pyne-find-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .pyne-find-options { justify-content: space-between; }
   .pyne-find-actions { justify-content: flex-end; }
+  .pyne-find-replace-row { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+  .pyne-find-panel .pyne-find-replace-row .pyne-find-input { flex: 1 0 100%; }
+}
+@container editor-pane (max-width: 260px) {
+  .read-search { display: flex; flex-direction: column; align-items: stretch; }
+  .read-search-controls { width: 100%; }
+  .read-search-actions { justify-content: flex-end; }
 }
 .note-content .cm-editor { min-height: 100%; max-width: 100%; cursor: text; }
 .note-content .cm-content { cursor: text; }

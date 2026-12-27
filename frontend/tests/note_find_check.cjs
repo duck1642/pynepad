@@ -231,5 +231,75 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.equal(await page.evaluate(() => CSS.highlights.has('pynepad-read-search')), false);
     assert.equal(await panel.locator('.read-search').count(), 0);
   });
+  await withNoteCheckPage(async ({ page }) => {
+    await page.evaluate(() => {
+      const text = 'needle '.repeat(90);
+      window.external(text, false, 'note.md');
+      window.external(text, false, 'other.md');
+    });
+    await page.getByRole('button', { name: 'other.md', exact: true }).click({ button: 'right' });
+    await page.locator('.context-menu').getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
+    const panel = page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="other.md"]');
+    await panel.waitFor();
+    await panel.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.setViewportSize({ width: 460, height: 760 });
+    await panel.locator('.cm-content').focus();
+    await page.keyboard.press('Control+f');
+    const splitFind = panel.locator('.cm-search input[name="search"]');
+    await splitFind.waitFor();
+    await splitFind.fill('needle');
+    await panel.locator('.pyne-find-replace-toggle').click();
+    const replaceInput = panel.getByRole('textbox', { name: 'Replace in note' });
+    await replaceInput.fill('match');
+    const replaceGeometry = await panel.locator('.pyne-find-replace-row').evaluate((row) => {
+      const panel = row.closest('.pyne-find-panel').getBoundingClientRect();
+      const input = row.querySelector('input').getBoundingClientRect();
+      const buttons = [...row.querySelectorAll('button')].map((button) => button.getBoundingClientRect());
+      return {
+        fits: row.scrollWidth <= row.clientWidth + 1,
+        inputInside: input.left >= panel.left - 1 && input.right <= panel.right + 1,
+        buttonsInside: buttons.every((button) => button.left >= panel.left - 1 && button.right <= panel.right + 1),
+        inputWidth: input.width,
+      };
+    });
+    assert.ok(replaceGeometry.inputWidth > 80, `Split Replace input should keep a usable width: ${JSON.stringify(replaceGeometry)}`);
+    assert.equal(replaceGeometry.fits, true, `Split Replace row should not overflow: ${JSON.stringify(replaceGeometry)}`);
+    assert.equal(replaceGeometry.inputInside, true, `Split Replace input should stay inside the panel: ${JSON.stringify(replaceGeometry)}`);
+    assert.equal(replaceGeometry.buttonsInside, true, `Split Replace buttons should stay inside the panel: ${JSON.stringify(replaceGeometry)}`);
+    for (const label of ['Replace next match', 'Replace all matches']) {
+      await panel.getByRole('button', { name: label, exact: true }).click({ trial: true });
+    }
+
+    await page.keyboard.press('Escape');
+    await panel.locator('.note-more-menu > summary').click();
+    await panel.locator('.note-more-content').getByRole('button', { name: 'Read', exact: true }).click();
+    await panel.locator('.note-read').waitFor();
+    await panel.locator('.note-read').focus();
+    await page.keyboard.press('Control+f');
+    const readInput = panel.getByRole('textbox', { name: 'Find in note' });
+    await readInput.waitFor();
+    await readInput.fill('needle');
+    const readLayout = await panel.locator('.read-search').evaluate((root) => {
+      const panel = root.getBoundingClientRect();
+      const controls = root.querySelector('.read-search-controls');
+      const count = root.querySelector('[role="status"]').getBoundingClientRect();
+      const actions = root.querySelector('.read-search-actions');
+      const actionBoxes = [...actions.querySelectorAll('button')].map((button) => button.getBoundingClientRect());
+      const actionRect = actions.getBoundingClientRect();
+      return {
+        fits: root.scrollWidth <= root.clientWidth + 1 && controls.scrollWidth <= controls.clientWidth + 1,
+        countClearOfActions: count.bottom <= actionRect.top + 1 || count.top >= actionRect.bottom - 1 || count.right <= actionRect.left + 1,
+        actionsInside: actionBoxes.every((button) => button.left >= panel.left - 1 && button.right <= panel.right + 1),
+        count: root.querySelector('[role="status"]').textContent,
+      };
+    });
+    assert.equal(readLayout.fits, true, `Split Read find controls should fit: ${JSON.stringify(readLayout)}`);
+    assert.equal(readLayout.countClearOfActions, true, `Split Read counter should not overlap actions: ${JSON.stringify(readLayout)}`);
+    assert.equal(readLayout.actionsInside, true, `Split Read actions should stay inside the panel: ${JSON.stringify(readLayout)}`);
+    assert.match(readLayout.count, /of 90/);
+    for (const label of ['Previous match', 'Next match', 'Close find']) {
+      await panel.getByRole('button', { name: label, exact: true }).click({ trial: true });
+    }
+  });
   console.log('note find checks passed');
 })().catch(error => { console.error(error); process.exit(1); });

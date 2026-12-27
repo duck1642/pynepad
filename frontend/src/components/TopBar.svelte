@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte'
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
+  import logo from '../../logo_ideas/pynepad-logo.svg?raw'
   import type { DocumentKind, EditorViewSettings } from '../sharedTypes'
 
   let {
@@ -43,7 +44,7 @@
   let barWidth = $state(0)
   let menuWidth = $state(0)
   // Reserve the centered search field, both margins and the panel toggles.
-  let compact = $derived(barWidth < 560 + 2 * (menuWidth + 64))
+  let compact = $derived(barWidth < 560 + 2 * (menuWidth + 90))
 </script>
 
 {#snippet menus()}
@@ -88,6 +89,7 @@
 
 <header bind:clientWidth={barWidth} class="top-bar" class:compact aria-label="Application menu" {inert}>
   <div class="top-bar-left menu-items" aria-label="Menus">
+    <span class="top-bar-brand" role="img" aria-label="pynepad">{@html logo}</span>
     <button
       class="menu-sidebar-toggle"
       onclick={onToggleFilePanel}

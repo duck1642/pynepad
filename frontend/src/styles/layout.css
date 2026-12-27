@@ -31,6 +31,8 @@
 }
 
 .top-bar-left { min-width: 0; }
+.top-bar-brand { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 28px; margin-right: 4px; color: var(--accent); }
+.top-bar-brand svg { width: 22px; height: 22px; }
 .top-bar-center { min-width: 0; display: flex; align-items: center; justify-content: center; }
 .top-bar-right { grid-row: 1; grid-column: -2; justify-content: flex-end; }
 
@@ -48,7 +50,7 @@
 .menu-item:disabled { opacity: 0.65; }
 .menu-item:hover:disabled { background: transparent; }
 .menu-probe { position: fixed; visibility: hidden; pointer-events: none; display: flex; gap: 2px; width: max-content; }
-.top-bar.compact { grid-template-columns: minmax(78px, 1fr) minmax(0, min(560px, 100% - 176px)) minmax(78px, 1fr); }
+.top-bar.compact { grid-template-columns: minmax(104px, 1fr) minmax(0, min(560px, 100% - 202px)) minmax(78px, 1fr); }
 .compact-menu { position: relative; }
 .compact-menu summary { list-style: none; cursor: pointer; }
 .compact-menu-content { left: 0; top: calc(100% + 6px); min-width: 224px; }

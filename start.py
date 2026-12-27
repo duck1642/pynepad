@@ -62,7 +62,9 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
             # Let the frontend show the settings recovery notice. Keep the
             # original file untouched and disable debug while it is unreadable.
             debug = False
-        webview.start(debug=debug is True, http_server=serve_files)
+        icon_name = "pynepad.ico" if sys.platform == "win32" else "pynepad-256.png"
+        icon = Path(__file__).resolve().parent / "frontend" / "logo_ideas" / icon_name
+        webview.start(debug=debug is True, http_server=serve_files, icon=str(icon))
     finally:
         media.close()
         bridge._close()

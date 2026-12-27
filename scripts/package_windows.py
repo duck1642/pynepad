@@ -84,6 +84,8 @@ def main() -> None:
             "PyInstaller",
             "--noconfirm",
             "--windowed",
+            "--icon",
+            str(ROOT / "frontend" / "logo_ideas" / "pynepad.ico"),
             "--name",
             "pynepad",
             "--distpath",
@@ -98,6 +100,10 @@ def main() -> None:
             f"{ripgrep};.",
             "--add-data",
             f"{frontend};frontend",
+            "--add-data",
+            f"{ROOT / 'frontend' / 'logo_ideas' / 'pynepad.ico'};frontend/logo_ideas",
+            "--add-data",
+            f"{ROOT / 'frontend' / 'logo_ideas' / 'pynepad-256.png'};frontend/logo_ideas",
         ]
         for name in ("COPYING", "LICENSE-MIT", "UNLICENSE"):
             args.extend(("--add-data", f"{staging / name};licenses/ripgrep"))

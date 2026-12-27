@@ -1,6 +1,7 @@
 """Check startup reaches the frontend when configuration is invalid."""
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -34,7 +35,10 @@ class StartupSettingsTests(unittest.TestCase):
                  patch.object(start.webview, 'create_window', return_value=window), \
                  patch.object(start.webview, 'start') as run:
                 start.run_window('http://localhost/')
-                run.assert_called_once_with(debug=False, http_server=False)
+                icon_name = "pynepad.ico" if sys.platform == "win32" else "pynepad-256.png"
+                icon = Path(start.__file__).resolve().parent / "frontend" / "logo_ideas" / icon_name
+                run.assert_called_once_with(debug=False, http_server=False, icon=str(icon))
+                self.assertTrue(icon.is_file())
             self.assertEqual(settings.read_bytes(), raw)
 
 

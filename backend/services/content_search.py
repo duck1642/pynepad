@@ -34,6 +34,13 @@ MAX_WINDOWS_COMMAND_CHARS = 30_000
 RG_MAX_COLUMNS = 4096
 EXCERPT_CONTEXT_CHARS = 96
 _VISIBILITY_CHANGED = "Workspace visibility rules changed during search; search again."
+def _default_rg_threads() -> int:
+    """Cap ripgrep threads so large searches stay responsive without saturating CPU."""
+    return max(1, min(4, (os.cpu_count() or 4) // 2))
+
+
+_RG_THREADS = _default_rg_threads()
+_RG_NESTED_THREADS = max(1, _RG_THREADS // 2)
 _RG_ARGUMENTS = (
     "--no-config",
     "--no-ignore",
@@ -44,6 +51,7 @@ _RG_ARGUMENTS = (
     "--text",
     f"--max-columns={RG_MAX_COLUMNS}",
     "--max-columns-preview",
+    f"--threads={_RG_THREADS}",
 )
 _RG_DIR_ARGUMENTS = (
     "--no-config",
@@ -56,6 +64,7 @@ _RG_DIR_ARGUMENTS = (
     "--color=never",
     f"--max-columns={RG_MAX_COLUMNS}",
     "--max-columns-preview",
+    f"--threads={_RG_THREADS}",
 )
 _RG_OS_ERROR_RE = re.compile(r"^rg: .*\(os error \d+\)$")
 _SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9._+-]+$")
@@ -730,6 +739,7 @@ def _has_visible_nested_ignore(
         "--files",
         "--null",
         "--color=never",
+        f"--threads={_RG_NESTED_THREADS}",
         "--",
         ".",
     ]

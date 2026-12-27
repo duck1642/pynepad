@@ -26,7 +26,7 @@ from backend.services.workspace_ignore import WorkspaceIgnore
 CaseMode = Literal["ignore_case", "match_case"]
 MAX_RESULTS = 500
 MAX_QUERY_CHARS = 4096
-MAX_WINDOWS_COMMAND_CHARS = 22_000
+MAX_WINDOWS_COMMAND_CHARS = 30_000
 RG_MAX_COLUMNS = 4096
 EXCERPT_CONTEXT_CHARS = 96
 _VISIBILITY_CHANGED = "Workspace visibility rules changed during search; search again."
@@ -40,7 +40,6 @@ _RG_ARGUMENTS = (
     "--text",
     f"--max-columns={RG_MAX_COLUMNS}",
     "--max-columns-preview",
-    "--threads=1",
 )
 
 
@@ -615,6 +614,9 @@ def _excerpt(line: str, match_index: int) -> str:
 
 
 def _argument_length(relative: str) -> int:
+    if relative and not any(ch in relative for ch in (" ", "\t", '"', "\\")):
+        units = len(relative) if relative.isascii() else _command_units(relative)
+        return units + 1
     return _command_units(subprocess.list2cmdline([relative])) + 1
 
 

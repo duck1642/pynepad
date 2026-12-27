@@ -128,6 +128,51 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.assertEqual(self.statuses[0]["state"], "scanning")
         self.assertEqual(self.statuses[-1]["state"], "ready")
 
+    def test_line_starts_and_reconcile_link_resolution_edges(self) -> None:
+        self.assertEqual(WorkspaceIndex._line_starts(b""), [0])
+        self.assertEqual(WorkspaceIndex._line_starts(b"abc"), [0])
+        self.assertEqual(WorkspaceIndex._line_starts(b"a\nb\n"), [0, 2, 4])
+        self.assertEqual(WorkspaceIndex._line_starts(b"a\r\nb\r\nc"), [0, 3, 6])
+
+        folder = self.root / "area" / "group"
+        folder.mkdir(parents=True)
+        (self.root / "Hub.md").write_text("# Hub\n", encoding="utf-8")
+        (folder / "note.md").write_text("# Note\n", encoding="utf-8")
+        (self.root / "other.md").write_text("# Other\n", encoding="utf-8")
+
+        known_dirs = {"", "area", "area/group"}
+        known_notes = {
+            self.index._path_key("Hub.md"): "Hub.md",
+            self.index._path_key("area/group/note.md"): "area/group/note.md",
+            self.index._path_key("other.md"): "other.md",
+        }
+        # Self-link keeps relative path and unquotes fragment.
+        self.assertEqual(
+            self.index._resolve_link_for_reconcile(
+                "area/group/note.md", "#Sec%201", known_notes, known_dirs
+            ),
+            ("area/group/note.md", "Sec 1"),
+        )
+        # Valid parent traversal resolves through known_notes with canonical spelling.
+        self.assertEqual(
+            self.index._resolve_link_for_reconcile(
+                "area/group/note.md", "../../Hub.md#Top", known_notes, known_dirs
+            ),
+            ("Hub.md", "Top"),
+        )
+        # Escaping workspace still raises ValueError via fallback.
+        with self.assertRaises(ValueError):
+            self.index._resolve_link_for_reconcile(
+                "area/group/note.md", "../../../outside.md", known_notes, known_dirs
+            )
+        # Unknown intermediate dir before `..` falls back cleanly to resolve_note_link.
+        self.assertEqual(
+            self.index._resolve_link_for_reconcile(
+                "area/group/note.md", "../../unknown/../other.md", known_notes, known_dirs
+            ),
+            ("other.md", ""),
+        )
+
     def test_markdown_note_embeds_create_backlinks_without_indexing_binary_assets(
         self,
     ) -> None:

@@ -3,19 +3,23 @@
 import hashlib
 import importlib
 import logging
+import ntpath
 import os
+import posixpath
 import queue
 import re
 import sqlite3
 import stat
+import sys
 import threading
 import time
 from bisect import bisect_right
-from contextlib import closing
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 from backend.modules.frontmatter import (
     extract_frontmatter_metadata,
@@ -389,7 +393,10 @@ class WorkspaceIndex:
 
     def _reconcile_all(self, rebuild: bool) -> None:
         self._initialize_database()
-        paths = self._collect_notes(self.root)
+        known_dirs: set[str] = {""}
+        paths = self._collect_notes(self.root, collected_dirs=known_dirs)
+        known_notes = {self._path_key(relative): relative for relative, _ in paths}
+        validated_dirs: dict[str, Path] = {"": self.root}
         self._set_progress(0, len(paths))
         next_progress = time.monotonic() + PROGRESS_INTERVAL
         connection = self._connect()
@@ -397,21 +404,41 @@ class WorkspaceIndex:
             connection.execute("BEGIN IMMEDIATE")
             if rebuild:
                 self._clear_all_tables(connection)
+                existing_notes: dict[str, tuple[str, str, int, int]] = {}
+            else:
+                existing_notes = {
+                    row["path_key"]: (
+                        row["path"],
+                        row["version"],
+                        row["size_bytes"],
+                        row["modified_ns"],
+                    )
+                    for row in connection.execute(
+                        "SELECT path_key, path, version, size_bytes, modified_ns FROM notes"
+                    )
+                }
             seen: set[str] = set()
             for index, (relative, path) in enumerate(paths, start=1):
                 if self._is_closed():
                     connection.rollback()
                     return
-                self._index_note(connection, relative, path)
+                self._index_note(
+                    connection,
+                    relative,
+                    path,
+                    existing_notes=existing_notes,
+                    validated_dirs=validated_dirs,
+                    known_notes=known_notes,
+                    known_dirs=known_dirs,
+                )
                 seen.add(self._path_key(relative))
                 now = time.monotonic()
                 if index == len(paths) or now >= next_progress:
                     self._set_progress(index, len(paths))
                     next_progress = now + PROGRESS_INTERVAL
-            existing = connection.execute("SELECT path_key FROM notes").fetchall()
-            for row in existing:
-                if row["path_key"] not in seen:
-                    self._delete_note(connection, row["path_key"])
+            for path_key in existing_notes:
+                if path_key not in seen:
+                    self._delete_note(connection, path_key)
             connection.commit()
         except Exception:
             connection.rollback()
@@ -455,7 +482,9 @@ class WorkspaceIndex:
         finally:
             connection.close()
 
-    def _collect_notes(self, start: Path) -> list[tuple[str, Path]]:
+    def _collect_notes(
+        self, start: Path, *, collected_dirs: set[str] | None = None
+    ) -> list[tuple[str, Path]]:
         if start.is_file():
             relative = start.relative_to(self.root).as_posix()
             if (
@@ -475,23 +504,30 @@ class WorkspaceIndex:
                     raise error
                 LOGGER.warning("Skipping unreadable index directory: %s", error)
 
+        validated_folders: set[str] = set()
         paths: list[tuple[str, Path]] = []
         for folder, directories, filenames in os.walk(
             start, onerror=on_scan_error, followlinks=False
         ):
             directory = Path(folder)
-            try:
-                inside_root = (
-                    not directory.is_symlink()
-                    and not directory.is_junction()
-                    and directory.resolve().is_relative_to(self.root)
-                )
-            except OSError as error:
-                on_scan_error(error)
-                inside_root = False
-            if not inside_root:
-                directories.clear()
-                continue
+            if folder not in validated_folders:
+                try:
+                    inside_root = (
+                        not directory.is_symlink()
+                        and not directory.is_junction()
+                        and directory.resolve().is_relative_to(self.root)
+                    )
+                except OSError as error:
+                    on_scan_error(error)
+                    inside_root = False
+                if not inside_root:
+                    directories.clear()
+                    continue
+                validated_folders.add(folder)
+                if collected_dirs is not None and directory != self.root:
+                    collected_dirs.add(
+                        self._path_key(directory.relative_to(self.root).as_posix())
+                    )
             kept_directories: list[str] = []
             for name in directories:
                 if name.casefold() in (".git", ".pynepad"):
@@ -511,6 +547,9 @@ class WorkspaceIndex:
                     continue
                 if self._hidden(relative_child, is_directory=True):
                     continue
+                validated_folders.add(str(child))
+                if collected_dirs is not None:
+                    collected_dirs.add(self._path_key(relative_child))
                 kept_directories.append(name)
             directories[:] = kept_directories
             for name in filenames:
@@ -525,21 +564,110 @@ class WorkspaceIndex:
                 except OSError as error:
                     on_scan_error(error)
                     continue
-                if stat.S_ISREG(info.st_mode):
+                if _is_regular_non_junction(info):
                     paths.append((relative, path))
         paths.sort(key=lambda item: (self._path_key(item[0]), item[0]))
         return paths
 
+    def _validated_parent_dir(
+        self, parent_rel: str, validated_dirs: dict[str, Path]
+    ) -> Path:
+        cached = validated_dirs.get(parent_rel)
+        if cached is not None:
+            return cached
+        current = self.root
+        prefix = ""
+        for part in parent_rel.split("/"):
+            prefix = f"{prefix}/{part}" if prefix else part
+            next_cached = validated_dirs.get(prefix)
+            if next_cached is not None:
+                current = next_cached
+                continue
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                raise ValueError("Cannot index through a link or junction")
+            if not current.resolve().is_relative_to(self.root):
+                raise ValueError("Indexed paths must stay inside the workspace")
+            validated_dirs[prefix] = current
+        return current
+
+    def _resolve_link_for_reconcile(
+        self,
+        relative: str,
+        href: str,
+        known_notes: dict[str, str],
+        known_dirs: set[str],
+    ) -> tuple[str, str]:
+        if isinstance(href, str) and href:
+            parts = urlsplit(href)
+            if not (parts.scheme or parts.netloc or parts.query):
+                decoded = unquote(parts.path)
+                if not (
+                    "\\" in decoded
+                    or "\x00" in decoded
+                    or ":" in decoded
+                    or decoded.startswith("/")
+                ):
+                    if not decoded:
+                        return relative, unquote(parts.fragment)
+                    source_parent = posixpath.dirname(relative)
+                    current_parts = source_parent.split("/") if source_parent else []
+                    safe = True
+                    raw_parts = decoded.split("/")
+                    last_index = len(raw_parts) - 1
+                    for idx, part in enumerate(raw_parts):
+                        if part in ("", "."):
+                            continue
+                        if part == "..":
+                            if not current_parts:
+                                safe = False
+                                break
+                            current_parts.pop()
+                            continue
+                        if ntpath.isreserved(part):
+                            safe = False
+                            break
+                        current_parts.append(part)
+                        if idx < last_index:
+                            dir_key = self._path_key("/".join(current_parts))
+                            if dir_key not in known_dirs:
+                                safe = False
+                                break
+                    if safe and current_parts:
+                        matched = known_notes.get(
+                            self._path_key("/".join(current_parts))
+                        )
+                        if matched is not None:
+                            return matched, unquote(parts.fragment)
+        return resolve_note_link(self.root, relative, href)
+
     def _index_note(
-        self, connection: sqlite3.Connection, relative: str, path: Path
+        self,
+        connection: sqlite3.Connection,
+        relative: str,
+        path: Path,
+        *,
+        existing_notes: dict[str, tuple[str, str, int, int]] | None = None,
+        validated_dirs: dict[str, Path] | None = None,
+        known_notes: dict[str, str] | None = None,
+        known_dirs: set[str] | None = None,
     ) -> None:
         path_key = self._path_key(relative)
         try:
-            path = self._absolute_path(relative)
-            info = path.stat()
-            if not stat.S_ISREG(info.st_mode):
-                self._delete_note(connection, path_key)
-                return
+            if validated_dirs is not None:
+                parent_rel, _, name = relative.rpartition("/")
+                parent_dir = self._validated_parent_dir(parent_rel, validated_dirs)
+                path = parent_dir / name
+                info = path.stat(follow_symlinks=False)
+                if not _is_regular_non_junction(info):
+                    self._delete_note(connection, path_key)
+                    return
+            else:
+                path = self._absolute_path(relative)
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    self._delete_note(connection, path_key)
+                    return
             raw = path.read_bytes()
         except (OSError, ValueError) as error:
             if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
@@ -547,21 +675,31 @@ class WorkspaceIndex:
             self._delete_note(connection, path_key)
             return
         version = hashlib.sha256(raw).hexdigest()
-        existing = connection.execute(
-            "SELECT path, version FROM notes WHERE path_key = ?", (path_key,)
-        ).fetchone()
-        if (
-            existing is not None
-            and existing["version"] == version
-            and existing["path"] == relative
-        ):
-            connection.execute(
-                """
-                UPDATE notes SET size_bytes = ?, modified_ns = ?
-                WHERE path_key = ?
-                """,
-                (len(raw), info.st_mtime_ns, path_key),
+        if existing_notes is not None:
+            existing_tuple = existing_notes.get(path_key)
+        else:
+            row = connection.execute(
+                "SELECT path, version, size_bytes, modified_ns FROM notes WHERE path_key = ?",
+                (path_key,),
+            ).fetchone()
+            existing_tuple = (
+                (row["path"], row["version"], row["size_bytes"], row["modified_ns"])
+                if row is not None
+                else None
             )
+        if (
+            existing_tuple is not None
+            and existing_tuple[1] == version
+            and existing_tuple[0] == relative
+        ):
+            if existing_tuple[2] != len(raw) or existing_tuple[3] != info.st_mtime_ns:
+                connection.execute(
+                    """
+                    UPDATE notes SET size_bytes = ?, modified_ns = ?
+                    WHERE path_key = ?
+                    """,
+                    (len(raw), info.st_mtime_ns, path_key),
+                )
             return
 
         self._delete_note(connection, path_key)
@@ -653,11 +791,18 @@ class WorkspaceIndex:
             return
         content_bytes = content.encode("utf-8")
         line_starts = self._line_starts(content_bytes)
+        use_fast_resolve = known_notes is not None and known_dirs is not None
+        link_rows: list[tuple[object, ...]] = []
         for destination, start, end in links:
             try:
-                target_path, fragment = resolve_note_link(
-                    self.root, relative, destination
-                )
+                if use_fast_resolve:
+                    target_path, fragment = self._resolve_link_for_reconcile(
+                        relative, destination, known_notes, known_dirs
+                    )
+                else:
+                    target_path, fragment = resolve_note_link(
+                        self.root, relative, destination
+                    )
             except (OSError, ValueError):
                 continue
             if not self._is_markdown(target_path):
@@ -666,14 +811,7 @@ class WorkspaceIndex:
             excerpt, highlight_start, highlight_end = build_link_excerpt(
                 content_bytes, line_starts, start, end, destination
             )
-            connection.execute(
-                """
-                INSERT INTO links (
-                    source_key, source, target_key, target, fragment, destination,
-                    line, column_number, byte_start, byte_end,
-                    excerpt, highlight_start, highlight_end
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+            link_rows.append(
                 (
                     path_key,
                     relative,
@@ -688,7 +826,18 @@ class WorkspaceIndex:
                     excerpt,
                     highlight_start,
                     highlight_end,
-                ),
+                )
+            )
+        if link_rows:
+            connection.executemany(
+                """
+                INSERT INTO links (
+                    source_key, source, target_key, target, fragment, destination,
+                    line, column_number, byte_start, byte_end,
+                    excerpt, highlight_start, highlight_end
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                link_rows,
             )
 
     @staticmethod
@@ -776,9 +925,11 @@ class WorkspaceIndex:
     @staticmethod
     def _line_starts(source: bytes) -> list[int]:
         line_starts = [0]
-        line_starts.extend(
-            index + 1 for index, byte in enumerate(source) if byte == ord("\n")
-        )
+        pos = source.find(b"\n")
+        while pos != -1:
+            pos += 1
+            line_starts.append(pos)
+            pos = source.find(b"\n", pos)
         return line_starts
 
     @staticmethod
@@ -937,6 +1088,14 @@ class WorkspaceIndex:
     def _is_closed(self) -> bool:
         with self._condition:
             return self._closed
+
+
+def _is_regular_non_junction(info: os.stat_result) -> bool:
+    """Return True for regular files, rejecting symlinks and Windows mount points."""
+    return stat.S_ISREG(info.st_mode) and not (
+        sys.platform == "win32"
+        and getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    )
 
 
 def _load_link_extractor() -> Callable[[str], list[tuple[str, int, int]]]:

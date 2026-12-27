@@ -277,6 +277,26 @@ class ContentSearchTests(unittest.TestCase):
                 snapshots=[{"path": "../outside.md", "content": "needle"}],
             )
 
+    def test_argument_length_matches_list2cmdline(self) -> None:
+        import subprocess
+
+        from backend.services.content_search import _argument_length, _command_units
+
+        samples = [
+            "area-00/group-00/record-00001.md",
+            "notlar/özet-dosya.md",
+            "folder with spaces/file.md",
+            'quote"name.md',
+            "tab\there.md",
+            "back\\slash.md",
+            "emoji-🙂.md",
+            "-leading-dash.md",
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                expected = _command_units(subprocess.list2cmdline([sample])) + 1
+                self.assertEqual(_argument_length(sample), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

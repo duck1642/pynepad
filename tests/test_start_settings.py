@@ -1,0 +1,42 @@
+"""Check startup reaches the frontend when configuration is invalid."""
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import start
+from backend.app import bridge as bridge_module
+
+
+class Event:
+    def __iadd__(self, callback):
+        return self
+
+
+class StartupSettingsTests(unittest.TestCase):
+    def test_invalid_settings_do_not_prevent_recovery_ui(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = root / 'settings.json'
+            raw = b'{"debug":'
+            settings.write_bytes(raw)
+            window = SimpleNamespace(events=SimpleNamespace(loaded=Event(), closing=Event()))
+            media = SimpleNamespace(url='http://localhost/', file_url='http://localhost/file', close=lambda: None)
+            real_bridge = bridge_module.Bridge
+
+            def create_bridge():
+                return real_bridge(index_directory=root / 'index', recovery_directory=root / 'recovery')
+
+            with patch.object(bridge_module, 'SETTINGS_PATH', settings), \
+                 patch.object(start, 'Bridge', side_effect=create_bridge), \
+                 patch.object(start, 'MediaServer', return_value=media), \
+                 patch.object(start.webview, 'create_window', return_value=window), \
+                 patch.object(start.webview, 'start') as run:
+                start.run_window('http://localhost/')
+                run.assert_called_once_with(debug=False, http_server=False)
+            self.assertEqual(settings.read_bytes(), raw)
+
+
+if __name__ == '__main__':
+    unittest.main()

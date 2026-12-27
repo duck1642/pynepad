@@ -56,7 +56,12 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
         window.events.loaded += bridge._on_window_loaded
         window.events.closing += bridge._request_close
         webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-        debug = bridge.get_settings()["debug"]
+        try:
+            debug = bridge.get_settings()["debug"]
+        except (OSError, ValueError):
+            # Let the frontend show the settings recovery notice. Keep the
+            # original file untouched and disable debug while it is unreadable.
+            debug = False
         webview.start(debug=debug is True, http_server=serve_files)
     finally:
         media.close()

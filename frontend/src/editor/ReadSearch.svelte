@@ -4,8 +4,11 @@
     if (ranges.length) activeRanges.set(owner, ranges)
     else activeRanges.delete(owner)
     if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return
-    if (activeRanges.size) CSS.highlights.set('pynepad-read-search', new Highlight(...Array.from(activeRanges.values()).flat()))
-    else CSS.highlights.delete('pynepad-read-search')
+    if (activeRanges.size) {
+      const highlight = new Highlight()
+      for (const ranges of activeRanges.values()) for (const range of ranges) highlight.add(range)
+      CSS.highlights.set('pynepad-read-search', highlight)
+    } else CSS.highlights.delete('pynepad-read-search')
   }
 </script>
 <script lang="ts">
@@ -91,7 +94,7 @@
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
     else if (event.key === 'Enter') { event.preventDefault(); navigate(current + (event.shiftKey ? -1 : 1)) }
-    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); input.select() }
+    else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); input.select() }
   }
 
   $effect(() => { void tick().then(() => input?.focus()); return clearHighlights })

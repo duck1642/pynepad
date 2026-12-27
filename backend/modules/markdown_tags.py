@@ -384,6 +384,8 @@ def _scan_inline_tags(
 
 def extract_markdown_tags(body: str) -> list[str]:
     """Extract deduplicated inline #tags from a Markdown body."""
+    if "#" not in body:
+        return []
     normalized = body.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     tags: list[str] = []
@@ -401,6 +403,8 @@ def extract_markdown_tags(body: str) -> list[str]:
             return
         block = "\n".join(paragraph_lines)
         paragraph_lines.clear()
+        if "#" not in block and "<!--" not in block:
+            return
         comment_open, _ = _scan_inline_tags(block, tags, seen)
         if comment_open:
             in_html_comment = True

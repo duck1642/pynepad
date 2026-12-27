@@ -135,6 +135,8 @@ export type PaletteCommandsDeps = {
   canGoBack: boolean
   canGoForward: boolean
   shortcuts: ReturnType<typeof resolveShortcuts>
+  addWorkspace: () => Promise<void>
+  addWorkspaceDisabled: boolean
   openSearch: (mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) => void
   newNote: () => void
   insertTemplate: () => void | Promise<void>
@@ -355,6 +357,14 @@ export function buildPaletteCommands(deps: PaletteCommandsDeps): PaletteCommand[
       shortcut: s.navigate_forward ? formatShortcutDisplay(s.navigate_forward) : '',
       disabled: !deps.canGoForward || deps.tabsLocked || deps.moving,
       run: () => deps.navigateForward(),
+    },
+    {
+      id: 'add-workspace',
+      label: 'Add workspace...',
+      category: 'Workspace',
+      disabled: deps.addWorkspaceDisabled,
+      opensOverlay: true,
+      run: deps.addWorkspace,
     },
     {
       id: 'open-settings',

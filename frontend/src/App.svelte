@@ -662,9 +662,19 @@
     }
   }
 
+  let addWorkspaceDisabled = $derived(workspaceListBusy || loadingWorkspace || moving || tabsLocked ||
+    wsSettings.appearanceSaving || wsSettings.deletionModeSaving || wsSettings.defaultNoteModeSaving)
+
+  async function addWorkspace() {
+    if (addWorkspaceDisabled) return
+    closeOpenPopups()
+    await manageWorkspace('add')
+  }
+
   async function manageWorkspace(action: 'add' | 'remove' | 'relocate', path = '') {
     const api = window.pywebview?.api
     if (!api || workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
+    if (action === 'add' && addWorkspaceDisabled) return
     const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
     if (action === 'remove' && !window.confirm('Remove this workspace from the list? Its files will not be deleted.')) return
     if (action === 'relocate' && isActive) {
@@ -684,11 +694,16 @@
       } else {
         const selected = await api.choose_workspace_directory()
         if (!selected) return
-        workspaces = action === 'add'
-          ? await api.add_workspace(selected)
-          : await api.relocate_workspace(path, selected)
-        if (action === 'relocate') previousWorkspacePath = path
-        setWorkspaceMessage(action === 'add' ? 'Workspace added.' : 'Path updated. Previous drafts and history are available separately in Settings → Workspaces.', 'info')
+        if (action === 'add') {
+          workspaces = await api.add_workspace(selected)
+          // The bridge appends the resolved path, which may differ from the picker result.
+          if (settingsTabOpen) closeSettingsTab()
+          await selectWorkspace(workspaces[workspaces.length - 1])
+          return
+        }
+        workspaces = await api.relocate_workspace(path, selected)
+        previousWorkspacePath = path
+        setWorkspaceMessage('Path updated. Previous drafts and history are available separately in Settings → Workspaces.', 'info')
       }
     } catch (error) {
       setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
@@ -1693,6 +1708,8 @@
     canGoBack,
     canGoForward,
     shortcuts: appSettings.effectiveShortcuts,
+    addWorkspace,
+    addWorkspaceDisabled,
     openSearch: handleOpenSearch,
     newNote: () => createEntry('note'),
     insertTemplate: () => templates.openPicker(),
@@ -2322,6 +2339,10 @@
               {#each workspaces as workspace}
                 <button class="popup-menu-item workspace-option" class:selected={selectedWorkspace === workspace} aria-label={workspace} aria-current={selectedWorkspace === workspace ? 'page' : undefined} onclick={() => selectWorkspace(workspace)} disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy} title={workspace}><span class="workspace-option-details"><span class="workspace-option-name">{workspaceLabel(workspace)}</span><span class="workspace-option-path">{workspace}</span></span>{#if selectedWorkspace === workspace}<span class="popup-menu-mark" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}</button>
               {/each}
+              <div class="popup-menu-divider"></div>
+              <button class="popup-menu-item" disabled={addWorkspaceDisabled} onclick={addWorkspace}>
+                <Icon name="plus" size={14} /> Add workspace...
+              </button>
             </PopupMenu>
           </details>
         </footer>

@@ -1,12 +1,14 @@
 """Manage workspace folders and their settings."""
 
 import json
+import logging
 import os
 import re
 import tempfile
 from pathlib import Path
 from typing import cast
 
+LOGGER = logging.getLogger(__name__)
 DEFAULT_ATTACHMENT_FOLDER = ".attachments"
 TEMPLATE_DATE_FORMAT_HELP = (
     "Use only YYYY, YY, MM, M, DD, D, HH, H, mm, m, ss, s, plus punctuation "
@@ -156,8 +158,18 @@ def workspace_settings_path(workspace_root: Path) -> Path:
 
 def validate_workspace_settings(settings: dict[str, object]) -> None:
     """Check settings before accepting them from or writing them to a file."""
-    if settings.keys() != default_workspace_settings().keys():
-        raise ValueError("Workspace settings contain missing or unknown fields")
+    expected_keys = default_workspace_settings().keys()
+    if settings.keys() != expected_keys:
+        missing = sorted(expected_keys - settings.keys())
+        unknown = sorted(settings.keys() - expected_keys)
+        details: list[str] = []
+        if missing:
+            details.append(f"missing: {', '.join(missing)}")
+        if unknown:
+            details.append(f"unknown: {', '.join(unknown)}")
+        raise ValueError(
+            f"Workspace settings contain missing or unknown fields ({'; '.join(details)})"
+        )
 
     appearance = _object_with_string_keys(settings["appearance"])
     if appearance is None:
@@ -396,17 +408,32 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
     """Load workspace settings, or return defaults if the file is absent."""
     settings_file = workspace_settings_path(workspace_root)
     try:
-        content = settings_file.read_text(encoding="utf-8")
+        content = settings_file.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return default_workspace_settings()
+    except UnicodeDecodeError as error:
+        LOGGER.warning("Failed to decode workspace settings file %s: %s", settings_file, error)
+        raise ValueError(
+            f"Could not read workspace settings file '{settings_file}': invalid UTF-8 ({error}). "
+            "The file was left unchanged."
+        ) from error
 
-    settings = _object_with_string_keys(json.loads(content))
+    try:
+        raw_settings: object = json.loads(content)
+    except json.JSONDecodeError as error:
+        LOGGER.warning("Failed to parse workspace settings file %s: %s", settings_file, error)
+        raise ValueError(
+            f"Could not parse workspace settings file '{settings_file}': {error}. "
+            "The file was left unchanged."
+        ) from error
+
+    settings = _object_with_string_keys(raw_settings)
     if settings is None:
-        raise ValueError("Workspace settings must be a JSON object")
-    settings.setdefault("link_update_scope", "skip_hidden")
-    settings.setdefault("templates_folder", None)
-    settings.setdefault("template_date_format", "YYYY-MM-DD")
-    settings.setdefault("template_time_format", "HH:mm")
+        LOGGER.warning("Workspace settings file %s is not a JSON object", settings_file)
+        raise ValueError(
+            f"Workspace settings file '{settings_file}' must be a JSON object. "
+            "The file was left unchanged."
+        )
     # Accept earlier settings files without carrying forward unused exclusions.
     for key in (
         "separate_excluded_from_index",
@@ -416,23 +443,38 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
         "not_indexed_folders",
     ):
         settings.pop(key, None)
+
+    defaults = default_workspace_settings()
+    recovered: list[str] = []
+    for key, value in defaults.items():
+        if key not in settings:
+            settings[key] = value
+            recovered.append(key)
+
     appearance = _object_with_string_keys(settings.get("appearance"))
     if appearance is not None:
-        if "font_weights" not in appearance:
-            appearance["font_weights"] = {"ui": 400, "body": 400, "monospace": 400}
-        default_markdown = cast(
-            dict[str, object], default_workspace_appearance()["markdown"]
-        )
-        if "markdown" not in appearance:
-            appearance["markdown"] = dict(default_markdown)
-        else:
-            existing_markdown = _object_with_string_keys(appearance["markdown"])
-            if existing_markdown is not None:
-                existing_markdown.pop("heading_underlines", None)
-                for key, value in default_markdown.items():
-                    existing_markdown.setdefault(key, value)
-                appearance["markdown"] = existing_markdown
+        default_appearance = default_workspace_appearance()
+        for key, value in default_appearance.items():
+            if key not in appearance:
+                appearance[key] = value
+                recovered.append(f"appearance.{key}")
+        default_markdown = cast(dict[str, object], default_appearance["markdown"])
+        existing_markdown = _object_with_string_keys(appearance.get("markdown"))
+        if existing_markdown is not None:
+            existing_markdown.pop("heading_underlines", None)
+            for key, value in default_markdown.items():
+                if key not in existing_markdown:
+                    existing_markdown[key] = value
+                    recovered.append(f"appearance.markdown.{key}")
+            appearance["markdown"] = existing_markdown
         settings["appearance"] = appearance
+
+    if recovered:
+        LOGGER.warning(
+            "Backfilled missing workspace settings fields from defaults for %s: %s",
+            settings_file,
+            ", ".join(recovered),
+        )
     validate_workspace_settings(settings)
     return settings
 

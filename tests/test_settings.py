@@ -16,6 +16,7 @@ from backend.app.settings import (
     ZOOM_DEFAULT,
     ZOOM_MAX,
     ZOOM_MIN,
+    default_settings,
     load_settings,
     save_settings,
     validate_palette_prefixes,
@@ -217,6 +218,68 @@ class SettingsTests(unittest.TestCase):
                 for bad_type in (True, "4", 4.0):
                     with self.assertRaises(TypeError):
                         b.set_tab_size(bad_type)  # type: ignore[arg-type]
+
+    def test_utf8_bom_read_and_bom_free_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            data = default_settings()
+            data["zoom"] = 120
+            path.write_bytes(b"\xef\xbb\xbf" + json.dumps(data).encode("utf-8"))
+            loaded = load_settings(path)
+            self.assertEqual(loaded["zoom"], 120)
+            save_settings(path, loaded)
+            self.assertFalse(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertEqual(load_settings(path), loaded)
+
+    def test_missing_fields_and_partial_editor_backfill_with_warning_without_rewriting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            raw = json.dumps({"language": "tr", "editor": {"autosave": True}})
+            path.write_text(raw, encoding="utf-8")
+            with self.assertLogs("backend.app.settings", level="WARNING") as logs:
+                loaded = load_settings(path)
+            self.assertEqual(loaded["language"], "tr")
+            self.assertEqual(loaded["workspaces"], [])
+            self.assertEqual(
+                loaded["editor"],
+                {"autosave": True, "auto_reload": True, "reload_notice": True},
+            )
+            self.assertTrue(any("workspaces" in msg and "editor.auto_reload" in msg for msg in logs.output))
+            self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_corrupt_invalid_utf8_and_non_object_json_preserve_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            for label, payload in (
+                ("corrupt_json", b"{bad json"),
+                ("invalid_utf8", b"\xff\xfe"),
+                ("non_object", b"[]"),
+            ):
+                with self.subTest(case=label):
+                    path.write_bytes(payload)
+                    with self.assertRaises(ValueError) as ctx:
+                        load_settings(path)
+                    message = str(ctx.exception)
+                    self.assertIn(str(path), message)
+                    self.assertIn("left unchanged", message)
+                    self.assertEqual(path.read_bytes(), payload)
+
+    def test_invalid_and_unknown_fields_still_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            bad_zoom = {**default_settings(), "zoom": 999}
+            raw_bad_zoom = json.dumps(bad_zoom).encode("utf-8")
+            path.write_bytes(raw_bad_zoom)
+            with self.assertRaisesRegex(ValueError, "zoom"):
+                load_settings(path)
+            self.assertEqual(path.read_bytes(), raw_bad_zoom)
+
+            unknown = {**default_settings(), "unexpected_key": True}
+            raw_unknown = json.dumps(unknown).encode("utf-8")
+            path.write_bytes(raw_unknown)
+            with self.assertRaisesRegex(ValueError, "unexpected_key"):
+                load_settings(path)
+            self.assertEqual(path.read_bytes(), raw_unknown)
 
 
 if __name__ == "__main__":

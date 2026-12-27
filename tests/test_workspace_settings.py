@@ -338,3 +338,77 @@ class WorkspaceSettingsTests(unittest.TestCase):
         for bad_patch in invalid_patches:
             with self.assertRaises(ValueError):
                 bridge.set_workspace_appearance(snapshot["workspace_id"], bad_patch)
+
+    def test_utf8_bom_read_and_bom_free_write(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        create_workspace_settings(root)
+        path = root / ".pynepad" / "settings.json"
+        self.assertFalse(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+        data = default_workspace_settings()
+        data["attachment_folder"] = "media"
+        path.write_bytes(b"\xef\xbb\xbf" + json.dumps(data).encode("utf-8"))
+        loaded = load_workspace_settings(root)
+        self.assertEqual(loaded["attachment_folder"], "media")
+
+        save_workspace_settings(root, loaded)
+        self.assertFalse(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(load_workspace_settings(root), loaded)
+
+    def test_missing_top_level_and_appearance_fields_backfill_with_warning(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        path = root / ".pynepad" / "settings.json"
+        path.parent.mkdir(parents=True)
+        raw = json.dumps({"attachment_folder": "media", "appearance": {"theme": "custom"}})
+        path.write_text(raw, encoding="utf-8")
+
+        with self.assertLogs("backend.app.workspace", level="WARNING") as logs:
+            loaded = load_workspace_settings(root)
+
+        self.assertEqual(loaded["attachment_folder"], "media")
+        self.assertEqual(loaded["default_note_mode"], "live")
+        appearance = loaded["appearance"]
+        assert isinstance(appearance, dict)
+        self.assertEqual(appearance["theme"], "custom")
+        self.assertEqual(appearance["surface_mode"], "seamless")
+        self.assertEqual(appearance["font_weights"], {"ui": 400, "body": 400, "monospace": 400})
+        self.assertTrue(any("default_note_mode" in msg and "appearance.surface_mode" in msg for msg in logs.output))
+        self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_corrupt_invalid_utf8_and_non_object_json_preserve_file(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        path = root / ".pynepad" / "settings.json"
+        path.parent.mkdir(parents=True)
+        for label, payload in (
+            ("corrupt_json", b"{bad json"),
+            ("invalid_utf8", b"\xff\xfe"),
+            ("non_object", b"[]"),
+        ):
+            with self.subTest(case=label):
+                path.write_bytes(payload)
+                with self.assertRaises(ValueError) as ctx:
+                    load_workspace_settings(root)
+                message = str(ctx.exception)
+                self.assertIn(str(path.resolve()), message)
+                self.assertIn("left unchanged", message)
+                self.assertEqual(path.read_bytes(), payload)
+
+    def test_invalid_field_values_still_rejected(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        path = root / ".pynepad" / "settings.json"
+        path.parent.mkdir(parents=True)
+        for label, data, pattern in (
+            ("bad_mode", {**default_workspace_settings(), "default_note_mode": "invalid"}, "default_note_mode"),
+            ("null_appearance", {**default_workspace_settings(), "appearance": None}, "appearance"),
+            ("unknown_top", {**default_workspace_settings(), "extra_top": 1}, "extra_top"),
+        ):
+            with self.subTest(case=label):
+                raw = json.dumps(data).encode("utf-8")
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, pattern):
+                    load_workspace_settings(root)
+                self.assertEqual(path.read_bytes(), raw)

@@ -1,12 +1,14 @@
 """Manage application settings and the persistent list of workspace paths."""
 
 import json
+import logging
 import os
 import re
 import tempfile
 import unicodedata
 from pathlib import Path
 
+LOGGER = logging.getLogger(__name__)
 SETTINGS_PATH: Path = Path.home() / "pynepad" / "settings.json"
 ZOOM_MIN = 80
 ZOOM_MAX = 200
@@ -184,8 +186,16 @@ def default_editor_settings() -> dict[str, bool]:
 
 def validate_settings(settings: dict[str, object]) -> None:
     """Check application settings before reading or writing them."""
-    if settings.keys() != default_settings().keys():
-        raise ValueError("Settings must contain language and workspaces")
+    expected_keys = default_settings().keys()
+    if settings.keys() != expected_keys:
+        missing = sorted(expected_keys - settings.keys())
+        unknown = sorted(settings.keys() - expected_keys)
+        details: list[str] = []
+        if missing:
+            details.append(f"missing: {', '.join(missing)}")
+        if unknown:
+            details.append(f"unknown: {', '.join(unknown)}")
+        raise ValueError(f"Settings contain missing or unknown fields ({'; '.join(details)})")
 
     if not isinstance(settings["language"], str):
         raise ValueError("language must be a string")
@@ -285,33 +295,48 @@ def save_settings(path: Path, settings: dict[str, object]) -> None:
 def load_settings(path: Path) -> dict[str, object]:
     """Load application settings, or return defaults if the file is absent."""
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return default_settings()
+    except UnicodeDecodeError as error:
+        LOGGER.warning("Failed to decode settings file %s: %s", path, error)
+        raise ValueError(
+            f"Could not read settings file '{path}': invalid UTF-8 ({error}). "
+            "The file was left unchanged."
+        ) from error
 
-    data: object = json.loads(content)
+    try:
+        data: object = json.loads(content)
+    except json.JSONDecodeError as error:
+        LOGGER.warning("Failed to parse settings file %s: %s", path, error)
+        raise ValueError(
+            f"Could not parse settings file '{path}': {error}. "
+            "The file was left unchanged."
+        ) from error
     if not isinstance(data, dict):
-        raise ValueError("Settings must be a JSON object")
-    # Existing settings predate the editor field; keep all other fields intact.
-    if "editor" not in data:
-        data["editor"] = default_editor_settings()
-    if "blocked_extensions" not in data:
-        data["blocked_extensions"] = list(DEFAULT_BLOCKED_EXTENSIONS)
-    if "debug" not in data:
-        data["debug"] = False
-    if "shortcuts" not in data:
-        data["shortcuts"] = {}
-    if "palette_prefixes" not in data:
-        data["palette_prefixes"] = {}
-    if "zoom" not in data:
-        data["zoom"] = ZOOM_DEFAULT
-    data.setdefault("interface_font", default_interface_font())
-    if "tab_size" not in data:
-        data["tab_size"] = TAB_SIZE_DEFAULT
-    if "selection_toolbar" not in data:
-        data["selection_toolbar"] = {"mode": "off", "delay": 500}
-    if "highlight_colors" not in data:
-        data["highlight_colors"] = [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS]
+        LOGGER.warning("Settings file %s is not a JSON object", path)
+        raise ValueError(
+            f"Settings file '{path}' must be a JSON object. The file was left unchanged."
+        )
+
+    defaults = default_settings()
+    recovered: list[str] = []
+    for key, value in defaults.items():
+        if key not in data:
+            data[key] = value
+            recovered.append(key)
+    editor = data.get("editor")
+    if isinstance(editor, dict):
+        for key, value in default_editor_settings().items():
+            if key not in editor:
+                editor[key] = value
+                recovered.append(f"editor.{key}")
+    if recovered:
+        LOGGER.warning(
+            "Backfilled missing settings fields from defaults for %s: %s",
+            path,
+            ", ".join(recovered),
+        )
     validate_settings(data)
     data["highlight_colors"] = validate_highlight_colors(data["highlight_colors"])
     return data

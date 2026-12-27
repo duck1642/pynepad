@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -15,13 +16,16 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import BinaryIO, Literal, TypedDict
 
+from pathspec.gitignore import GitIgnoreSpec
+from pathspec.patterns.gitignore import GitIgnorePatternError
+
 from backend.modules.notes import (
     TEXT_FILE_MAX_BYTES,
     UTF16_UTF32_BOMS,
     workspace_file_path,
 )
-from backend.services.file_kinds import is_editor_text_file
-from backend.services.workspace_ignore import WorkspaceIgnore
+from backend.services.file_kinds import EXTERNAL_EXTENSIONS, is_editor_text_file
+from backend.services.workspace_ignore import IGNORE_FILENAME, WorkspaceIgnore
 
 CaseMode = Literal["ignore_case", "match_case"]
 MAX_RESULTS = 500
@@ -40,6 +44,37 @@ _RG_ARGUMENTS = (
     "--text",
     f"--max-columns={RG_MAX_COLUMNS}",
     "--max-columns-preview",
+)
+_RG_DIR_ARGUMENTS = (
+    "--no-config",
+    "--no-ignore",
+    "--hidden",
+    "--no-follow",
+    "--vimgrep",
+    "--no-heading",
+    "--null",
+    "--color=never",
+    f"--max-columns={RG_MAX_COLUMNS}",
+    "--max-columns-preview",
+)
+_RG_OS_ERROR_RE = re.compile(r"^rg: .*\(os error \d+\)$")
+_SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9._+-]+$")
+_GLOB_META = frozenset("*?[]{}")
+_MAX_FAST_STDERR_BYTES = 1024 * 1024
+
+
+def _ci_glob(text: str) -> str:
+    """Build a case-insensitive rg glob literal from an ASCII filename/ext."""
+    return "".join(f"[{ch.lower()}{ch.upper()}]" if ch.isalpha() else ch for ch in text)
+
+
+_MD_TYPE_ARG = f"*{_ci_glob('.md')}"
+_MD_EXT_TYPE_ARG = f"?*{_ci_glob('.md')}"
+_IGNORE_FILENAME_GLOB = _ci_glob(IGNORE_FILENAME)
+_EXTERNAL_TYPE_ARGS: tuple[str, ...] = tuple(
+    arg
+    for ext in sorted(EXTERNAL_EXTENSIONS)
+    for arg in ("--type-add", f"e:?*{_ci_glob(ext)}")
 )
 
 
@@ -279,152 +314,47 @@ def search_content(
         and not response["cancelled"]
         and response["error"] is None
     ):
-        batch: list[str] = []
-        batch_length = _rg_command_length(rg, query, case_mode, path_count=0, regex=regex)
-        for dir_rel, _dir_path, _visible_dirs, visible_files in (
-            workspace_ignore.walk_visible(
-                root,
-                on_error=on_walk_error,
-                cancelled=cancel_event.is_set,
-                expected_revision=ignore_revision,
-                scandir=os.scandir,
+        internal_prefixes = getattr(workspace_ignore, "_internal_prefixes", ())
+        if () in internal_prefixes:
+            fast_outcome: tuple[bool, bool, str | None, str | None] | None = (
+                False,
+                False,
+                None,
+                None,
             )
-        ):
-            if cancel_event.is_set():
-                response["cancelled"] = True
-                break
-            if workspace_ignore.revision != ignore_revision:
-                response["error"] = _VISIBILITY_CHANGED
-                break
-            prefix = f"{dir_rel}/" if dir_rel else ""
-            for entry in visible_files:
-                if cancel_event.is_set():
-                    response["cancelled"] = True
-                    break
-                if workspace_ignore.revision != ignore_revision:
-                    response["error"] = _VISIBILITY_CHANGED
-                    break
-                name = entry.name
-                relative = f"{prefix}{name}"
-                key = _path_key(relative)
-                if key in superseded:
-                    continue
-                if not is_editor_text_file(name):
-                    continue
-                if not _matches_filters(relative, path_needle, extension_filter):
-                    continue
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except OSError as error:
-                    on_walk_error(error)
-                    continue
-                # A single no-follow stat supplies type, junction tag and size.
-                # Keep cloud-backed regular files with unrelated reparse tags.
-                if not _is_regular_non_junction(info):
-                    continue
-                if (
-                    not name.lower().endswith(".md")
-                    and info.st_size > TEXT_FILE_MAX_BYTES
-                ):
-                    continue
-
-                argument_length = _argument_length(relative)
-                if batch and batch_length + argument_length > MAX_WINDOWS_COMMAND_CHARS:
-                    truncated, was_cancelled, error = _run_rg(
-                        rg,
-                        query,
-                        case_mode,
-                        state,
-                        paths=batch,
-                        input_content=None,
-                        input_file=None,
-                        snapshot_path=None,
-                        cancelled=cancel_event,
-                        regex=regex,
-                    )
-                    batch = []
-                    batch_length = _rg_command_length(
-                        rg, query, case_mode, path_count=0, regex=regex
-                    )
-                    if truncated:
-                        response["truncated"] = True
-                        break
-                    if error is not None:
-                        response["error"] = error
-                        break
-                    if was_cancelled:
-                        response["cancelled"] = True
-                        break
-                if batch_length + argument_length > MAX_WINDOWS_COMMAND_CHARS:
-                    try:
-                        long_path = workspace_file_path(root, relative)
-                        with long_path.open("rb") as source:
-                            truncated, was_cancelled, error = _run_rg(
-                                rg,
-                                query,
-                                case_mode,
-                                state,
-                                paths=None,
-                                input_content=None,
-                                input_file=source,
-                                snapshot_path=relative,
-                                cancelled=cancel_event,
-                                regex=regex,
-                            )
-                    except (OSError, ValueError) as error:
-                        on_walk_error(error)
-                        continue
-                    if truncated:
-                        response["truncated"] = True
-                        break
-                    if error is not None:
-                        response["error"] = error
-                        break
-                    if was_cancelled:
-                        response["cancelled"] = True
-                        break
-                    continue
-                batch.append(relative)
-                batch_length += argument_length
-
-            if (
-                response["cancelled"]
-                or response["truncated"]
-                or response["error"] is not None
-            ):
-                break
-
-        if (
-            not response["cancelled"]
-            and not response["truncated"]
-            and response["error"] is None
-        ):
-            if cancel_event.is_set():
-                response["cancelled"] = True
-            elif workspace_ignore.revision != ignore_revision:
-                response["error"] = _VISIBILITY_CHANGED
-
-        if (
-            batch
-            and not response["cancelled"]
-            and not response["truncated"]
-            and response["error"] is None
-        ):
-            truncated, was_cancelled, error = _run_rg(
+        else:
+            fast_outcome = _try_fast_disk_search(
                 rg,
                 query,
                 case_mode,
                 state,
-                paths=batch,
-                input_content=None,
-                input_file=None,
-                snapshot_path=None,
+                superseded=superseded,
+                path_needle=path_needle,
+                extension_filter=extension_filter,
                 cancelled=cancel_event,
                 regex=regex,
             )
+        if fast_outcome is not None:
+            truncated, was_cancelled, error, io_error = fast_outcome
             response["truncated"] = truncated
             response["cancelled"] = was_cancelled
             response["error"] = error
+            if io_error is not None and not walk_error:
+                walk_error.append(io_error)
+        else:
+            _search_disk_walked(
+                rg,
+                query,
+                case_mode,
+                state,
+                superseded=superseded,
+                path_needle=path_needle,
+                extension_filter=extension_filter,
+                cancelled=cancel_event,
+                regex=regex,
+                response=response,
+                on_walk_error=on_walk_error,
+            )
 
     response["results"] = state.results
     if response["error"] is None and walk_error:
@@ -434,6 +364,744 @@ def search_content(
         response["truncated"] = False
         response["error"] = _VISIBILITY_CHANGED
     return response
+
+
+def _search_disk_walked(
+    rg: str,
+    query: str,
+    case_mode: CaseMode,
+    state: _SearchState,
+    *,
+    superseded: set[str],
+    path_needle: str | None,
+    extension_filter: frozenset[str] | None,
+    cancelled: threading.Event,
+    regex: bool,
+    response: SearchResponse,
+    on_walk_error: Callable[[OSError | ValueError], None],
+) -> None:
+    """Fallback path: walk visible files via WorkspaceIgnore and batch to rg."""
+    root = state.root
+    workspace_ignore = state.ignore
+    ignore_revision = state.ignore_revision
+    batch: list[str] = []
+    batch_length = _rg_command_length(rg, query, case_mode, path_count=0, regex=regex)
+    for dir_rel, _dir_path, _visible_dirs, visible_files in (
+        workspace_ignore.walk_visible(
+            root,
+            on_error=on_walk_error,
+            cancelled=cancelled.is_set,
+            expected_revision=ignore_revision,
+            scandir=os.scandir,
+        )
+    ):
+        if cancelled.is_set():
+            response["cancelled"] = True
+            break
+        if workspace_ignore.revision != ignore_revision:
+            response["error"] = _VISIBILITY_CHANGED
+            break
+        prefix = f"{dir_rel}/" if dir_rel else ""
+        for entry in visible_files:
+            if cancelled.is_set():
+                response["cancelled"] = True
+                break
+            if workspace_ignore.revision != ignore_revision:
+                response["error"] = _VISIBILITY_CHANGED
+                break
+            name = entry.name
+            relative = f"{prefix}{name}"
+            key = _path_key(relative)
+            if key in superseded:
+                continue
+            if not is_editor_text_file(name):
+                continue
+            if not _matches_filters(relative, path_needle, extension_filter):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError as error:
+                on_walk_error(error)
+                continue
+            # A single no-follow stat supplies type, junction tag and size.
+            # Keep cloud-backed regular files with unrelated reparse tags.
+            if not _is_regular_non_junction(info):
+                continue
+            if (
+                not name.lower().endswith(".md")
+                and info.st_size > TEXT_FILE_MAX_BYTES
+            ):
+                continue
+
+            argument_length = _argument_length(relative)
+            if batch and batch_length + argument_length > MAX_WINDOWS_COMMAND_CHARS:
+                truncated, was_cancelled, error = _run_rg(
+                    rg,
+                    query,
+                    case_mode,
+                    state,
+                    paths=batch,
+                    input_content=None,
+                    input_file=None,
+                    snapshot_path=None,
+                    cancelled=cancelled,
+                    regex=regex,
+                )
+                batch = []
+                batch_length = _rg_command_length(
+                    rg, query, case_mode, path_count=0, regex=regex
+                )
+                if truncated:
+                    response["truncated"] = True
+                    break
+                if error is not None:
+                    response["error"] = error
+                    break
+                if was_cancelled:
+                    response["cancelled"] = True
+                    break
+            if batch_length + argument_length > MAX_WINDOWS_COMMAND_CHARS:
+                try:
+                    long_path = workspace_file_path(root, relative)
+                    with long_path.open("rb") as source:
+                        truncated, was_cancelled, error = _run_rg(
+                            rg,
+                            query,
+                            case_mode,
+                            state,
+                            paths=None,
+                            input_content=None,
+                            input_file=source,
+                            snapshot_path=relative,
+                            cancelled=cancelled,
+                            regex=regex,
+                        )
+                except (OSError, ValueError) as error:
+                    on_walk_error(error)
+                    continue
+                if truncated:
+                    response["truncated"] = True
+                    break
+                if error is not None:
+                    response["error"] = error
+                    break
+                if was_cancelled:
+                    response["cancelled"] = True
+                    break
+                continue
+            batch.append(relative)
+            batch_length += argument_length
+
+        if (
+            response["cancelled"]
+            or response["truncated"]
+            or response["error"] is not None
+        ):
+            break
+
+    if (
+        not response["cancelled"]
+        and not response["truncated"]
+        and response["error"] is None
+    ):
+        if cancelled.is_set():
+            response["cancelled"] = True
+        elif workspace_ignore.revision != ignore_revision:
+            response["error"] = _VISIBILITY_CHANGED
+
+    if (
+        batch
+        and not response["cancelled"]
+        and not response["truncated"]
+        and response["error"] is None
+    ):
+        truncated, was_cancelled, error = _run_rg(
+            rg,
+            query,
+            case_mode,
+            state,
+            paths=batch,
+            input_content=None,
+            input_file=None,
+            snapshot_path=None,
+            cancelled=cancelled,
+            regex=regex,
+        )
+        response["truncated"] = truncated
+        response["cancelled"] = was_cancelled
+        response["error"] = error
+
+
+def _sanitize_root_ignore_rules(
+    workspace_ignore: WorkspaceIgnore,
+) -> tuple[bool, str] | None:
+    """Return ``(has_rules, sanitized_text)`` or None when fallback is required."""
+    if workspace_ignore.has_nested_ignore_files():
+        return None
+    raw_text = workspace_ignore.root_rules_text()
+    if raw_text is None:
+        return False, ""
+    if raw_text.startswith("\ufeff"):
+        raw_text = raw_text[1:]
+    valid_lines: list[str] = []
+    for line in raw_text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        # rg's globset expands {a,b}, whereas Git/pathspec treats braces literally.
+        if "{" in line or "}" in line:
+            return None
+        try:
+            GitIgnoreSpec.from_lines((line,))
+        except (GitIgnorePatternError, re.PatternError):
+            continue
+        valid_lines.append(line)
+    if not valid_lines:
+        return False, ""
+    # walk_visible still loads nested .pynepadignore even if root rules ignore that name.
+    if GitIgnoreSpec.from_lines(valid_lines).check_file("a/.pynepadignore").include is True:
+        return None
+    if any(
+        not line.startswith("!") and line.endswith(("/*", "/**", "/.*"))
+        for line in valid_lines
+    ):
+        return None
+    return True, "\n".join(valid_lines) + "\n"
+
+
+def _build_internal_globs(workspace_ignore: WorkspaceIgnore) -> list[str] | None:
+    """Build negative rg globs for .git, .pynepad, and internal directories."""
+    globs = [
+        "--iglob",
+        "!.git/**",
+        "--iglob",
+        "!.pynepad/**",
+        "--iglob",
+        "!**/.git/**",
+        "--iglob",
+        "!**/.pynepad/**",
+    ]
+    prefixes = getattr(workspace_ignore, "_internal_prefixes", ())
+    flag = "--iglob" if sys.platform == "win32" else "--glob"
+    for prefix in prefixes:
+        if not prefix:
+            continue
+        joined = "/".join(prefix)
+        if "\x00" in joined or any(ch in _GLOB_META for ch in joined):
+            return None
+        globs.extend((flag, f"!{joined}/**"))
+    if _command_units(subprocess.list2cmdline(globs)) > MAX_WINDOWS_COMMAND_CHARS // 4:
+        return None
+    return globs
+
+
+def _build_fast_passes(
+    extension_filter: frozenset[str] | None,
+) -> list[list[str]] | None:
+    """Build per-pass rg type/size args (.md first, then non-.md), or None to fall back."""
+    if extension_filter is None:
+        md_pass = ["--type-add", f"m:{_MD_TYPE_ARG}", "-t", "m", "--text"]
+        non_md_pass = [
+            *_EXTERNAL_TYPE_ARGS,
+            "--type-add",
+            f"m:{_MD_TYPE_ARG}",
+            "-T",
+            "e",
+            "-T",
+            "m",
+            f"--max-filesize={TEXT_FILE_MAX_BYTES}",
+        ]
+        return [md_pass, non_md_pass]
+
+    for ext in extension_filter:
+        if not _SAFE_EXT_RE.match(ext):
+            return None
+    passes: list[list[str]] = []
+    if ".md" in extension_filter:
+        # ?*.md matches Path.suffix == ".md" (excludes bare dotfile named ".md").
+        passes.append(["--type-add", f"m:{_MD_EXT_TYPE_ARG}", "-t", "m", "--text"])
+    non_md_exts = sorted(
+        ext
+        for ext in extension_filter
+        if ext != ".md" and ext not in EXTERNAL_EXTENSIONS
+    )
+    if non_md_exts:
+        args: list[str] = []
+        for ext in non_md_exts:
+            args.extend(("--type-add", f"i:?*{_ci_glob(ext)}"))
+        args.extend(("-t", "i", f"--max-filesize={TEXT_FILE_MAX_BYTES}"))
+        passes.append(args)
+    for pass_args in passes:
+        if (
+            _command_units(subprocess.list2cmdline(pass_args))
+            > MAX_WINDOWS_COMMAND_CHARS // 2
+        ):
+            return None
+    return passes
+
+
+def _normalize_rg_path(raw_path: str) -> str:
+    normalized = raw_path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _classify_rg_stderr(
+    stderr_file: BinaryIO,
+    return_code: int | None,
+) -> tuple[str | None, str | None]:
+    """Return ``(fatal_error, first_io_error)`` from a completed rg process."""
+    stderr_file.seek(0)
+    raw = stderr_file.read(_MAX_FAST_STDERR_BYTES)
+    if return_code in (0, 1):
+        return None, None
+    text = raw.decode("utf-8", errors="replace")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines and all(_RG_OS_ERROR_RE.match(line) for line in lines):
+        return None, lines[0][:4096]
+    message = (
+        "\n".join(lines)[:4096] if lines else f"Ripgrep exited with status {return_code}"
+    )
+    return message, None
+
+
+def _read_null_paths(
+    stream: BinaryIO,
+    paths: Queue[bytes | None],
+    stopped: threading.Event,
+) -> None:
+    """Split NUL-delimited ``rg --files --null`` output."""
+    current = bytearray()
+
+    def enqueue(item: bytes | None) -> bool:
+        while not stopped.is_set():
+            try:
+                paths.put(item, timeout=0.05)
+                return True
+            except Full:
+                continue
+        return False
+
+    while not stopped.is_set():
+        chunk = stream.read(8192)
+        if not chunk:
+            break
+        cursor = 0
+        while cursor < len(chunk) and not stopped.is_set():
+            index = chunk.find(b"\x00", cursor)
+            if index < 0:
+                current.extend(chunk[cursor:])
+                break
+            current.extend(chunk[cursor:index])
+            cursor = index + 1
+            if current and not enqueue(bytes(current)):
+                return
+            current.clear()
+    if not stopped.is_set():
+        if current:
+            enqueue(bytes(current))
+        enqueue(None)
+
+
+def _has_visible_nested_ignore(
+    executable: str,
+    state: _SearchState,
+    ignore_file_arg: list[str],
+    internal_globs: list[str],
+    cancelled: threading.Event,
+) -> tuple[bool | None, str | None, bool, str | None]:
+    """Detect visible nested .pynepadignore files using rg.
+
+    Returns ``(has_nested, fatal_error, was_cancelled, first_io_error)``.
+    ``has_nested is None`` indicates cancellation or revision change.
+    """
+    command = [
+        executable,
+        "--no-config",
+        "--no-ignore",
+        "--hidden",
+        "--no-follow",
+        *ignore_file_arg,
+        *internal_globs,
+        "--type-add",
+        f"g:{_IGNORE_FILENAME_GLOB}",
+        "-t",
+        "g",
+        "--files",
+        "--null",
+        "--color=never",
+        "--",
+        ".",
+    ]
+    if _command_units(subprocess.list2cmdline(command)) >= MAX_WINDOWS_COMMAND_CHARS:
+        return True, None, False, None
+
+    paths: Queue[bytes | None] = Queue(maxsize=32)
+    stop_reader = threading.Event()
+    stderr_file = tempfile.TemporaryFile()
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=state.root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            bufsize=0,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except OSError:
+        stderr_file.close()
+        return True, None, False, None
+    if process.stdout is None:
+        stderr_file.close()
+        process.kill()
+        process.wait()
+        return True, None, False, None
+
+    reader = threading.Thread(
+        target=_read_null_paths,
+        args=(process.stdout, paths, stop_reader),
+        name="workspace-content-search-ignore-scan",
+        daemon=True,
+    )
+    reader.start()
+
+    found_nested = False
+    was_cancelled = False
+    rev_error: str | None = None
+    ignore_casefold = IGNORE_FILENAME.casefold()
+    try:
+        while True:
+            if cancelled.is_set():
+                was_cancelled = True
+                break
+            if state.ignore.revision != state.ignore_revision:
+                was_cancelled = True
+                rev_error = _VISIBILITY_CHANGED
+                break
+            try:
+                raw = paths.get(timeout=0.05)
+            except Empty:
+                if process.poll() is not None and not reader.is_alive():
+                    break
+                continue
+            if raw is None:
+                break
+            try:
+                normalized = _normalize_rg_path(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                return True, None, False, None
+            if not normalized or normalized.casefold() == ignore_casefold:
+                continue
+            found_nested = True
+            break
+    finally:
+        if was_cancelled or found_nested:
+            _terminate(process)
+        elif process.poll() is None:
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                _terminate(process)
+        stop_reader.set()
+        if process.poll() is None:
+            _terminate(process)
+        reader.join(timeout=1)
+        if process.stdout is not None:
+            process.stdout.close()
+        return_code = process.poll()
+        fatal_error, io_error = (
+            (None, None)
+            if was_cancelled or found_nested
+            else _classify_rg_stderr(stderr_file, return_code)
+        )
+        stderr_file.close()
+
+    if was_cancelled:
+        return None, rev_error, True, None
+    if found_nested or fatal_error is not None:
+        return True, None, False, None
+    return False, None, False, io_error
+
+
+def _run_rg_directory(
+    executable: str,
+    query: str,
+    case_mode: CaseMode,
+    state: _SearchState,
+    *,
+    ignore_file_arg: list[str],
+    internal_globs: list[str],
+    pass_args: list[str],
+    superseded: set[str],
+    path_needle: str | None,
+    extension_filter: frozenset[str] | None,
+    cancelled: threading.Event | _CombinedEvent,
+    regex: bool,
+) -> tuple[bool, bool, str | None, str | None]:
+    """Run one directory-level rg pass and stream validated hits to state."""
+    command = [
+        executable,
+        *_RG_DIR_ARGUMENTS,
+        *ignore_file_arg,
+        *internal_globs,
+        *pass_args,
+    ]
+    if not regex:
+        command.append("--fixed-strings")
+    if case_mode == "ignore_case":
+        command.append("--ignore-case")
+    command.extend(("--regexp", query, "--", "."))
+
+    records: Queue[_RgRecord] = Queue(maxsize=32)
+    stop_reader = threading.Event()
+    stderr_file = tempfile.TemporaryFile()
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=state.root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            bufsize=0,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except OSError as error:
+        stderr_file.close()
+        return False, False, f"Could not start ripgrep: {error}", None
+    if process.stdout is None:
+        stderr_file.close()
+        process.kill()
+        process.wait()
+        return False, False, "Ripgrep did not provide search output", None
+
+    reader = threading.Thread(
+        target=_read_rg_records,
+        args=(process.stdout, records, stop_reader),
+        name="workspace-content-search-dir-output",
+        daemon=True,
+    )
+    reader.start()
+
+    truncated = False
+    was_cancelled = False
+    error_message: str | None = None
+    io_error: str | None = None
+    try:
+        while True:
+            if cancelled.is_set():
+                was_cancelled = True
+                break
+            if state.ignore.revision != state.ignore_revision:
+                was_cancelled = True
+                error_message = _VISIBILITY_CHANGED
+                break
+            try:
+                record = records.get(timeout=0.05)
+            except Empty:
+                if process.poll() is not None and not reader.is_alive():
+                    break
+                continue
+            if record is None:
+                break
+            output_path, match_record = record
+            parsed = _parse_rg_record(match_record)
+            if parsed is None:
+                continue
+            line_number, byte_column = parsed
+            try:
+                relative = _normalize_rg_path(output_path.decode("utf-8"))
+            except UnicodeDecodeError:
+                continue
+            if not relative:
+                continue
+            if _path_key(relative) in superseded:
+                continue
+            if not is_editor_text_file(relative):
+                continue
+            if not _matches_filters(relative, path_needle, extension_filter):
+                continue
+            if state.add_match(relative, line_number, byte_column):
+                truncated = True
+                break
+    finally:
+        if was_cancelled or truncated:
+            _terminate(process)
+        elif process.poll() is None:
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                _terminate(process)
+        stop_reader.set()
+        if process.poll() is None:
+            _terminate(process)
+        reader.join(timeout=1)
+        if process.stdout is not None:
+            process.stdout.close()
+        return_code = process.poll()
+        fatal_error, non_fatal_io = (
+            (None, None)
+            if was_cancelled or truncated
+            else _classify_rg_stderr(stderr_file, return_code)
+        )
+        stderr_file.close()
+
+    if error_message is None and fatal_error is not None:
+        error_message = fatal_error
+    io_error = non_fatal_io
+    return truncated, was_cancelled, error_message, io_error
+
+
+class _CombinedEvent:
+    """Expose ``is_set()`` across a caller cancel event and an internal abort flag."""
+
+    def __init__(self, primary: threading.Event, secondary: threading.Event) -> None:
+        self._primary = primary
+        self._secondary = secondary
+
+    def is_set(self) -> bool:
+        return self._primary.is_set() or self._secondary.is_set()
+
+
+def _try_fast_disk_search(
+    executable: str,
+    query: str,
+    case_mode: CaseMode,
+    state: _SearchState,
+    *,
+    superseded: set[str],
+    path_needle: str | None,
+    extension_filter: frozenset[str] | None,
+    cancelled: threading.Event,
+    regex: bool,
+) -> tuple[bool, bool, str | None, str | None] | None:
+    """Attempt directory-level ``rg --ignore-file`` search.
+
+    Overlaps the nested ``.pynepadignore`` check with the first ``rg`` pass
+    using an isolated child state; if a nested ignore file is found, the first
+    pass is aborted, its speculative hits are discarded, and ``None`` is
+    returned to fall back to ``walk_visible``.
+    """
+    sanitized = _sanitize_root_ignore_rules(state.ignore)
+    if sanitized is None:
+        return None
+    has_rules, rules_text = sanitized
+    internal_globs = _build_internal_globs(state.ignore)
+    if internal_globs is None:
+        return None
+    passes = _build_fast_passes(extension_filter)
+    if passes is None:
+        return None
+    if not passes:
+        return False, False, None, None
+
+    with tempfile.TemporaryDirectory(prefix="pynepad-rg-") as temp_dir:
+        ignore_file_arg: list[str] = []
+        if has_rules:
+            ignore_path = Path(temp_dir) / "ignore"
+            ignore_path.write_text(rules_text, encoding="utf-8", newline="\n")
+            ignore_file_arg = [f"--ignore-file={ignore_path}"]
+
+        for pass_args in passes:
+            probe = [
+                executable,
+                *_RG_DIR_ARGUMENTS,
+                *ignore_file_arg,
+                *internal_globs,
+                *pass_args,
+            ]
+            if not regex:
+                probe.append("--fixed-strings")
+            if case_mode == "ignore_case":
+                probe.append("--ignore-case")
+            probe.extend(("--regexp", query, "--", "."))
+            if (
+                _command_units(subprocess.list2cmdline(probe))
+                >= MAX_WINDOWS_COMMAND_CHARS
+            ):
+                return None
+
+        nested_abort = threading.Event()
+        nested_result: list[tuple[bool | None, str | None, bool, str | None]] = []
+
+        def run_nested_scan() -> None:
+            outcome = _has_visible_nested_ignore(
+                executable,
+                state,
+                ignore_file_arg,
+                internal_globs,
+                cancelled,
+            )
+            nested_result.append(outcome)
+            if outcome[0] is not False:
+                nested_abort.set()
+
+        nested_thread = threading.Thread(
+            target=run_nested_scan,
+            name="workspace-content-search-nested-check",
+            daemon=True,
+        )
+        nested_thread.start()
+
+        remaining_limit = state.limit - len(state.results)
+        speculative = _SearchState(
+            state.root, state.ignore, state.ignore_revision, remaining_limit
+        )
+        first_cancel = _CombinedEvent(cancelled, nested_abort)
+        try:
+            truncated, was_cancelled, fatal_error, pass_io_error = _run_rg_directory(
+                executable,
+                query,
+                case_mode,
+                speculative,
+                ignore_file_arg=ignore_file_arg,
+                internal_globs=internal_globs,
+                pass_args=passes[0],
+                superseded=superseded,
+                path_needle=path_needle,
+                extension_filter=extension_filter,
+                cancelled=first_cancel,
+                regex=regex,
+            )
+        finally:
+            nested_thread.join()
+
+        has_nested, rev_error, scan_cancelled, scan_io_error = nested_result[0]
+        if scan_cancelled or (cancelled.is_set() and was_cancelled):
+            return False, True, rev_error or fatal_error, None
+        if has_nested is not False:
+            return None
+
+        state.results.extend(speculative.results)
+        state.seen.update(speculative.seen)
+        state.cached_path = speculative.cached_path
+        state.cached_lines = speculative.cached_lines
+
+        first_io_error = scan_io_error or pass_io_error
+        if truncated or was_cancelled or fatal_error is not None:
+            return truncated, was_cancelled, fatal_error, first_io_error
+
+        for pass_args in passes[1:]:
+            truncated, was_cancelled, fatal_error, io_error = _run_rg_directory(
+                executable,
+                query,
+                case_mode,
+                state,
+                ignore_file_arg=ignore_file_arg,
+                internal_globs=internal_globs,
+                pass_args=pass_args,
+                superseded=superseded,
+                path_needle=path_needle,
+                extension_filter=extension_filter,
+                cancelled=cancelled,
+                regex=regex,
+            )
+            if first_io_error is None and io_error is not None:
+                first_io_error = io_error
+            if truncated or was_cancelled or fatal_error is not None:
+                return truncated, was_cancelled, fatal_error, first_io_error
+
+    return False, False, None, first_io_error
 
 
 def _find_ripgrep() -> str:

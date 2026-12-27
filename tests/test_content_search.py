@@ -228,6 +228,10 @@ class ContentSearchTests(unittest.TestCase):
 
         with (
             patch("backend.services.content_search._find_ripgrep", return_value="rg"),
+            patch(
+                "backend.services.content_search._try_fast_disk_search",
+                return_value=None,
+            ),
             patch("backend.services.content_search.os.scandir", fake_scandir),
             patch(
                 "backend.services.content_search._run_rg",
@@ -296,6 +300,240 @@ class ContentSearchTests(unittest.TestCase):
             with self.subTest(sample=sample):
                 expected = _command_units(subprocess.list2cmdline([sample])) + 1
                 self.assertEqual(_argument_length(sample), expected)
+
+    def test_fast_path_root_ignore_dotfiles_internal_and_external_types(self) -> None:
+        (self.root / ".pynepadignore").write_text("private/\n*.secret\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text("keep.md\n", encoding="utf-8")
+        (self.root / "keep.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "note.secret").write_text("needle\n", encoding="utf-8")
+        (self.root / "private").mkdir()
+        (self.root / "private" / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "config").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / ".pynepad").mkdir(parents=True)
+        (self.root / "sub" / ".pynepad" / "state.md").write_text("needle\n", encoding="utf-8")
+        internal = self.root / "internal_data"
+        internal.mkdir()
+        (internal / "secret.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "photo.PNG").write_text("needle\n", encoding="utf-8")
+        (self.root / ".png").write_text("needle\n", encoding="utf-8")
+        (self.root / "dir.png").mkdir()
+        (self.root / "dir.png" / "inside.txt").write_text("needle\n", encoding="utf-8")
+        # Include searchable marker in .pynepadignore and .gitignore.
+        (self.root / ".pynepadignore").write_text(
+            "private/\n*.secret\n# needle\n", encoding="utf-8"
+        )
+        (self.root / ".gitignore").write_text("keep.md\n# needle\n", encoding="utf-8")
+
+        ignore = WorkspaceIgnore(self.root, internal_directories=(internal,))
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast path"),
+        ):
+            response = self.search("needle", ignore=ignore)
+
+        self.assertIsNone(response["error"])
+        paths = {hit["path"] for hit in response["results"]}
+        self.assertEqual(
+            paths,
+            {".pynepadignore", ".gitignore", "keep.md", ".png", "dir.png/inside.txt"},
+        )
+
+    def test_fast_path_cold_nested_ignore_falls_back_with_exact_parity(self) -> None:
+        (self.root / ".pynepadignore").write_text("ignored_root/\n", encoding="utf-8")
+        (self.root / "ignored_root").mkdir()
+        (self.root / "ignored_root" / ".pynepadignore").write_text(
+            "!unignored.md\n", encoding="utf-8"
+        )
+        (self.root / "ignored_root" / "unignored.md").write_text(
+            "needle\n", encoding="utf-8"
+        )
+        (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / "ok.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / "secret.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / ".pynepadignore").write_text(
+            "secret.md\n", encoding="utf-8"
+        )
+
+        cold_ignore = WorkspaceIgnore(self.root)
+        self.assertFalse(cold_ignore.has_nested_ignore_files())
+        fast_or_fallback = self.search("needle", ignore=cold_ignore)
+        self.assertIsNone(fast_or_fallback["error"])
+
+        forced_walk = WorkspaceIgnore(self.root)
+        with patch(
+            "backend.services.content_search._try_fast_disk_search",
+            return_value=None,
+        ):
+            baseline = self.search("needle", ignore=forced_walk)
+
+        self.assertEqual(
+            {hit["path"] for hit in fast_or_fallback["results"]},
+            {hit["path"] for hit in baseline["results"]},
+        )
+        self.assertEqual(
+            {hit["path"] for hit in fast_or_fallback["results"]},
+            {"visible.md", "sub/ok.md"},
+        )
+
+    def test_fast_path_ignored_dir_nested_ignore_stays_on_fast_path(self) -> None:
+        (self.root / ".pynepadignore").write_text("ignored/\n", encoding="utf-8")
+        (self.root / "ignored").mkdir()
+        (self.root / "ignored" / ".pynepadignore").write_text(
+            "x.md\n", encoding="utf-8"
+        )
+        (self.root / "ignored" / "hit.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast path"),
+        ):
+            response = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertIsNone(response["error"])
+        self.assertEqual({hit["path"] for hit in response["results"]}, {"visible.md"})
+
+    def test_fast_path_extensions_do_not_bypass_ignore_rules(self) -> None:
+        (self.root / ".pynepadignore").write_text("private/\n", encoding="utf-8")
+        (self.root / "private").mkdir()
+        (self.root / "private" / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / ".md").write_text("needle\n", encoding="utf-8")
+        (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "visible.txt").write_text("needle\n", encoding="utf-8")
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast path"),
+        ):
+            md_only = self.search(
+                "needle", extensions=["md"], ignore=WorkspaceIgnore(self.root)
+            )
+            png_only = self.search(
+                "needle", extensions=["png"], ignore=WorkspaceIgnore(self.root)
+            )
+
+        self.assertIsNone(md_only["error"])
+        self.assertEqual({hit["path"] for hit in md_only["results"]}, {"visible.md"})
+        self.assertIsNone(png_only["error"])
+        self.assertEqual(png_only["results"], [])
+
+    def test_brace_and_malformed_ignore_rules_behave_safely(self) -> None:
+        from pathspec.gitignore import GitIgnoreSpec
+        from pathspec.patterns.gitignore import GitIgnorePatternError
+
+        # Brace expansion differs between rg globset and pathspec GitIgnoreSpec.
+        (self.root / ".pynepadignore").write_text("*.{md,txt}\n", encoding="utf-8")
+        (self.root / "a.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "b.txt").write_text("needle\n", encoding="utf-8")
+        (self.root / "literal.{md,txt}").write_text("needle\n", encoding="utf-8")
+
+        response = self.search("needle", ignore=WorkspaceIgnore(self.root))
+        self.assertIsNone(response["error"])
+        self.assertEqual(
+            {hit["path"] for hit in response["results"]}, {"a.md", "b.txt"}
+        )
+
+        # Malformed lines are skipped without dropping usable rules.
+        (self.root / ".pynepadignore").write_text(
+            "*.log\n[z-a]\n[invalid\n", encoding="utf-8"
+        )
+        (self.root / "skip.log").write_text("needle\n", encoding="utf-8")
+        (self.root / "keep.txt").write_text("needle\n", encoding="utf-8")
+        original = GitIgnoreSpec.from_lines
+
+        def reject_bad(lines: Sequence[str]) -> GitIgnoreSpec:
+            values = list(lines)
+            if "[invalid" in values:
+                raise GitIgnorePatternError("invalid pattern in test")
+            return original(values)
+
+        with patch.object(GitIgnoreSpec, "from_lines", side_effect=reject_bad):
+            sanitized = self.search("needle", ignore=WorkspaceIgnore(self.root))
+        self.assertIsNone(sanitized["error"])
+        self.assertEqual(
+            {hit["path"] for hit in sanitized["results"]},
+            {"a.md", "b.txt", "literal.{md,txt}", "keep.txt"},
+        )
+
+    def test_root_rule_hiding_ignore_filename_falls_back_for_nested_rules(self) -> None:
+        (self.root / ".pynepadignore").write_text(".*\n", encoding="utf-8")
+        (self.root / "visible.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / ".pynepadignore").write_text(
+            "secret.md\n", encoding="utf-8"
+        )
+        (self.root / "sub" / "secret.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / "ok.md").write_text("needle\n", encoding="utf-8")
+
+        response = self.search("needle", ignore=WorkspaceIgnore(self.root))
+        self.assertIsNone(response["error"])
+        self.assertEqual(
+            {hit["path"] for hit in response["results"]}, {"visible.md", "sub/ok.md"}
+        )
+
+    def test_fast_path_asymmetric_size_limit_snapshots_and_path_substring(self) -> None:
+        (self.root / "exact.txt").write_bytes(
+            b"needle\n" + b"x" * (TEXT_FILE_MAX_BYTES - 7)
+        )
+        (self.root / "too-large.txt").write_bytes(
+            b"needle\n" + b"x" * TEXT_FILE_MAX_BYTES
+        )
+        (self.root / "large.md").write_bytes(
+            b"needle\n" + b"x" * TEXT_FILE_MAX_BYTES
+        )
+        (self.root / "dir[1]").mkdir()
+        (self.root / "dir[1]" / "note.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "dir1").mkdir()
+        (self.root / "dir1" / "note.md").write_text("needle\n", encoding="utf-8")
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast path"),
+        ):
+            all_hits = self.search(
+                "needle",
+                snapshots=[{"path": "exact.txt", "content": "replaced\n"}],
+            )
+            sub_hits = self.search("needle", path_filter="dir[1]")
+
+        self.assertIsNone(all_hits["error"])
+        self.assertEqual(
+            {hit["path"] for hit in all_hits["results"]},
+            {"large.md", "dir[1]/note.md", "dir1/note.md"},
+        )
+        self.assertEqual(
+            {hit["path"] for hit in sub_hits["results"]}, {"dir[1]/note.md"}
+        )
+
+    def test_classify_rg_stderr_distinguishes_os_errors_from_fatal(self) -> None:
+        from backend.services.content_search import _classify_rg_stderr
+
+        with tempfile.TemporaryFile() as err_file:
+            err_file.write(
+                (
+                    "rg: ./a\\.pytest-temp: Erişim engellendi. (os error 5)\n"
+                    "rg: ./b\\.pytest-temp: Access is denied. (os error 5)\n"
+                ).encode("utf-8")
+            )
+            fatal, io_error = _classify_rg_stderr(err_file, 2)
+        self.assertIsNone(fatal)
+        self.assertIsNotNone(io_error)
+        self.assertIn("os error 5", io_error or "")
+
+        with tempfile.TemporaryFile() as err_file:
+            err_file.write(b"rg: regex parse error:\n    (?:[invalid)\n")
+            fatal, io_error = _classify_rg_stderr(err_file, 2)
+        self.assertIsNotNone(fatal)
+        self.assertIsNone(io_error)
+
+        with tempfile.TemporaryFile() as err_file:
+            fatal, io_error = _classify_rg_stderr(err_file, 2)
+        self.assertEqual(fatal, "Ripgrep exited with status 2")
+        self.assertIsNone(io_error)
 
 
 if __name__ == "__main__":

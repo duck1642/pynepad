@@ -1,7 +1,5 @@
 # pynepad
 
-The pine-cone mark appears in the interface and uses the active theme accent. The source SVG and app-icon assets are in `frontend/logo_ideas/`.
-
 `pynepad` is a local, Markdown-first text editor and desktop workspace under active development. Windows is the current validated baseline; macOS is planned and Linux is under consideration (neither macOS nor Linux is validated yet).
 
 ## Current Features

@@ -32,6 +32,7 @@
   import ContextMenu, { type ContextMenuItem } from './components/ContextMenu.svelte'
   import FileTreePanel from './components/FileTreePanel.svelte'
   import CommandSearch from './components/CommandSearch.svelte'
+  import EmptyEditor from './components/EmptyEditor.svelte'
   import PaneTabBar, { type PaneTabEntry } from './components/PaneTabBar.svelte'
   import { fileIconFor as classifyFileIcon } from './components/fileIcons'
   import { setFileIconColors } from './components/fileIconColors'
@@ -2389,7 +2390,7 @@
             {#if !splitLayout.panes[pane].activeKey}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="pane-editor-slot empty-state" class:pane-left={pane === 'left'} class:pane-right={pane === 'right'} data-pane={pane} onpointerdown={() => handleFocusPane(pane)}>
-                <h2>No file open</h2><p>Choose a file from the workspace tree.</p>
+                <EmptyEditor shortcuts={appSettings.effectiveShortcuts} />
               </div>
             {/if}
           {/each}
@@ -2472,7 +2473,7 @@
           {/each}
         </div>
       {:else if workspaceId}
-        <section class="empty-state"><h2>No note selected</h2><p>Choose a Markdown file from the workspace tree.</p></section>
+        <section class="empty-state"><EmptyEditor shortcuts={appSettings.effectiveShortcuts} /></section>
       {:else if selectedWorkspace}
         <section class="empty-state"><h2>No note selected</h2><p>Choose a workspace to see its files.</p></section>
       {:else if !loadingWorkspace}

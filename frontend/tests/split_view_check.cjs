@@ -100,7 +100,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('button', { name: 'beta.md', exact: true }).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Open in split view', exact: true }).click();
     await page.locator('.pane-editor-slot[data-pane="right"] .note-panel[data-note-path="beta.md"]').waitFor();
-    await page.locator('.pane-editor-slot[data-pane="left"]').getByText('No file open').waitFor();
+    await page.locator('.pane-editor-slot[data-pane="left"] .empty-editor').getByText('Quick search').waitFor();
     await page.locator('.pane-editor-slot[data-pane="left"]').click();
     await page.getByRole('button', { name: 'alpha.md', exact: true }).click();
     await page.locator('.note-panel[data-note-path="alpha.md"]:not(.inactive)').waitFor();

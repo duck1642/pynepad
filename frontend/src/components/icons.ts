@@ -1,6 +1,10 @@
 // Static SVG paths from Lucide, Tabler and the custom new-note icon.
 export const icons = {
+  'match-case': '<path d="M2 18 7 5l5 13M4 13h6M21 11v7m0-4a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z"/>',
+  'whole-word': '<path d="M2 17v3h20v-3M10 9v5m0-3a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM14 4v10m0-3a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z"/>',
+  'regex': '<circle cx="5" cy="18" r="1.5" fill="currentColor"/><path d="M15 3v12M10 6l10 6M10 12l10-6"/>',
   "check": "<path d=\"M20 6 9 17l-5-5\" />",
+  "select-all": "<path d=\"m3 6 1.5 1.5L7 5\" /><path d=\"m3 12 1.5 1.5L7 11\" /><path d=\"m3 18 1.5 1.5L7 17\" /><path d=\"M10 6h11\" /><path d=\"M10 12h11\" /><path d=\"M10 18h11\" />",
   "copy": "<rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" />\n  <path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\" />",
   "rich-page": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" />\n  <rect x=\"8\" y=\"7\" width=\"8\" height=\"3\" rx=\"0.7\" />\n  <path d=\"M8 13.5h8\" />\n  <path d=\"M8 17h5\" />",
   "source-code": "<path d=\"M7 8l-4 4l4 4\" /><path d=\"M17 8l4 4l-4 4\" /><path d=\"M14 4l-4 16\" />",

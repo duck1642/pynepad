@@ -13,6 +13,7 @@
 </script>
 <script lang="ts">
   import { tick } from 'svelte'
+  import Icon from '../components/Icon.svelte'
   let { surface, onclose, query = $bindable('') }: { query: string; surface: HTMLElement; onclose: () => void } = $props()
   let input: HTMLInputElement
   let count = $state(0)
@@ -109,9 +110,13 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="read-search" onkeydown={keydown} role="search" aria-label="Find in note">
-  <input bind:this={input} bind:value={query} oninput={update} aria-label="Find in note" placeholder="Find in note" />
-  <span role="status">{query ? (count ? `${current + 1} of ${count}` : '0 results') : ''}</span>
-  <button type="button" onclick={() => navigate(current - 1)} aria-label="Previous match">↑</button>
-  <button type="button" onclick={() => navigate(current + 1)} aria-label="Next match">↓</button>
-  <button type="button" onclick={close} aria-label="Close find">×</button>
+  <div class="read-search-controls">
+    <input bind:this={input} bind:value={query} oninput={update} aria-label="Find in note" placeholder="Find" />
+    <span role="status">{query ? (count ? `${current + 1} of ${count}` : '0 results') : ''}</span>
+  </div>
+  <div class="read-search-actions">
+    <button type="button" onclick={() => navigate(current - 1)} aria-label="Previous match" title="Previous match"><Icon name="chevron-down" size={16} class="read-search-previous" /></button>
+    <button type="button" onclick={() => navigate(current + 1)} aria-label="Next match" title="Next match"><Icon name="chevron-down" size={16} /></button>
+    <button type="button" onclick={close} aria-label="Close find" title="Close find"><Icon name="x" size={16} /></button>
+  </div>
 </div>

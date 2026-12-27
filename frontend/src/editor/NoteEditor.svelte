@@ -8,6 +8,7 @@
   import { selectionToolbarExtension, type SelectionToolbarOptions } from './selectionToolbar'
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
+  import ReadSearch from './ReadSearch.svelte'
   import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
@@ -134,6 +135,7 @@
   let mode = $state<NoteMode>(untrack(() => defaultMode))
   let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
   let moreMenuOpen = $state(false)
+  let readSearchOpen = $state(false)
   let outlineReady = $state(false)
   let fetchedMediaUrl = $state('')
   let effectiveMediaUrl = $derived(workspaceMediaUrl || fetchedMediaUrl)
@@ -832,9 +834,19 @@
         </div>
       {/if}
       <div class="note-content" class:live-preview={mode === 'live'} hidden={!session.path || mode === 'read'} bind:this={host}></div>
-      {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} use:linkHandler={rendered}>{@html rendered}</article>{/if}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} onkeydown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"]'))) {
+          event.preventDefault()
+          event.stopPropagation()
+          readSearchOpen = true
+        }
+      }} use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>
+  {#if readSearchOpen && mode === 'read' && readSurfaceEl}
+    <ReadSearch surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
+  {/if}
   {#if session.message || session.error || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}

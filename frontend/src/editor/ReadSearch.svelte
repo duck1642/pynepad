@@ -1,0 +1,107 @@
+<script module lang="ts">
+  const activeRanges = new Map<object, Range[]>()
+  function publishRanges(owner: object, ranges: Range[]) {
+    if (ranges.length) activeRanges.set(owner, ranges)
+    else activeRanges.delete(owner)
+    if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return
+    if (activeRanges.size) CSS.highlights.set('pynepad-read-search', new Highlight(...Array.from(activeRanges.values()).flat()))
+    else CSS.highlights.delete('pynepad-read-search')
+  }
+</script>
+<script lang="ts">
+  import { tick } from 'svelte'
+  let { surface, onclose }: { surface: HTMLElement; onclose: () => void } = $props()
+  let input: HTMLInputElement
+  let query = $state('')
+  let count = $state(0)
+  let current = $state(-1)
+  let ranges: Range[] = []
+  const owner = {}
+
+  function clearHighlights() {
+    publishRanges(owner, [])
+    const selection = window.getSelection()
+    if (selection?.anchorNode && surface.contains(selection.anchorNode)) selection.removeAllRanges()
+  }
+
+  function update() {
+    clearHighlights()
+    ranges = []
+    current = -1
+    const needle = query
+    if (!needle) { count = 0; return }
+    const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement
+        if (!parent || parent.closest('button, input, textarea, script, style, [hidden]')) return NodeFilter.FILTER_REJECT
+        return NodeFilter.FILTER_ACCEPT
+      },
+    })
+    let node: Node | null
+    const parts: { node: Node; from: number; to: number }[] = []
+    let text = ''
+    let previousBlock: Element | null = null
+    while ((node = walker.nextNode())) {
+      const block = node.parentElement?.closest('p, h1, h2, h3, h4, h5, h6, li, td, th, pre, blockquote') ?? surface
+      if (previousBlock && block !== previousBlock) text += '\n'
+      previousBlock = block
+      const from = text.length
+      text += node.textContent ?? ''
+      parts.push({ node, from, to: text.length })
+    }
+    const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+    let startIndex = 0
+    let endIndex = 0
+    for (const match of text.matchAll(pattern)) {
+      const at = match.index
+      while (startIndex < parts.length && parts[startIndex].to <= at) startIndex++
+      endIndex = Math.max(endIndex, startIndex)
+      while (endIndex < parts.length && parts[endIndex].to < at + needle.length) endIndex++
+      const start = parts[startIndex]
+      const end = parts[endIndex]
+      if (start && end && start.from <= at && end.from < at + needle.length) {
+        const range = document.createRange()
+        range.setStart(start.node, at - start.from)
+        range.setEnd(end.node, at + needle.length - end.from)
+        ranges.push(range)
+      }
+    }
+    count = ranges.length
+    if (count) navigate(0)
+  }
+
+  function navigate(index: number) {
+    if (!ranges.length) return
+    current = (index + ranges.length) % ranges.length
+    const range = ranges[current]
+    publishRanges(owner, ranges)
+    // Selection supplies a visible active match in engines without CSS highlights.
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    const scroll = surface.closest<HTMLElement>('.note-scroll')
+    if (scroll) {
+      const bounds = scroll.getBoundingClientRect(), match = range.getBoundingClientRect()
+      if (match.top < bounds.top || match.bottom > bounds.bottom)
+        scroll.scrollTop += match.top - bounds.top - scroll.clientHeight / 3
+    }
+  }
+
+  function close() { clearHighlights(); onclose(); surface.focus() }
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+    else if (event.key === 'Enter') { event.preventDefault(); navigate(current + (event.shiftKey ? -1 : 1)) }
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); input.select() }
+  }
+
+  $effect(() => { void tick().then(() => input?.focus()); return clearHighlights })
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="read-search" onkeydown={keydown} role="search" aria-label="Find in note">
+  <input bind:this={input} bind:value={query} oninput={update} aria-label="Find in note" placeholder="Find in note" />
+  <span role="status">{query ? (count ? `${current + 1} of ${count}` : '0 results') : ''}</span>
+  <button type="button" onclick={() => navigate(current - 1)} aria-label="Previous match">↑</button>
+  <button type="button" onclick={() => navigate(current + 1)} aria-label="Next match">↓</button>
+  <button type="button" onclick={close} aria-label="Close find">×</button>
+</div>

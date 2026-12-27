@@ -11,7 +11,7 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { getSearchQuery, highlightSelectionMatches, search, searchKeymap, SearchQuery, setSearchQuery } from '@codemirror/search'
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import {
   drawSelection,
@@ -23,9 +23,70 @@ import {
   lineNumbers,
   ViewPlugin,
   type KeyBinding,
+  type ViewUpdate,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { icons } from '../components/icons'
+
+const searchCount = ViewPlugin.fromClass(class {
+  private timer = 0
+  private input?: HTMLInputElement
+  private lastDoc?: EditorState['doc']
+  private lastQuery?: SearchQuery
+  private matches: number[] = []
+  private onInput = () => {
+    if (!this.input) return
+    const previous = getSearchQuery(this.view.state)
+    this.view.dispatch({ effects: setSearchQuery.of(new SearchQuery({
+      search: this.input.value, replace: previous.replace, caseSensitive: previous.caseSensitive,
+      regexp: previous.regexp, wholeWord: previous.wholeWord, literal: previous.literal,
+    })) })
+  }
+  constructor(private view: EditorView) { this.schedule() }
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.selectionSet || update.transactions.some(transaction => transaction.effects.length)) this.schedule()
+  }
+  private schedule() {
+    clearTimeout(this.timer)
+    this.timer = window.setTimeout(() => this.refresh(), 0)
+  }
+  private refresh() {
+    const panel = this.view.dom.querySelector<HTMLElement>('.cm-search')
+    if (!panel) return
+    const input = panel.querySelector<HTMLInputElement>('input[name="search"]')
+    if (input && input !== this.input) {
+      this.input?.removeEventListener('input', this.onInput)
+      this.input = input
+      input.addEventListener('input', this.onInput)
+    }
+    if (input && input.value !== getSearchQuery(this.view.state).search) {
+      this.onInput()
+      return
+    }
+    let counter = panel.querySelector<HTMLElement>('.cm-search-count')
+    if (!counter) {
+      counter = document.createElement('span')
+      counter.className = 'cm-search-count'
+      counter.setAttribute('role', 'status')
+      panel.querySelector('[name="search"]')?.after(counter)
+    }
+    const query = getSearchQuery(this.view.state)
+    if (!query.search) { counter.textContent = ''; return }
+    if (!query.valid) { counter.textContent = 'Invalid search'; return }
+    if (!this.lastQuery?.eq(query) || this.lastDoc !== this.view.state.doc) {
+      this.lastDoc = this.view.state.doc
+      this.lastQuery = query
+      this.matches = []
+      const cursor = query.getCursor(this.view.state)
+      for (let match = cursor.next(); !match.done; match = cursor.next()) this.matches.push(match.value.from)
+    }
+    const selection = this.view.state.selection.main
+    const total = this.matches.length
+    const current = this.matches.findIndex(from => from >= selection.from) + 1
+    counter.textContent = total ? `${current || 1} of ${total}` : '0 results'
+  }
+  destroy() { clearTimeout(this.timer); this.input?.removeEventListener('input', this.onInput) }
+})
 
 export function createFoldMarker(open: boolean): HTMLElement {
   const wrapper = document.createElement('span')
@@ -532,6 +593,7 @@ export function createBaseEditorExtensions(
     highlightSelectionMatches(),
     ...(showFoldGutter ? [foldGutter({ markerDOM: createFoldMarker })] : []),
     search({ top: true }),
+    searchCount,
     syntaxHighlighting(pyneHighlightStyle),
     pyneEditorTheme,
     typographySyncExtension(),

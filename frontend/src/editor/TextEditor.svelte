@@ -10,6 +10,7 @@
     foldGutterExtension,
     isClickOnScrollbar,
     lineNumbersExtension,
+    openFindInEditor,
     replaceEditorDocument,
     resolveLanguageByFilename,
     tabSizeExtension,
@@ -256,6 +257,7 @@
   export function save(expected?: string): Promise<boolean> { return session.save(expected) }
   export function scheduleExternalCheck() { session.scheduleExternalCheck() }
   export function checkExternalNow(): Promise<void> { return session.checkExternalNow() }
+  export function openFind() { if (view) openFindInEditor(view) }
   export async function navigateToLocation(line: number, column: number) {
     await session.waitForLoad()
     if (session.isDisposed || !view) return

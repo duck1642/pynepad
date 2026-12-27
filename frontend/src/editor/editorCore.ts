@@ -11,7 +11,21 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { getSearchQuery, highlightSelectionMatches, search, searchKeymap, SearchQuery, setSearchQuery } from '@codemirror/search'
+import {
+  closeSearchPanel,
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  highlightSelectionMatches,
+  openSearchPanel,
+  replaceAll,
+  replaceNext,
+  selectMatches,
+  search,
+  searchKeymap,
+  SearchQuery,
+  setSearchQuery,
+} from '@codemirror/search'
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import {
   drawSelection,
@@ -21,8 +35,10 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  runScopeHandlers,
   ViewPlugin,
   type KeyBinding,
+  type Panel,
   type ViewUpdate,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
@@ -30,18 +46,9 @@ import { icons } from '../components/icons'
 
 const searchCount = ViewPlugin.fromClass(class {
   private timer = 0
-  private input?: HTMLInputElement
   private lastDoc?: EditorState['doc']
   private lastQuery?: SearchQuery
   private matches: number[] = []
-  private onInput = () => {
-    if (!this.input) return
-    const previous = getSearchQuery(this.view.state)
-    this.view.dispatch({ effects: setSearchQuery.of(new SearchQuery({
-      search: this.input.value, replace: previous.replace, caseSensitive: previous.caseSensitive,
-      regexp: previous.regexp, wholeWord: previous.wholeWord, literal: previous.literal,
-    })) })
-  }
   constructor(private view: EditorView) { this.schedule() }
   update(update: ViewUpdate) {
     if (update.docChanged || update.selectionSet || update.transactions.some(transaction => transaction.effects.length)) this.schedule()
@@ -53,23 +60,8 @@ const searchCount = ViewPlugin.fromClass(class {
   private refresh() {
     const panel = this.view.dom.querySelector<HTMLElement>('.cm-search')
     if (!panel) return
-    const input = panel.querySelector<HTMLInputElement>('input[name="search"]')
-    if (input && input !== this.input) {
-      this.input?.removeEventListener('input', this.onInput)
-      this.input = input
-      input.addEventListener('input', this.onInput)
-    }
-    if (input && input.value !== getSearchQuery(this.view.state).search) {
-      this.onInput()
-      return
-    }
-    let counter = panel.querySelector<HTMLElement>('.cm-search-count')
-    if (!counter) {
-      counter = document.createElement('span')
-      counter.className = 'cm-search-count'
-      counter.setAttribute('role', 'status')
-      panel.querySelector('[name="search"]')?.after(counter)
-    }
+    const counter = panel.querySelector<HTMLElement>('.cm-search-count')
+    if (!counter) return
     const query = getSearchQuery(this.view.state)
     if (!query.search) { counter.textContent = ''; return }
     if (!query.valid) { counter.textContent = 'Invalid search'; return }
@@ -85,8 +77,204 @@ const searchCount = ViewPlugin.fromClass(class {
     const current = this.matches.findIndex(from => from >= selection.from) + 1
     counter.textContent = total ? `${current || 1} of ${total}` : '0 results'
   }
-  destroy() { clearTimeout(this.timer); this.input?.removeEventListener('input', this.onInput) }
+  destroy() { clearTimeout(this.timer) }
 })
+
+class CompactSearchPanel implements Panel {
+  readonly dom: HTMLElement
+  readonly top = true
+  private readonly searchField: HTMLInputElement
+  private readonly replaceField: HTMLInputElement
+  private readonly caseField: HTMLInputElement
+  private readonly regexField: HTMLInputElement
+  private readonly wordField: HTMLInputElement
+  private readonly replaceToggle: HTMLButtonElement
+  private readonly replaceRow: HTMLDivElement
+  private query: SearchQuery
+  private showReplace = false
+
+  constructor(private view: EditorView) {
+    this.query = getSearchQuery(view.state)
+    this.dom = document.createElement('div')
+    this.dom.className = 'cm-search pyne-find-panel'
+    this.dom.setAttribute('role', 'search')
+    this.dom.setAttribute('aria-label', 'Find in note')
+
+    const mainRow = document.createElement('div')
+    mainRow.className = 'pyne-find-main'
+    this.searchField = document.createElement('input')
+    this.searchField.type = 'search'
+    this.searchField.name = 'search'
+    this.searchField.className = 'pyne-find-input'
+    this.searchField.placeholder = 'Find'
+    this.searchField.setAttribute('aria-label', 'Find in note')
+    this.searchField.setAttribute('main-field', 'true')
+    this.searchField.value = this.query.search
+    mainRow.append(this.searchField)
+    const counter = document.createElement('span')
+    counter.className = 'cm-search-count'
+    counter.setAttribute('role', 'status')
+    mainRow.append(counter)
+    mainRow.append(this.button('Previous match', '↑', () => findPrevious(view)))
+    mainRow.append(this.button('Next match', '↓', () => findNext(view)))
+    mainRow.append(this.button('Select all matches', 'All', () => selectMatches(view)))
+    this.replaceToggle = this.button('Show replace', '⌄', () => this.toggleReplace())
+    this.replaceToggle.classList.add('pyne-find-replace-toggle')
+    this.replaceToggle.setAttribute('aria-expanded', 'false')
+    mainRow.append(this.button('Close find', '×', () => closeSearchPanel(view)))
+
+    const options = document.createElement('div')
+    options.className = 'pyne-find-options'
+    this.caseField = this.option(options, 'Match case', 'Aa', this.query.caseSensitive)
+    this.wordField = this.option(options, 'Whole word', 'W', this.query.wholeWord)
+    this.regexField = this.option(options, 'Use regular expression', '.*', this.query.regexp)
+
+    this.replaceRow = document.createElement('div')
+    this.replaceRow.className = 'pyne-find-replace-row'
+    this.replaceRow.hidden = true
+    this.replaceField = document.createElement('input')
+    this.replaceField.type = 'text'
+    this.replaceField.name = 'replace'
+    this.replaceField.className = 'pyne-find-input'
+    this.replaceField.placeholder = 'Replace'
+    this.replaceField.setAttribute('aria-label', 'Replace in note')
+    this.replaceField.value = this.query.replace
+    this.replaceRow.append(this.replaceField)
+    this.replaceRow.append(this.button('Replace next match', 'Replace', () => replaceNext(view)))
+    this.replaceRow.append(this.button('Replace all matches', 'Replace all', () => replaceAll(view)))
+    this.replaceToggle.hidden = view.state.readOnly
+    mainRow.prepend(this.replaceToggle)
+    this.searchField.after(options)
+    this.dom.append(mainRow, this.replaceRow)
+
+    this.searchField.addEventListener('input', this.commit)
+    this.replaceField.addEventListener('input', this.commit)
+    this.caseField.addEventListener('change', this.commit)
+    this.wordField.addEventListener('change', this.commit)
+    this.regexField.addEventListener('change', this.commit)
+    this.dom.addEventListener('keydown', this.keydown)
+  }
+
+  private button(label: string, text: string, action: () => unknown): HTMLButtonElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'pyne-find-button'
+    button.setAttribute('aria-label', label)
+    button.title = label
+    button.textContent = text
+    button.addEventListener('click', action)
+    return button
+  }
+
+  private option(parent: HTMLElement, label: string, text: string, checked: boolean): HTMLInputElement {
+    const wrapper = document.createElement('label')
+    wrapper.className = 'pyne-find-option'
+    const field = document.createElement('input')
+    field.type = 'checkbox'
+    field.setAttribute('aria-label', label)
+    field.checked = checked
+    const caption = document.createElement('span')
+    caption.textContent = text
+    wrapper.title = label
+    wrapper.append(field, caption)
+    parent.append(wrapper)
+    return field
+  }
+
+  private toggleReplace() {
+    this.showReplace = !this.showReplace
+    this.replaceRow.hidden = !this.showReplace || this.view.state.readOnly
+    this.replaceToggle.setAttribute('aria-expanded', String(this.showReplace))
+    this.replaceToggle.title = this.showReplace ? 'Hide replace' : 'Show replace'
+    this.replaceToggle.setAttribute('aria-label', this.replaceToggle.title)
+    if (this.showReplace && !this.view.state.readOnly) this.replaceField.focus()
+  }
+
+  private commit = () => {
+    const query = new SearchQuery({
+      search: this.searchField.value,
+      replace: this.replaceField.value,
+      caseSensitive: this.caseField.checked,
+      wholeWord: this.wordField.checked,
+      regexp: this.regexField.checked,
+      literal: this.query.literal,
+    })
+    if (query.eq(this.query)) return
+    this.query = query
+    this.view.dispatch({ effects: setSearchQuery.of(query) })
+  }
+
+  private keydown = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      event.stopPropagation()
+      this.searchField.focus()
+      this.searchField.select()
+      return
+    }
+    if (runScopeHandlers(this.view, event, 'search-panel')) {
+      event.preventDefault()
+      return
+    }
+    if (event.key === 'Enter' && event.target === this.searchField) {
+      event.preventDefault()
+      if (event.shiftKey) findPrevious(this.view)
+      else findNext(this.view)
+    } else if (event.key === 'Enter' && event.target === this.replaceField) {
+      event.preventDefault()
+      replaceNext(this.view)
+    }
+  }
+
+  update(update: ViewUpdate) {
+    const effect = update.transactions.flatMap(transaction => transaction.effects).find(effect => effect.is(setSearchQuery))
+    if (effect?.is(setSearchQuery)) this.setQuery(effect.value)
+    const editable = !update.state.readOnly
+    this.replaceToggle.hidden = !editable
+    this.replaceRow.hidden = !editable || !this.showReplace
+  }
+
+  private setQuery(query: SearchQuery) {
+    this.query = query
+    if (this.searchField.value !== query.search) this.searchField.value = query.search
+    if (this.replaceField.value !== query.replace) this.replaceField.value = query.replace
+    this.caseField.checked = query.caseSensitive
+    this.wordField.checked = query.wholeWord
+    this.regexField.checked = query.regexp
+  }
+
+  mount() { this.searchField.select() }
+
+  destroy() {
+    this.searchField.removeEventListener('input', this.commit)
+    this.replaceField.removeEventListener('input', this.commit)
+    this.caseField.removeEventListener('change', this.commit)
+    this.wordField.removeEventListener('change', this.commit)
+    this.regexField.removeEventListener('change', this.commit)
+    this.dom.removeEventListener('keydown', this.keydown)
+  }
+}
+
+export function openFindInEditor(view: EditorView): boolean {
+  const state = view.state
+  const previous = getSearchQuery(state)
+  const selection = state.selection.main
+  let searchText = previous.search
+  if (!selection.empty) {
+    if (state.doc.lineAt(selection.from).to >= selection.to) searchText = state.sliceDoc(selection.from, selection.to)
+  } else {
+    const word = state.wordAt(selection.head)
+    if (word) searchText = state.sliceDoc(word.from, word.to)
+  }
+  openSearchPanel(view)
+  const current = getSearchQuery(view.state)
+  const query = new SearchQuery({ ...current, search: searchText })
+  if (!query.eq(current)) view.dispatch({ effects: setSearchQuery.of(query) })
+  const input = view.dom.querySelector<HTMLInputElement>('.cm-search input[name="search"]')
+  input?.focus()
+  input?.select()
+  return true
+}
 
 export function createFoldMarker(open: boolean): HTMLElement {
   const wrapper = document.createElement('span')
@@ -276,70 +464,6 @@ export const pyneEditorTheme = EditorView.theme({
   },
   '.cm-panels.cm-panels-bottom': {
     borderTop: '1px solid var(--border)',
-  },
-  '& .cm-panel.cm-search': {
-    position: 'relative',
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '6px',
-    padding: '8px 32px 8px 10px',
-    fontFamily: 'var(--font-ui)',
-    fontSize: '0.9231rem',
-  },
-  '& .cm-panel.cm-search input, & .cm-panel.cm-search button, & .cm-panel.cm-search label': {
-    margin: '0',
-  },
-  '& .cm-panel.cm-search input, & .cm-panel.cm-search button': {
-    fontFamily: 'var(--font-ui)',
-    fontSize: '0.9231rem',
-  },
-  '& .cm-panel.cm-search .cm-textfield': {
-    padding: '4px 8px',
-    border: '1px solid var(--border)',
-    borderRadius: '4px',
-    backgroundColor: 'var(--bg-app)',
-    color: 'var(--ink)',
-  },
-  '& .cm-panel.cm-search .cm-button': {
-    padding: '4px 9px',
-    border: '1px solid var(--border)',
-    borderRadius: '4px',
-    backgroundImage: 'none',
-    backgroundColor: 'var(--bg-paper)',
-    color: 'var(--ink)',
-    cursor: 'pointer',
-  },
-  '& .cm-panel.cm-search .cm-button:hover': {
-    borderColor: 'var(--accent)',
-    color: 'var(--accent)',
-  },
-  '& .cm-panel.cm-search label': {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '4px',
-    color: 'var(--ink-muted)',
-    fontSize: '0.8462rem',
-  },
-  '& .cm-panel.cm-search input[type="checkbox"]': {
-    accentColor: 'var(--accent)',
-    margin: '0',
-  },
-  '& .cm-panel.cm-search [name="close"]': {
-    position: 'absolute',
-    top: '6px',
-    right: '8px',
-    margin: '0',
-    padding: '2px 5px',
-    color: 'var(--ink-muted)',
-    backgroundColor: 'transparent',
-    border: '0',
-    fontSize: '1.2308rem',
-    lineHeight: '1',
-    cursor: 'pointer',
-  },
-  '& .cm-panel.cm-search [name="close"]:hover': {
-    color: 'var(--ink)',
   },
 })
 
@@ -592,18 +716,19 @@ export function createBaseEditorExtensions(
     highlightActiveLine(),
     highlightSelectionMatches(),
     ...(showFoldGutter ? [foldGutter({ markerDOM: createFoldMarker })] : []),
-    search({ top: true }),
+    search({ top: true, createPanel: view => new CompactSearchPanel(view) }),
     searchCount,
     syntaxHighlighting(pyneHighlightStyle),
     pyneEditorTheme,
     typographySyncExtension(),
     preserveSelectionOnFocus(),
     keymap.of([
+      { key: 'Mod-f', run: openFindInEditor, scope: 'editor search-panel' },
       indentWithTab,
       ...extraKeymap,
       ...closeBracketsKeymap,
       ...defaultKeymap,
-      ...searchKeymap,
+      ...searchKeymap.filter(binding => binding.key !== 'Mod-f'),
       ...historyKeymap,
       ...foldKeymap,
     ]),

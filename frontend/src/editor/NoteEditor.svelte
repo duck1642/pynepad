@@ -9,7 +9,7 @@
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
   import ReadSearch from './ReadSearch.svelte'
-  import { isClickOnScrollbar, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
+  import { isClickOnScrollbar, openFindInEditor, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
@@ -136,6 +136,7 @@
   let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
   let moreMenuOpen = $state(false)
   let readSearchOpen = $state(false)
+  let readFindQuery = $state('')
   $effect(() => { if (mode !== 'read') readSearchOpen = false })
   let outlineReady = $state(false)
   let fetchedMediaUrl = $state('')
@@ -777,20 +778,31 @@
     }
     if (view && !editorReadOnly) view.focus()
   }
+  export function openFind() {
+    if (mode === 'read') {
+      if (readSearchOpen) {
+        const input = panel?.querySelector<HTMLInputElement>('.read-search input')
+        input?.focus()
+        input?.select()
+      } else {
+        const selection = window.getSelection()
+        if (selection && !selection.isCollapsed && readSurfaceEl?.contains(selection.anchorNode) &&
+            readSurfaceEl.contains(selection.focusNode)) {
+          const text = selection.toString()
+          if (text && !text.includes('\n')) readFindQuery = text
+        }
+        readSearchOpen = true
+      }
+      return
+    }
+    if (view) openFindInEditor(view)
+  }
 </script>
 
 <svelte:window onfocus={() => { if (active && !document.querySelector('dialog[open]')) void session.refreshDraftChoices() }} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath} data-editor-kind="markdown" onkeydown={(event) => {
-  if (mode !== 'read' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return
-  const target = event.target
-  if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
-  event.preventDefault()
-  event.stopPropagation()
-  if (readSearchOpen) panel?.querySelector<HTMLInputElement>('.read-search input')?.focus()
-  else readSearchOpen = true
-}}>
+<section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath} data-editor-kind="markdown">
   <div class="note-toolbar">
     <div class="note-nav-buttons">
       <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
@@ -848,7 +860,7 @@
     </div>
   </div>
   {#if readSearchOpen && mode === 'read' && readSurfaceEl}
-    <ReadSearch surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
+    <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
   {/if}
   {#if session.message || session.error || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">

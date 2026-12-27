@@ -615,7 +615,18 @@
       event.returnValue = ''
     }
     function onCaptureKeydown(event: KeyboardEvent) {
-      if (event.target instanceof Element && event.target.closest('[data-shortcut-recorder]')) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('[data-shortcut-recorder]')) return
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        if (target?.closest('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"]')) return
+        if (modalOpen || moving || tabsLocked) return
+        const editor = activeTabKey ? editors[activeTabKey] : undefined
+        if (!editor?.openFind) return
+        event.preventDefault()
+        event.stopPropagation()
+        editor.openFind()
+        return
+      }
       if (modalOpen || moving || tabsLocked) return
       if (matchesShortcut(event, appSettings.effectiveShortcuts.content_search)) {
         event.preventDefault()

@@ -13,9 +13,8 @@
 </script>
 <script lang="ts">
   import { tick } from 'svelte'
-  let { surface, onclose }: { surface: HTMLElement; onclose: () => void } = $props()
+  let { surface, onclose, query = $bindable('') }: { query: string; surface: HTMLElement; onclose: () => void } = $props()
   let input: HTMLInputElement
-  let query = $state('')
   let count = $state(0)
   let current = $state(-1)
   let ranges: Range[] = []
@@ -97,7 +96,15 @@
     else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); input.select() }
   }
 
-  $effect(() => { void tick().then(() => input?.focus()); return clearHighlights })
+  $effect(() => {
+    void tick().then(() => {
+      if (!input?.isConnected) return
+      if (query) update()
+      input.focus()
+      input.select()
+    })
+    return clearHighlights
+  })
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

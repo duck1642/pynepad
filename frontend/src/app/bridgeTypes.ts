@@ -108,6 +108,7 @@ export type DocumentEditorHandle = {
   navigateToLocation?: (line: number, column: number) => Promise<void>
   toggleReadMode?: () => void
   toggleSourceLiveMode?: () => void
+  openFind?: () => void
   insertTextAtCursor?: (text: string) => boolean
   focusEditor?: () => void
 }

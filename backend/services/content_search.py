@@ -25,12 +25,17 @@ from backend.modules.notes import (
     workspace_file_path,
 )
 from backend.services.file_kinds import EXTERNAL_EXTENSIONS, is_editor_text_file
-from backend.services.workspace_ignore import IGNORE_FILENAME, WorkspaceIgnore
+from backend.services.workspace_ignore import (
+    IGNORE_FILENAME,
+    WorkspaceIgnore,
+    _read_rules,
+)
 
 CaseMode = Literal["ignore_case", "match_case"]
 MAX_RESULTS = 500
 MAX_QUERY_CHARS = 4096
 MAX_WINDOWS_COMMAND_CHARS = 30_000
+MAX_MERGED_NESTED_IGNORES = 64
 RG_MAX_COLUMNS = 4096
 EXCERPT_CONTEXT_CHARS = 96
 _VISIBILITY_CHANGED = "Workspace visibility rules changed during search; search again."
@@ -69,6 +74,7 @@ _RG_DIR_ARGUMENTS = (
 _RG_OS_ERROR_RE = re.compile(r"^rg: .*\(os error \d+\)$")
 _SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9._+-]+$")
 _GLOB_META = frozenset("*?[]{}")
+_ANCHOR_UNSAFE_CHARS = _GLOB_META | frozenset("\\\x00\r\n")
 _MAX_FAST_STDERR_BYTES = 1024 * 1024
 
 
@@ -545,8 +551,6 @@ def _sanitize_root_ignore_rules(
     workspace_ignore: WorkspaceIgnore,
 ) -> tuple[bool, str] | None:
     """Return ``(has_rules, sanitized_text)`` or None when fallback is required."""
-    if workspace_ignore.has_nested_ignore_files():
-        return None
     raw_text = workspace_ignore.root_rules_text()
     if raw_text is None:
         return False, ""
@@ -712,17 +716,162 @@ def _read_null_paths(
         enqueue(None)
 
 
-def _has_visible_nested_ignore(
+def _is_safe_anchor_dir(rel_dir: str) -> bool:
+    """Return True when ``rel_dir`` can be embedded literally in a glob pattern."""
+    if not rel_dir or rel_dir != rel_dir.strip():
+        return False
+    return not any(ch in _ANCHOR_UNSAFE_CHARS for ch in rel_dir)
+
+
+def _read_nested_ignore_file(
+    root: Path,
+    rel_dir: str,
+    filename: str,
+) -> str | None:
+    """Read a regular, non-symlink, non-junction nested ignore file."""
+    parts = rel_dir.split("/")
+    if any(not part or part in (".", "..") or ntpath.isreserved(part) for part in parts):
+        return None
+    if (
+        not filename
+        or "/" in filename
+        or "\\" in filename
+        or ntpath.isreserved(filename)
+    ):
+        return None
+    try:
+        current = root
+        for part in parts:
+            current = current / part
+            if not _is_real_directory(current.stat(follow_symlinks=False)):
+                return None
+        ignore_path = current / filename
+        before = ignore_path.stat(follow_symlinks=False)
+        if not _is_regular_non_junction(before):
+            return None
+        content = _read_rules(ignore_path)
+        after = ignore_path.stat(follow_symlinks=False)
+        if (
+            before.st_mtime_ns,
+            before.st_size,
+            before.st_ctime_ns,
+            before.st_ino,
+        ) != (
+            after.st_mtime_ns,
+            after.st_size,
+            after.st_ctime_ns,
+            after.st_ino,
+        ):
+            return None
+        return content
+    except (OSError, ValueError):
+        return None
+
+
+def _anchor_nested_ignore_lines(rel_dir: str, raw_text: str) -> list[str] | None:
+    """Anchor positive-only rules from a nested ignore file under ``rel_dir``.
+
+    Returns ``None`` when any rule requires fallback to ``walk_visible``.
+    """
+    if not _is_safe_anchor_dir(rel_dir):
+        return None
+    if raw_text.startswith("\ufeff"):
+        raw_text = raw_text[1:]
+    anchored_lines: list[str] = []
+    for line in raw_text.splitlines():
+        if not line or line.startswith("#") or not line.strip():
+            continue
+        if (
+            line.startswith("!")
+            or "{" in line
+            or "}" in line
+            or "\\!" in line
+            or "\\#" in line
+            or "\x00" in line
+            or line.endswith(("\\ ", "\\"))
+        ):
+            return None
+        try:
+            line_spec = GitIgnoreSpec.from_lines((line,))
+        except (GitIgnorePatternError, re.PatternError):
+            continue
+        if (
+            line_spec.check_file(".pynepadignore").include is True
+            or line_spec.check_file("a/.pynepadignore").include is True
+        ):
+            return None
+        if line.endswith(("/*", "/**", "/.*")):
+            return None
+        is_dir_only = line.endswith("/")
+        body = line[:-1] if is_dir_only else line
+        if not body:
+            continue
+        if "/" not in body:
+            anchored = f"/{rel_dir}/**/{body}"
+        else:
+            anchored = f"/{rel_dir}/{body.lstrip('/')}"
+        if is_dir_only:
+            anchored += "/"
+        try:
+            GitIgnoreSpec.from_lines((anchored,))
+        except (GitIgnorePatternError, re.PatternError):
+            return None
+        anchored_lines.append(anchored)
+    return anchored_lines
+
+
+def _merge_nested_ignore_rules(
+    state: _SearchState,
+    root_rules_text: str,
+    nested_entries: Sequence[tuple[str, str]],
+) -> tuple[str | None, str | None]:
+    """Merge positive-only nested ignore rules in ``root -> shallow -> deep`` order.
+
+    Returns ``(merged_text, rev_error)``. ``merged_text is None`` with
+    ``rev_error is None`` indicates fallback to ``walk_visible``.
+    """
+    merged_lines: list[str] = []
+    if root_rules_text:
+        merged_lines.append(root_rules_text.rstrip("\n"))
+
+    for rel_dir, filename in nested_entries:
+        if state.ignore.revision != state.ignore_revision:
+            return None, _VISIBILITY_CHANGED
+        if not _is_safe_anchor_dir(rel_dir):
+            return None, None
+        try:
+            if state.ignore.is_hidden(rel_dir, is_directory=True):
+                continue
+        except (OSError, ValueError):
+            return None, None
+        if state.ignore.revision != state.ignore_revision:
+            return None, _VISIBILITY_CHANGED
+        raw_text = _read_nested_ignore_file(state.root, rel_dir, filename)
+        if raw_text is None:
+            return None, None
+        anchored = _anchor_nested_ignore_lines(rel_dir, raw_text)
+        if anchored is None:
+            return None, None
+        merged_lines.extend(anchored)
+
+    if state.ignore.revision != state.ignore_revision:
+        return None, _VISIBILITY_CHANGED
+    if not merged_lines:
+        return "", None
+    return "\n".join(merged_lines) + "\n", None
+
+
+def _collect_visible_nested_ignores(
     executable: str,
     state: _SearchState,
     ignore_file_arg: list[str],
     internal_globs: list[str],
     cancelled: threading.Event,
-) -> tuple[bool | None, str | None, bool, str | None]:
-    """Detect visible nested .pynepadignore files using rg.
+) -> tuple[list[tuple[str, str]] | None, str | None, bool, str | None]:
+    """Collect visible nested .pynepadignore files up to ``MAX_MERGED_NESTED_IGNORES``.
 
-    Returns ``(has_nested, fatal_error, was_cancelled, first_io_error)``.
-    ``has_nested is None`` indicates cancellation or revision change.
+    Returns ``(nested_entries, fatal_error, was_cancelled, first_io_error)``.
+    ``nested_entries is None`` indicates fallback, cancellation, or revision change.
     """
     command = [
         executable,
@@ -744,7 +893,7 @@ def _has_visible_nested_ignore(
         ".",
     ]
     if _command_units(subprocess.list2cmdline(command)) >= MAX_WINDOWS_COMMAND_CHARS:
-        return True, None, False, None
+        return None, None, False, None
 
     paths: Queue[bytes | None] = Queue(maxsize=32)
     stop_reader = threading.Event()
@@ -761,12 +910,12 @@ def _has_visible_nested_ignore(
         )
     except OSError:
         stderr_file.close()
-        return True, None, False, None
+        return None, None, False, None
     if process.stdout is None:
         stderr_file.close()
         process.kill()
         process.wait()
-        return True, None, False, None
+        return None, None, False, None
 
     reader = threading.Thread(
         target=_read_null_paths,
@@ -776,7 +925,10 @@ def _has_visible_nested_ignore(
     )
     reader.start()
 
-    found_nested = False
+    nested: list[tuple[str, str]] = []
+    seen_dirs: set[str] = set()
+    overflow = False
+    decode_error = False
     was_cancelled = False
     rev_error: str | None = None
     ignore_casefold = IGNORE_FILENAME.casefold()
@@ -800,13 +952,23 @@ def _has_visible_nested_ignore(
             try:
                 normalized = _normalize_rg_path(raw.decode("utf-8"))
             except UnicodeDecodeError:
-                return True, None, False, None
+                decode_error = True
+                break
             if not normalized or normalized.casefold() == ignore_casefold:
                 continue
-            found_nested = True
-            break
+            rel_dir, separator, filename = normalized.rpartition("/")
+            if not separator or not rel_dir or filename.casefold() != ignore_casefold:
+                continue
+            dir_key = _path_key(rel_dir)
+            if dir_key in seen_dirs:
+                continue
+            if len(nested) >= MAX_MERGED_NESTED_IGNORES:
+                overflow = True
+                break
+            seen_dirs.add(dir_key)
+            nested.append((rel_dir, filename))
     finally:
-        if was_cancelled or found_nested:
+        if was_cancelled or overflow or decode_error:
             _terminate(process)
         elif process.poll() is None:
             try:
@@ -822,16 +984,17 @@ def _has_visible_nested_ignore(
         return_code = process.poll()
         fatal_error, io_error = (
             (None, None)
-            if was_cancelled or found_nested
+            if was_cancelled or overflow or decode_error
             else _classify_rg_stderr(stderr_file, return_code)
         )
         stderr_file.close()
 
     if was_cancelled:
         return None, rev_error, True, None
-    if found_nested or fatal_error is not None:
-        return True, None, False, None
-    return False, None, False, io_error
+    if overflow or decode_error or fatal_error is not None:
+        return None, None, False, None
+    nested.sort(key=lambda item: (item[0].count("/"), item[0].casefold(), item[0]))
+    return nested, None, False, io_error
 
 
 def _run_rg_directory(
@@ -973,6 +1136,75 @@ class _CombinedEvent:
         return self._primary.is_set() or self._secondary.is_set()
 
 
+def _passes_fit_command_limit(
+    executable: str,
+    query: str,
+    case_mode: CaseMode,
+    ignore_file_arg: list[str],
+    internal_globs: list[str],
+    passes: Sequence[list[str]],
+    *,
+    regex: bool,
+) -> bool:
+    for pass_args in passes:
+        probe = [
+            executable,
+            *_RG_DIR_ARGUMENTS,
+            *ignore_file_arg,
+            *internal_globs,
+            *pass_args,
+        ]
+        if not regex:
+            probe.append("--fixed-strings")
+        if case_mode == "ignore_case":
+            probe.append("--ignore-case")
+        probe.extend(("--regexp", query, "--", "."))
+        if (
+            _command_units(subprocess.list2cmdline(probe))
+            >= MAX_WINDOWS_COMMAND_CHARS
+        ):
+            return False
+    return True
+
+
+def _run_fast_passes(
+    executable: str,
+    query: str,
+    case_mode: CaseMode,
+    state: _SearchState,
+    *,
+    ignore_file_arg: list[str],
+    internal_globs: list[str],
+    passes: Sequence[list[str]],
+    superseded: set[str],
+    path_needle: str | None,
+    extension_filter: frozenset[str] | None,
+    cancelled: threading.Event,
+    regex: bool,
+    first_io_error: str | None,
+) -> tuple[bool, bool, str | None, str | None]:
+    for pass_args in passes:
+        truncated, was_cancelled, fatal_error, io_error = _run_rg_directory(
+            executable,
+            query,
+            case_mode,
+            state,
+            ignore_file_arg=ignore_file_arg,
+            internal_globs=internal_globs,
+            pass_args=pass_args,
+            superseded=superseded,
+            path_needle=path_needle,
+            extension_filter=extension_filter,
+            cancelled=cancelled,
+            regex=regex,
+        )
+        if first_io_error is None and io_error is not None:
+            first_io_error = io_error
+        if truncated or was_cancelled or fatal_error is not None:
+            return truncated, was_cancelled, fatal_error, first_io_error
+    return False, False, None, first_io_error
+
+
 def _try_fast_disk_search(
     executable: str,
     query: str,
@@ -987,10 +1219,12 @@ def _try_fast_disk_search(
 ) -> tuple[bool, bool, str | None, str | None] | None:
     """Attempt directory-level ``rg --ignore-file`` search.
 
-    Overlaps the nested ``.pynepadignore`` check with the first ``rg`` pass
-    using an isolated child state; if a nested ignore file is found, the first
-    pass is aborted, its speculative hits are discarded, and ``None`` is
-    returned to fall back to ``walk_visible``.
+    Overlaps bounded nested ``.pynepadignore`` discovery with the first ``rg``
+    pass using an isolated child state when no nested ignore files are cached.
+    If visible positive-only nested ignore files are found, speculative hits
+    are discarded and all passes run cleanly against a single merged ignore
+    file; negations, ambiguous syntax, or cap overflows fall back to
+    ``walk_visible``.
     """
     sanitized = _sanitize_root_ignore_rules(state.ignore)
     if sanitized is None:
@@ -1012,106 +1246,156 @@ def _try_fast_disk_search(
             ignore_path.write_text(rules_text, encoding="utf-8", newline="\n")
             ignore_file_arg = [f"--ignore-file={ignore_path}"]
 
-        for pass_args in passes:
-            probe = [
+        if not _passes_fit_command_limit(
+            executable,
+            query,
+            case_mode,
+            ignore_file_arg,
+            internal_globs,
+            passes,
+            regex=regex,
+        ):
+            return None
+
+        if state.ignore.has_nested_ignore_files():
+            nested_entries, rev_error, scan_cancelled, scan_io_error = (
+                _collect_visible_nested_ignores(
+                    executable,
+                    state,
+                    ignore_file_arg,
+                    internal_globs,
+                    cancelled,
+                )
+            )
+            if scan_cancelled:
+                return False, True, rev_error, None
+            if nested_entries is None:
+                return None
+            first_io_error = scan_io_error
+        else:
+            nested_abort = threading.Event()
+            nested_result: list[
+                tuple[list[tuple[str, str]] | None, str | None, bool, str | None]
+            ] = []
+
+            def run_nested_scan() -> None:
+                outcome = _collect_visible_nested_ignores(
+                    executable,
+                    state,
+                    ignore_file_arg,
+                    internal_globs,
+                    cancelled,
+                )
+                nested_result.append(outcome)
+                if outcome[0] != [] or outcome[2]:
+                    nested_abort.set()
+
+            nested_thread = threading.Thread(
+                target=run_nested_scan,
+                name="workspace-content-search-nested-check",
+                daemon=True,
+            )
+            nested_thread.start()
+
+            remaining_limit = state.limit - len(state.results)
+            speculative = _SearchState(
+                state.root, state.ignore, state.ignore_revision, remaining_limit
+            )
+            first_cancel = _CombinedEvent(cancelled, nested_abort)
+            try:
+                truncated, was_cancelled, fatal_error, pass_io_error = _run_rg_directory(
+                    executable,
+                    query,
+                    case_mode,
+                    speculative,
+                    ignore_file_arg=ignore_file_arg,
+                    internal_globs=internal_globs,
+                    pass_args=passes[0],
+                    superseded=superseded,
+                    path_needle=path_needle,
+                    extension_filter=extension_filter,
+                    cancelled=first_cancel,
+                    regex=regex,
+                )
+            finally:
+                nested_thread.join()
+
+            nested_entries, rev_error, scan_cancelled, scan_io_error = nested_result[0]
+            if scan_cancelled or (cancelled.is_set() and was_cancelled):
+                return False, True, rev_error or fatal_error, None
+            if nested_entries is None:
+                return None
+
+            if not nested_entries:
+                state.results.extend(speculative.results)
+                state.seen.update(speculative.seen)
+                state.cached_path = speculative.cached_path
+                state.cached_lines = speculative.cached_lines
+
+                first_io_error = scan_io_error or pass_io_error
+                if truncated or was_cancelled or fatal_error is not None:
+                    return truncated, was_cancelled, fatal_error, first_io_error
+
+                return _run_fast_passes(
+                    executable,
+                    query,
+                    case_mode,
+                    state,
+                    ignore_file_arg=ignore_file_arg,
+                    internal_globs=internal_globs,
+                    passes=passes[1:],
+                    superseded=superseded,
+                    path_needle=path_needle,
+                    extension_filter=extension_filter,
+                    cancelled=cancelled,
+                    regex=regex,
+                    first_io_error=first_io_error,
+                )
+
+            first_io_error = scan_io_error
+
+        if nested_entries:
+            merged_text, rev_error = _merge_nested_ignore_rules(
+                state,
+                rules_text if has_rules else "",
+                nested_entries,
+            )
+            if rev_error is not None:
+                return False, True, rev_error, None
+            if merged_text is None:
+                return None
+            if merged_text:
+                merged_path = Path(temp_dir) / "ignore-merged"
+                merged_path.write_text(merged_text, encoding="utf-8", newline="\n")
+                ignore_file_arg = [f"--ignore-file={merged_path}"]
+            else:
+                ignore_file_arg = []
+            if not _passes_fit_command_limit(
                 executable,
-                *_RG_DIR_ARGUMENTS,
-                *ignore_file_arg,
-                *internal_globs,
-                *pass_args,
-            ]
-            if not regex:
-                probe.append("--fixed-strings")
-            if case_mode == "ignore_case":
-                probe.append("--ignore-case")
-            probe.extend(("--regexp", query, "--", "."))
-            if (
-                _command_units(subprocess.list2cmdline(probe))
-                >= MAX_WINDOWS_COMMAND_CHARS
+                query,
+                case_mode,
+                ignore_file_arg,
+                internal_globs,
+                passes,
+                regex=regex,
             ):
                 return None
 
-        nested_abort = threading.Event()
-        nested_result: list[tuple[bool | None, str | None, bool, str | None]] = []
-
-        def run_nested_scan() -> None:
-            outcome = _has_visible_nested_ignore(
-                executable,
-                state,
-                ignore_file_arg,
-                internal_globs,
-                cancelled,
-            )
-            nested_result.append(outcome)
-            if outcome[0] is not False:
-                nested_abort.set()
-
-        nested_thread = threading.Thread(
-            target=run_nested_scan,
-            name="workspace-content-search-nested-check",
-            daemon=True,
+        return _run_fast_passes(
+            executable,
+            query,
+            case_mode,
+            state,
+            ignore_file_arg=ignore_file_arg,
+            internal_globs=internal_globs,
+            passes=passes,
+            superseded=superseded,
+            path_needle=path_needle,
+            extension_filter=extension_filter,
+            cancelled=cancelled,
+            regex=regex,
+            first_io_error=first_io_error,
         )
-        nested_thread.start()
-
-        remaining_limit = state.limit - len(state.results)
-        speculative = _SearchState(
-            state.root, state.ignore, state.ignore_revision, remaining_limit
-        )
-        first_cancel = _CombinedEvent(cancelled, nested_abort)
-        try:
-            truncated, was_cancelled, fatal_error, pass_io_error = _run_rg_directory(
-                executable,
-                query,
-                case_mode,
-                speculative,
-                ignore_file_arg=ignore_file_arg,
-                internal_globs=internal_globs,
-                pass_args=passes[0],
-                superseded=superseded,
-                path_needle=path_needle,
-                extension_filter=extension_filter,
-                cancelled=first_cancel,
-                regex=regex,
-            )
-        finally:
-            nested_thread.join()
-
-        has_nested, rev_error, scan_cancelled, scan_io_error = nested_result[0]
-        if scan_cancelled or (cancelled.is_set() and was_cancelled):
-            return False, True, rev_error or fatal_error, None
-        if has_nested is not False:
-            return None
-
-        state.results.extend(speculative.results)
-        state.seen.update(speculative.seen)
-        state.cached_path = speculative.cached_path
-        state.cached_lines = speculative.cached_lines
-
-        first_io_error = scan_io_error or pass_io_error
-        if truncated or was_cancelled or fatal_error is not None:
-            return truncated, was_cancelled, fatal_error, first_io_error
-
-        for pass_args in passes[1:]:
-            truncated, was_cancelled, fatal_error, io_error = _run_rg_directory(
-                executable,
-                query,
-                case_mode,
-                state,
-                ignore_file_arg=ignore_file_arg,
-                internal_globs=internal_globs,
-                pass_args=pass_args,
-                superseded=superseded,
-                path_needle=path_needle,
-                extension_filter=extension_filter,
-                cancelled=cancelled,
-                regex=regex,
-            )
-            if first_io_error is None and io_error is not None:
-                first_io_error = io_error
-            if truncated or was_cancelled or fatal_error is not None:
-                return truncated, was_cancelled, fatal_error, first_io_error
-
-    return False, False, None, first_io_error
 
 
 def _find_ripgrep() -> str:

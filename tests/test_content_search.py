@@ -535,6 +535,225 @@ class ContentSearchTests(unittest.TestCase):
         self.assertEqual(fatal, "Ripgrep exited with status 2")
         self.assertIsNone(io_error)
 
+    def test_positive_only_nested_ignore_merges_on_fast_path(self) -> None:
+        (self.root / "outer.log").write_text("needle\n", encoding="utf-8")
+        proj = self.root / "proj"
+        (proj / "sub" / "deep").mkdir(parents=True)
+        (proj / "build").mkdir()
+        (proj / "deep" / "build").mkdir(parents=True)
+        (proj / "other").mkdir()
+        (proj / ".pynepadignore").write_text(
+            "*.log\nbuild/\n/anchored.txt\nsub/*.md\n",
+            encoding="utf-8",
+        )
+        for rel in (
+            "proj/a.log",
+            "proj/deep/b.log",
+            "proj/build/x.md",
+            "proj/deep/build/y.md",
+            "proj/other/build",
+            "proj/anchored.txt",
+            "proj/deep/anchored.txt",
+            "proj/sub/hit.md",
+            "proj/sub/deep/keep.md",
+            "proj/ok.txt",
+        ):
+            (self.root / rel).write_text("needle\n", encoding="utf-8")
+
+        expected = {
+            "outer.log",
+            "proj/other/build",
+            "proj/deep/anchored.txt",
+            "proj/sub/deep/keep.md",
+            "proj/ok.txt",
+        }
+        cold_ignore = WorkspaceIgnore(self.root)
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast merged path"),
+        ):
+            cold = self.search("needle", ignore=cold_ignore)
+        self.assertIsNone(cold["error"])
+        self.assertEqual({hit["path"] for hit in cold["results"]}, expected)
+
+        # Warm ignore already knows about nested ignore files and still stays fast.
+        self.assertTrue(cold_ignore.has_nested_ignore_files())
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast merged path (warm)"),
+        ):
+            warm = self.search("needle", ignore=cold_ignore)
+        self.assertIsNone(warm["error"])
+        self.assertEqual({hit["path"] for hit in warm["results"]}, expected)
+
+        with patch(
+            "backend.services.content_search._try_fast_disk_search",
+            return_value=None,
+        ):
+            walked = self.search("needle", ignore=WorkspaceIgnore(self.root))
+        self.assertEqual({hit["path"] for hit in walked["results"]}, expected)
+
+    def test_nested_ignore_with_negation_falls_back_zero_false_negatives(self) -> None:
+        from backend.services.content_search import _search_disk_walked as real_walk
+
+        (self.root / ".pynepadignore").write_text("*.md\n", encoding="utf-8")
+        (self.root / "root_hidden.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / "deep").mkdir(parents=True)
+        (self.root / "sub" / ".pynepadignore").write_text(
+            "!keep.md\n", encoding="utf-8"
+        )
+        (self.root / "sub" / "keep.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / "drop.md").write_text("needle\n", encoding="utf-8")
+        (self.root / "sub" / "deep" / ".pynepadignore").write_text(
+            "!deep_keep.md\n", encoding="utf-8"
+        )
+        (self.root / "sub" / "deep" / "deep_keep.md").write_text(
+            "needle\n", encoding="utf-8"
+        )
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            wraps=real_walk,
+        ) as spy:
+            response = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertEqual(spy.call_count, 1)
+        self.assertIsNone(response["error"])
+        self.assertEqual(
+            {hit["path"] for hit in response["results"]},
+            {"sub/keep.md", "sub/deep/deep_keep.md"},
+        )
+
+    def test_nested_ignore_brace_and_glob_meta_dir_fall_back(self) -> None:
+        from backend.services.content_search import _search_disk_walked as real_walk
+
+        brace_dir = self.root / "brace"
+        brace_dir.mkdir()
+        (brace_dir / ".pynepadignore").write_text("*.{md,txt}\n", encoding="utf-8")
+        (brace_dir / "a.md").write_text("needle\n", encoding="utf-8")
+        (brace_dir / "b.txt").write_text("needle\n", encoding="utf-8")
+        (brace_dir / "c.{md,txt}").write_text("needle\n", encoding="utf-8")
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            wraps=real_walk,
+        ) as spy:
+            brace_resp = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertEqual(spy.call_count, 1)
+        self.assertIsNone(brace_resp["error"])
+        self.assertEqual(
+            {hit["path"] for hit in brace_resp["results"]},
+            {"brace/a.md", "brace/b.txt"},
+        )
+
+        meta_dir = self.root / "dir[1]"
+        meta_dir.mkdir()
+        (meta_dir / ".pynepadignore").write_text("skip.md\n", encoding="utf-8")
+        (meta_dir / "skip.md").write_text("needle\n", encoding="utf-8")
+        (meta_dir / "keep.md").write_text("needle\n", encoding="utf-8")
+        (brace_dir / ".pynepadignore").unlink()
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            wraps=real_walk,
+        ) as spy:
+            meta_resp = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertEqual(spy.call_count, 1)
+        self.assertIsNone(meta_resp["error"])
+        self.assertEqual(
+            {hit["path"] for hit in meta_resp["results"]},
+            {
+                "brace/a.md",
+                "brace/b.txt",
+                "brace/c.{md,txt}",
+                "dir[1]/keep.md",
+            },
+        )
+
+    def test_nested_ignore_escaped_syntax_and_self_hide_fall_back(self) -> None:
+        from backend.services.content_search import _search_disk_walked as real_walk
+
+        sub = self.root / "sub"
+        sub.mkdir()
+        (sub / "ok.md").write_text("needle\n", encoding="utf-8")
+        (sub / "!bang.md").write_text("needle\n", encoding="utf-8")
+
+        for rule_text in ("\\!bang.md\n", ".*\n", "x/*\n"):
+            with self.subTest(rule_text=rule_text):
+                (sub / ".pynepadignore").write_text(rule_text, encoding="utf-8")
+                with patch(
+                    "backend.services.content_search._search_disk_walked",
+                    wraps=real_walk,
+                ) as spy:
+                    resp = self.search("needle", ignore=WorkspaceIgnore(self.root))
+                self.assertEqual(spy.call_count, 1)
+                self.assertIsNone(resp["error"])
+                with patch(
+                    "backend.services.content_search._try_fast_disk_search",
+                    return_value=None,
+                ):
+                    walked = self.search("needle", ignore=WorkspaceIgnore(self.root))
+                self.assertEqual(
+                    {hit["path"] for hit in resp["results"]},
+                    {hit["path"] for hit in walked["results"]},
+                )
+
+    def test_shallower_nested_ignore_hides_deeper_nested_ignore(self) -> None:
+        outer = self.root / "outer"
+        inner = outer / "inner"
+        inner.mkdir(parents=True)
+        (outer / ".pynepadignore").write_text("inner/\n", encoding="utf-8")
+        (outer / "visible.md").write_text("needle\n", encoding="utf-8")
+        (inner / ".pynepadignore").write_text("!unignored.md\n", encoding="utf-8")
+        (inner / "unignored.md").write_text("needle\n", encoding="utf-8")
+
+        with patch(
+            "backend.services.content_search._search_disk_walked",
+            side_effect=AssertionError("expected fast merged path"),
+        ):
+            resp = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertIsNone(resp["error"])
+        self.assertEqual({hit["path"] for hit in resp["results"]}, {"outer/visible.md"})
+
+        with patch(
+            "backend.services.content_search._try_fast_disk_search",
+            return_value=None,
+        ):
+            walked = self.search("needle", ignore=WorkspaceIgnore(self.root))
+        self.assertEqual(
+            {hit["path"] for hit in resp["results"]},
+            {hit["path"] for hit in walked["results"]},
+        )
+
+    def test_nested_ignore_cap_overflow_falls_back(self) -> None:
+        from backend.services.content_search import _search_disk_walked as real_walk
+
+        for name in ("a", "b"):
+            d = self.root / name
+            d.mkdir()
+            (d / ".pynepadignore").write_text("drop.md\n", encoding="utf-8")
+            (d / "drop.md").write_text("needle\n", encoding="utf-8")
+            (d / "keep.md").write_text("needle\n", encoding="utf-8")
+
+        with (
+            patch("backend.services.content_search.MAX_MERGED_NESTED_IGNORES", 1),
+            patch(
+                "backend.services.content_search._search_disk_walked",
+                wraps=real_walk,
+            ) as spy,
+        ):
+            resp = self.search("needle", ignore=WorkspaceIgnore(self.root))
+
+        self.assertEqual(spy.call_count, 1)
+        self.assertIsNone(resp["error"])
+        self.assertEqual(
+            {hit["path"] for hit in resp["results"]},
+            {"a/keep.md", "b/keep.md"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

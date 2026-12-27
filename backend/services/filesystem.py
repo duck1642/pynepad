@@ -165,10 +165,20 @@ class ChangeHandler(FileSystemEventHandler):
 
         if event.is_directory and event.event_type in ("created", "deleted", "moved"):
             # Directory moves can relocate nested ignore files to new bases.
-            self.tree.directory_layout_changed()
+            cleared_all = self.tree.directory_layout_changed(
+                changed_paths, event_type=event.event_type
+            )
             self.tree._filesystem_changed(
                 source, destination, event.is_directory, event.event_type
             )
+            if not cleared_all:
+                for path in changed_paths:
+                    if path is not None:
+                        self.tree.path_changed(
+                            path,
+                            invalidate_descendants=event.event_type
+                            in ("moved", "deleted"),
+                        )
             return
 
         self.tree._filesystem_changed(
@@ -337,7 +347,6 @@ class FileTree:
                         f"The destination already exists: {destination}"
                     ) from error
         if is_directory:
-            self.ignore.invalidate()
             with self._condition:
                 # Drop old cache entries so in-flight scans cannot repopulate them.
                 prefix = os.path.normcase(source).replace("\\", "/")
@@ -346,7 +355,9 @@ class FileTree:
                     if normalized == prefix or normalized.startswith(prefix + "/"):
                         del self._directories[key]
                 self._changed()
-            self._clear_tree_after_rule_change()
+            self.directory_layout_changed(
+                (source_path, destination_path), event_type="moved"
+            )
         elif any(
             WorkspaceIgnore.is_ignore_file(path)
             for path in (source_path, destination_path)
@@ -437,9 +448,8 @@ class FileTree:
             raise
 
         if is_dir_like:
-            self.ignore.invalidate()
             self._drop_cached_subtree(relative)
-            self._clear_tree_after_rule_change()
+            self.directory_layout_changed((target, None), event_type="deleted")
         elif WorkspaceIgnore.is_ignore_file(target):
             self.ignore_file_changed((target, None))
         self.path_changed(target, invalidate_descendants=True)
@@ -503,10 +513,45 @@ class FileTree:
             self.ignore.invalidate("" if relative == "." else relative)
         self._clear_tree_after_rule_change()
 
-    def directory_layout_changed(self) -> None:
-        """Rebuild visibility after a directory enters, leaves, or changes location."""
-        self.ignore.invalidate()
-        self._clear_tree_after_rule_change()
+    def directory_layout_changed(
+        self,
+        paths: tuple[Path, Path | None] | None = None,
+        *,
+        event_type: str | None = None,
+    ) -> bool:
+        """Invalidate ignore state affected by a directory layout change.
+
+        Return True if the whole tree cache was cleared.
+        """
+        if paths is None:
+            self.ignore.invalidate()
+            self._clear_tree_after_rule_change()
+            return True
+
+        bump_on_cached = event_type in ("created", "moved", None)
+        needs_full_clear = False
+        for path in paths:
+            if path is None:
+                continue
+            try:
+                relative = path.relative_to(self.root).as_posix()
+            except ValueError:
+                self.ignore.invalidate()
+                self._clear_tree_after_rule_change()
+                return True
+            if relative == ".":
+                self.ignore.invalidate()
+                self._clear_tree_after_rule_change()
+                return True
+            if self.ignore.invalidate_subtree(
+                relative, bump_on_cached=bump_on_cached
+            ):
+                needs_full_clear = True
+
+        if needs_full_clear:
+            self._clear_tree_after_rule_change()
+            return True
+        return False
 
     def uses_modified_sort(self) -> bool:
         with self._condition:

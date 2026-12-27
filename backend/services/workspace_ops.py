@@ -143,35 +143,25 @@ def search_workspace_names(
             "error": errors[0] if errors else None,
         }
 
-    for directory, folders, files in os.walk(
-        tree.root, followlinks=False, onerror=on_error
+    for dir_rel, _dir_path, visible_dirs, visible_files in tree.ignore.walk_visible(
+        tree.root, on_error=on_error
     ):
         if not is_current():
             return response()
-        parent = Path(directory)
-        subfolders: list[str] = []
-        for entries, is_folder in ((folders, True), (files, False)):
-            for name in entries:
-                if not is_folder and needle not in name.casefold():
-                    continue
-                item = parent / name
-                is_directory = is_folder and not item.is_symlink()
-                path = item.relative_to(tree.root).as_posix()
-                if tree.ignore.is_excluded(path, is_directory=is_directory):
-                    continue
-                if is_directory and not item.is_junction():
-                    subfolders.append(name)
+        dir_prefix = f"{dir_rel}/" if dir_rel else ""
+        for entries, is_directory in ((visible_dirs, True), (visible_files, False)):
+            for entry in entries:
+                name = entry.name
                 if needle not in name.casefold():
                     continue
                 results.append(
                     {
-                        "path": path,
+                        "path": f"{dir_prefix}{name}",
                         "is_directory": is_directory,
                     }
                 )
                 if len(results) == limit:
                     return response(truncated=True)
-        folders[:] = subfolders
     return response()
 
 

@@ -10,7 +10,6 @@ import queue
 import re
 import sqlite3
 import stat
-import sys
 import threading
 import time
 from bisect import bisect_right
@@ -45,6 +44,11 @@ from backend.services.index_schema import (
     create_schema,
     empty_metadata_query,
 )
+from backend.services.workspace_ignore import (
+    WorkspaceIgnore,
+    _is_real_directory,
+    _is_regular_non_junction,
+)
 
 LOGGER = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.1
@@ -71,12 +75,15 @@ class WorkspaceIndex:
         database_path: Path,
         is_hidden: Callable[[str, bool], bool],
         on_status: Callable[[IndexStatus], None] | None = None,
+        *,
+        ignore: WorkspaceIgnore | None = None,
     ) -> None:
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise NotADirectoryError(str(self.root))
         self.database_path = database_path
         self._is_hidden_callback = is_hidden
+        self._ignore = ignore
         self._on_status = on_status
         self._condition = threading.Condition()
         self._queue: queue.Queue[_Task | None] = queue.Queue()
@@ -504,68 +511,93 @@ class WorkspaceIndex:
                     raise error
                 LOGGER.warning("Skipping unreadable index directory: %s", error)
 
-        validated_folders: set[str] = set()
         paths: list[tuple[str, Path]] = []
-        for folder, directories, filenames in os.walk(
-            start, onerror=on_scan_error, followlinks=False
-        ):
-            directory = Path(folder)
-            if folder not in validated_folders:
+        if self._ignore is not None:
+            for dir_rel, dir_path, visible_dirs, visible_files in self._ignore.walk_visible(
+                start,
+                on_error=on_scan_error,
+                cancelled=self._is_closed,
+            ):
+                if collected_dirs is not None and dir_rel:
+                    collected_dirs.add(self._path_key(dir_rel))
+                dir_prefix = f"{dir_rel}/" if dir_rel else ""
+                for entry in visible_files:
+                    name = entry.name
+                    if not self._is_markdown(name):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError as error:
+                        on_scan_error(error)
+                        continue
+                    if _is_regular_non_junction(info):
+                        paths.append((f"{dir_prefix}{name}", Path(entry.path)))
+            paths.sort(key=lambda item: (self._path_key(item[0]), item[0]))
+            return paths
+
+        # Fallback path when no WorkspaceIgnore instance was supplied.
+        try:
+            start_inside = (
+                not start.is_symlink()
+                and not start.is_junction()
+                and start.resolve().is_relative_to(self.root)
+            )
+        except OSError as error:
+            on_scan_error(error)
+            return []
+        if not start_inside:
+            return []
+
+        start_rel = "" if start == self.root else start.relative_to(self.root).as_posix()
+        pending: list[tuple[str, str]] = [(str(start), start_rel)]
+        while pending:
+            folder, dir_rel = pending.pop()
+            if collected_dirs is not None and dir_rel:
+                collected_dirs.add(self._path_key(dir_rel))
+            try:
+                with os.scandir(folder) as entries:
+                    raw_entries = list(entries)
+            except OSError as error:
+                on_scan_error(error)
+                continue
+            dir_prefix = f"{dir_rel}/" if dir_rel else ""
+            subfolders: list[tuple[str, str]] = []
+            for entry in raw_entries:
+                name = entry.name
                 try:
-                    inside_root = (
-                        not directory.is_symlink()
-                        and not directory.is_junction()
-                        and directory.resolve().is_relative_to(self.root)
-                    )
+                    is_dir = entry.is_dir(follow_symlinks=False)
                 except OSError as error:
                     on_scan_error(error)
-                    inside_root = False
-                if not inside_root:
-                    directories.clear()
                     continue
-                validated_folders.add(folder)
-                if collected_dirs is not None and directory != self.root:
-                    collected_dirs.add(
-                        self._path_key(directory.relative_to(self.root).as_posix())
-                    )
-            kept_directories: list[str] = []
-            for name in directories:
-                if name.casefold() in (".git", ".pynepad"):
+                relative = f"{dir_prefix}{name}"
+                if is_dir:
+                    if name.casefold() in (".git", ".pynepad"):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError as error:
+                        on_scan_error(error)
+                        continue
+                    if not _is_real_directory(info):
+                        continue
+                    if self._hidden(relative, is_directory=True):
+                        continue
+                    if collected_dirs is not None:
+                        collected_dirs.add(self._path_key(relative))
+                    subfolders.append((entry.path, relative))
                     continue
-                child = directory / name
-                relative_child = child.relative_to(self.root).as_posix()
-                try:
-                    child_inside_root = (
-                        not child.is_symlink()
-                        and not child.is_junction()
-                        and child.resolve().is_relative_to(self.root)
-                    )
-                except OSError as error:
-                    on_scan_error(error)
-                    child_inside_root = False
-                if not child_inside_root:
-                    continue
-                if self._hidden(relative_child, is_directory=True):
-                    continue
-                validated_folders.add(str(child))
-                if collected_dirs is not None:
-                    collected_dirs.add(self._path_key(relative_child))
-                kept_directories.append(name)
-            directories[:] = kept_directories
-            for name in filenames:
                 if not self._is_markdown(name):
                     continue
-                path = directory / name
-                relative = path.relative_to(self.root).as_posix()
                 if self._hidden(relative, is_directory=False):
                     continue
                 try:
-                    info = path.stat(follow_symlinks=False)
+                    info = entry.stat(follow_symlinks=False)
                 except OSError as error:
                     on_scan_error(error)
                     continue
                 if _is_regular_non_junction(info):
-                    paths.append((relative, path))
+                    paths.append((relative, Path(entry.path)))
+            pending.extend(reversed(subfolders))
         paths.sort(key=lambda item: (self._path_key(item[0]), item[0]))
         return paths
 
@@ -1088,14 +1120,6 @@ class WorkspaceIndex:
     def _is_closed(self) -> bool:
         with self._condition:
             return self._closed
-
-
-def _is_regular_non_junction(info: os.stat_result) -> bool:
-    """Return True for regular files, rejecting symlinks and Windows mount points."""
-    return stat.S_ISREG(info.st_mode) and not (
-        sys.platform == "win32"
-        and getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
-    )
 
 
 def _load_link_extractor() -> Callable[[str], list[tuple[str, int, int]]]:

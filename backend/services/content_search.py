@@ -281,24 +281,23 @@ def search_content(
     ):
         batch: list[str] = []
         batch_length = _rg_command_length(rg, query, case_mode, path_count=0, regex=regex)
-        pending: list[tuple[str, str]] = [(str(root), "")]
-        while pending:
+        for dir_rel, _dir_path, _visible_dirs, visible_files in (
+            workspace_ignore.walk_visible(
+                root,
+                on_error=on_walk_error,
+                cancelled=cancel_event.is_set,
+                expected_revision=ignore_revision,
+                scandir=os.scandir,
+            )
+        ):
             if cancel_event.is_set():
                 response["cancelled"] = True
                 break
             if workspace_ignore.revision != ignore_revision:
                 response["error"] = _VISIBILITY_CHANGED
                 break
-            directory, prefix = pending.pop()
-            try:
-                with os.scandir(directory) as entries:
-                    items = list(entries)
-            except OSError as error:
-                on_walk_error(error)
-                continue
-
-            subfolders: list[tuple[str, str]] = []
-            for entry in items:
+            prefix = f"{dir_rel}/" if dir_rel else ""
+            for entry in visible_files:
                 if cancel_event.is_set():
                     response["cancelled"] = True
                     break
@@ -307,26 +306,6 @@ def search_content(
                     break
                 name = entry.name
                 relative = f"{prefix}{name}"
-                try:
-                    is_dir = entry.is_dir(follow_symlinks=False)
-                except OSError as error:
-                    on_walk_error(error)
-                    continue
-                if is_dir:
-                    try:
-                        info = entry.stat(follow_symlinks=False)
-                        if not _is_real_directory(info):
-                            continue
-                        excluded = workspace_ignore.is_excluded(
-                            relative, is_directory=True
-                        )
-                    except OSError as error:
-                        on_walk_error(error)
-                        continue
-                    if not excluded:
-                        subfolders.append((entry.path, f"{relative}/"))
-                    continue
-
                 key = _path_key(relative)
                 if key in superseded:
                     continue
@@ -335,8 +314,6 @@ def search_content(
                 if not _matches_filters(relative, path_needle, extension_filter):
                     continue
                 try:
-                    if workspace_ignore.is_excluded(relative):
-                        continue
                     info = entry.stat(follow_symlinks=False)
                 except OSError as error:
                     on_walk_error(error)
@@ -416,7 +393,16 @@ def search_content(
                 or response["error"] is not None
             ):
                 break
-            pending.extend(reversed(subfolders))
+
+        if (
+            not response["cancelled"]
+            and not response["truncated"]
+            and response["error"] is None
+        ):
+            if cancel_event.is_set():
+                response["cancelled"] = True
+            elif workspace_ignore.revision != ignore_revision:
+                response["error"] = _VISIBILITY_CHANGED
 
         if (
             batch

@@ -30,7 +30,7 @@ from backend.services.content_search import (
     _path_key,
 )
 from backend.services.file_kinds import is_editor_text_file
-from backend.services.workspace_ignore import WorkspaceIgnore
+from backend.services.workspace_ignore import WorkspaceIgnore, _is_regular_non_junction
 
 MAX_REPLACE_FILES = 500
 MAX_PREVIEW_LINES_PER_FILE = 10
@@ -261,34 +261,24 @@ def preview_replace(
     extension_filter = _normalize_extensions(extensions)
     dirty_keys = {_path_key(path) for path in dirty_paths}
 
-    for directory, folders, files in os.walk(root, followlinks=False):
-        parent = Path(directory)
-        retained_folders: list[str] = []
-        for name in sorted(folders):
-            folder = parent / name
-            relative = folder.relative_to(root).as_posix()
-            try:
-                is_link = folder.is_symlink() or folder.is_junction()
-                excluded = workspace_ignore.is_excluded(relative, is_directory=True)
-            except OSError:
-                continue
-            if not is_link and not excluded:
-                retained_folders.append(name)
-        folders[:] = retained_folders
+    for dir_rel, _dir_path, visible_dirs, visible_files in workspace_ignore.walk_visible(
+        root
+    ):
+        visible_dirs.sort(key=lambda entry: entry.name)
+        dir_prefix = f"{dir_rel}/" if dir_rel else ""
 
-        for name in sorted(files):
-            path = parent / name
-            relative = path.relative_to(root).as_posix()
+        for entry in sorted(visible_files, key=lambda item: item.name):
+            name = entry.name
             if not is_editor_text_file(name):
                 continue
+            relative = f"{dir_prefix}{name}"
             if not _matches_filters(relative, path_needle, extension_filter):
                 continue
             try:
-                if path.is_symlink() or path.is_junction():
-                    continue
-                if workspace_ignore.is_excluded(relative):
-                    continue
+                info = entry.stat(follow_symlinks=False)
             except OSError:
+                continue
+            if not _is_regular_non_junction(info):
                 continue
             if _path_key(relative) in dirty_keys:
                 response["skipped_dirty"].append(relative)

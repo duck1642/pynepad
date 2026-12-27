@@ -1420,6 +1420,36 @@ class IndexSchemaAndQueryTests(unittest.TestCase):
         )
         self.assertEqual(facets["malformed_notes"], [])
 
+    def test_collect_notes_with_ignore_skips_child_resolve(self) -> None:
+        from backend.services.workspace_ignore import WorkspaceIgnore
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as db_tmp:
+            root = Path(tmp).resolve()
+            (root / ".pynepadignore").write_text("*.md\n!keep.md\nignored/\n", encoding="utf-8")
+            (root / "keep.md").write_text("ok", encoding="utf-8")
+            (root / "skip.md").write_text("no", encoding="utf-8")
+            (root / "ignored").mkdir()
+            (root / "ignored" / "keep.md").write_text("no", encoding="utf-8")
+            (root / "notes").mkdir()
+            (root / "notes" / ".pynepadignore").write_text("!local.md\n", encoding="utf-8")
+            (root / "notes" / "local.md").write_text("ok", encoding="utf-8")
+            (root / "notes" / "hidden.md").write_text("no", encoding="utf-8")
+            ignore = WorkspaceIgnore(root)
+            index = WorkspaceIndex(
+                root,
+                Path(db_tmp) / "idx.sqlite3",
+                lambda rel, is_dir: ignore.is_hidden(rel, is_directory=is_dir),
+                ignore=ignore,
+            )
+            self.addCleanup(index.close)
+            collected_dirs: set[str] = {""}
+            with patch.object(
+                Path, "resolve", side_effect=AssertionError("unexpected resolve()")
+            ):
+                paths = index._collect_notes(root, collected_dirs=collected_dirs)
+            self.assertEqual([rel for rel, _ in paths], ["keep.md", "notes/local.md"])
+            self.assertEqual(collected_dirs, {"", "notes"})
+
 
 if __name__ == "__main__":
     unittest.main()

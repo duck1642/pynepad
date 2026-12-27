@@ -113,6 +113,62 @@ class WorkspaceOpsTests(unittest.TestCase):
             {"items": [], "truncated": False, "error": None},
         )
 
+    def test_search_workspace_names_uses_catalog_and_falls_back_when_none(self) -> None:
+        (self.root / "alpha.md").write_bytes(b"")
+        calls: list[tuple[str, int, int]] = []
+
+        def hit_catalog(
+            query: str,
+            expected_revision: int,
+            is_current: object,
+            limit: int,
+        ) -> dict[str, object]:
+            calls.append((query, expected_revision, limit))
+            return {
+                "items": [{"path": "alpha.md", "is_directory": False}],
+                "truncated": False,
+                "error": None,
+            }
+
+        with patch.object(
+            self.tree.ignore,
+            "walk_visible",
+            side_effect=AssertionError("walk_visible must not run on catalog hit"),
+        ):
+            res = search_workspace_names(
+                self.tree,
+                "alpha",
+                is_current=lambda: True,
+                limit=25,
+                catalog_search=hit_catalog,  # type: ignore[arg-type]
+            )
+        self.assertEqual(
+            res,
+            {
+                "items": [{"path": "alpha.md", "is_directory": False}],
+                "truncated": False,
+                "error": None,
+            },
+        )
+        self.assertEqual(calls, [("alpha", self.tree.ignore.revision, 25)])
+
+        # Returning None (e.g. while scanning or stale revision) falls back cleanly.
+        fallback = search_workspace_names(
+            self.tree,
+            "alpha",
+            is_current=lambda: True,
+            limit=25,
+            catalog_search=lambda _q, _r, _c, _l: None,
+        )
+        self.assertEqual(
+            fallback,
+            {
+                "items": [{"path": "alpha.md", "is_directory": False}],
+                "truncated": False,
+                "error": None,
+            },
+        )
+
     def test_delete_workspace_entry_mode_mismatch_and_invalid_modes(self) -> None:
         note = self.root / "keep.md"
         note.write_text("keep", encoding="utf-8")

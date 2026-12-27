@@ -123,10 +123,21 @@ def search_workspace_names(
     *,
     is_current: Callable[[], bool],
     limit: int = 500,
+    catalog_search: (
+        Callable[[str, int, Callable[[], bool], int], dict[str, object] | None] | None
+    ) = None,
 ) -> dict[str, object]:
     """Search workspace entry names with cooperative cancellation and truncation."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("A search term is required")
+    if catalog_search is not None:
+        if not is_current():
+            return {"items": [], "truncated": False, "error": None}
+        cached = catalog_search(query, tree.ignore.revision, is_current, limit)
+        if not is_current():
+            return {"items": [], "truncated": False, "error": None}
+        if cached is not None:
+            return cached
     needle = query.casefold()
     results: list[dict[str, object]] = []
     errors: list[str] = []

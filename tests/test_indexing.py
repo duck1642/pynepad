@@ -1450,6 +1450,244 @@ class IndexSchemaAndQueryTests(unittest.TestCase):
             self.assertEqual([rel for rel, _ in paths], ["keep.md", "notes/local.md"])
             self.assertEqual(collected_dirs, {"", "notes"})
 
+    def test_catalog_parity_unicode_and_revision_invalidation(self) -> None:
+        from backend.services.workspace_ignore import WorkspaceIgnore
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as db_tmp:
+            root = Path(tmp).resolve()
+            (root / ".pynepadignore").write_text("hidden/\n*.tmp\n", encoding="utf-8")
+            (root / "hidden").mkdir()
+            (root / "hidden" / "Match.md").write_text("secret", encoding="utf-8")
+            (root / "skip.tmp").write_text("tmp", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "Match.md").write_text("ok", encoding="utf-8")
+            (root / "docs" / "Çalışma Notu.md").write_text("tr", encoding="utf-8")
+            (root / "match-folder").mkdir()
+            (root / "match-folder" / "asset.png").write_bytes(b"png")
+            (root / "match-folder" / "NestedMatch.txt").write_text("ok", encoding="utf-8")
+            for i in range(6):
+                (root / f"item-{i}.md").write_text("x", encoding="utf-8")
+
+            ignore = WorkspaceIgnore(root)
+            index = WorkspaceIndex(
+                root,
+                Path(db_tmp) / "catalog.sqlite3",
+                lambda rel, is_dir: ignore.is_hidden(rel, is_directory=is_dir),
+                ignore=ignore,
+            )
+            self.addCleanup(index.close)
+
+            # Before first scan completes, catalog returns None (caller falls back).
+            self.assertIsNone(
+                index.search_catalog("match", ignore.revision, lambda: True, 50)
+            )
+
+            index.start()
+            self.assertTrue(index.wait_until_ready())
+
+            # Compare exact order, items, and truncation against walk_visible scan.
+            for query, limit in (("MATCH", 50), ("match", 2), ("çalışma", 50), ("item-", 3)):
+                expected: list[dict[str, object]] = []
+                truncated = False
+                needle = query.casefold()
+                for dir_rel, _dp, vis_dirs, vis_files in ignore.walk_visible(root):
+                    prefix = f"{dir_rel}/" if dir_rel else ""
+                    for entries, is_dir in ((vis_dirs, True), (vis_files, False)):
+                        for entry in entries:
+                            if needle in entry.name.casefold():
+                                expected.append({"path": f"{prefix}{entry.name}", "is_directory": is_dir})
+                                if len(expected) == limit:
+                                    truncated = True
+                                    break
+                        if truncated:
+                            break
+                    if truncated:
+                        break
+                actual = index.search_catalog(query, ignore.revision, lambda: True, limit)
+                self.assertEqual(
+                    actual,
+                    {"items": expected, "truncated": truncated, "error": None},
+                )
+
+            # Hidden and ignored entries are absent.
+            hidden_res = index.search_catalog("skip", ignore.revision, lambda: True, 50)
+            self.assertEqual(hidden_res, {"items": [], "truncated": False, "error": None})
+
+            # Revision mismatch invalidates catalog immediately until reconciled.
+            (root / ".pynepadignore").write_text("hidden/\n", encoding="utf-8")
+            new_rev = ignore.invalidate()
+            self.assertIsNone(index.search_catalog("skip", new_rev, lambda: True, 50))
+            self.assertTrue(index.wait_until_ready())
+            after_reconcile = index.search_catalog("skip", ignore.revision, lambda: True, 50)
+            self.assertEqual(
+                after_reconcile,
+                {"items": [{"path": "skip.tmp", "is_directory": False}], "truncated": False, "error": None},
+            )
+
+            # Cooperative cancellation stops catalog search cleanly.
+            self.assertEqual(
+                index.search_catalog("match", ignore.revision, lambda: False, 50),
+                {"items": [], "truncated": False, "error": None},
+            )
+
+    def test_catalog_incremental_create_delete_move_and_hidden_updates(self) -> None:
+        from backend.services.workspace_ignore import WorkspaceIgnore
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as db_tmp:
+            root = Path(tmp).resolve()
+            (root / ".pynepadignore").write_text("secret/\n*.log\n", encoding="utf-8")
+            (root / "base.txt").write_text("base", encoding="utf-8")
+            (root / "folder").mkdir()
+            (root / "folder" / "inside.md").write_text("inside", encoding="utf-8")
+            (root / "CaseNote.md").write_text("case", encoding="utf-8")
+
+            ignore = WorkspaceIgnore(root)
+            index = WorkspaceIndex(
+                root,
+                Path(db_tmp) / "inc.sqlite3",
+                lambda rel, is_dir: ignore.is_hidden(rel, is_directory=is_dir),
+                ignore=ignore,
+            )
+            self.addCleanup(index.close)
+            index.start()
+            self.assertTrue(index.wait_until_ready())
+
+            # Create visible file + ignored file.
+            (root / "brand_new.txt").write_text("new", encoding="utf-8")
+            (root / "ignored.log").write_text("log", encoding="utf-8")
+            index.update_catalog_path("brand_new.txt")
+            index.update_catalog_path("ignored.log")
+            self.assertEqual(
+                index.search_catalog("brand_new", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [{"path": "brand_new.txt", "is_directory": False}],
+            )
+            self.assertEqual(
+                index.search_catalog("ignored.log", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [],
+            )
+
+            # Create nested file whose parent dir wasn't added separately.
+            (root / "fresh_dir").mkdir()
+            (root / "fresh_dir" / "deep.txt").write_text("deep", encoding="utf-8")
+            index.update_catalog_path("fresh_dir/deep.txt")
+            deep_items = index.search_catalog("fresh_dir", ignore.revision, lambda: True, 50)["items"]  # type: ignore[index]
+            self.assertIn({"path": "fresh_dir", "is_directory": True}, deep_items)
+
+            # Delete directory subtree and verify both base and nested entries vanish.
+            index.remove_catalog_path("folder", is_directory=True)
+            self.assertEqual(
+                index.search_catalog("inside", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [],
+            )
+
+            # Move/rename with case-only change updates canonical casing.
+            (root / "CaseNote.md").rename(root / "casenote.md")
+            index.remove_catalog_path("CaseNote.md", is_directory=False)
+            index.update_catalog_path("casenote.md", is_directory=False)
+            self.assertEqual(
+                index.search_catalog("casenote", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [{"path": "casenote.md", "is_directory": False}],
+            )
+
+            # Delete newly added directory and ensure recreate only exposes new children.
+            index.remove_catalog_path("fresh_dir", is_directory=True)
+            self.assertEqual(
+                index.search_catalog("deep", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [],
+            )
+            (root / "fresh_dir" / "deep.txt").unlink()
+            (root / "fresh_dir" / "reborn.txt").write_text("ok", encoding="utf-8")
+            index.update_catalog_path("fresh_dir", is_directory=True)
+            self.assertEqual(
+                index.search_catalog("deep", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [],
+            )
+            self.assertEqual(
+                index.search_catalog("reborn", ignore.revision, lambda: True, 50)["items"],  # type: ignore[index]
+                [{"path": "fresh_dir/reborn.txt", "is_directory": False}],
+            )
+
+    def test_bridge_open_workspace_wires_ignore_and_catalog_search(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as meta_tmp:
+            root = Path(tmp).resolve()
+            meta = Path(meta_tmp).resolve()
+            (root / ".pynepadignore").write_text("secret/\n", encoding="utf-8")
+            (root / "secret").mkdir()
+            (root / "secret" / "hidden_doc.md").write_text("no", encoding="utf-8")
+            (root / "visible_doc.txt").write_text("yes", encoding="utf-8")
+
+            bridge = Bridge(
+                index_directory=meta / "bridge-index",
+                recovery_directory=meta / "recovery",
+            )
+            try:
+                snapshot = bridge.open_workspace(str(root))
+                workspace_id = snapshot["workspace_id"]
+                assert bridge._index is not None
+                assert bridge._tree is not None
+                self.assertIs(bridge._index._ignore, bridge._tree.ignore)
+                self.assertTrue(bridge._index.wait_until_ready())
+
+                # Search hits catalog (no walk_visible call).
+                with patch.object(
+                    bridge._tree.ignore,
+                    "walk_visible",
+                    side_effect=AssertionError("expected catalog hit"),
+                ):
+                    res = bridge.search_workspace(workspace_id, "visible_doc")
+                self.assertEqual(
+                    res,
+                    {
+                        "items": [{"path": "visible_doc.txt", "is_directory": False}],
+                        "truncated": False,
+                        "error": None,
+                    },
+                )
+
+                # Create, rename, and delete via bridge update catalog immediately.
+                note_rel = bridge.create_note(workspace_id, "", "created_note")
+                dir_rel = bridge.create_directory(workspace_id, "", "created_dir")
+                with patch.object(
+                    bridge._tree.ignore,
+                    "walk_visible",
+                    side_effect=AssertionError("expected catalog hit"),
+                ):
+                    self.assertEqual(
+                        bridge.search_workspace(workspace_id, "created_note")["items"],
+                        [{"path": note_rel, "is_directory": False}],
+                    )
+                    self.assertEqual(
+                        bridge.search_workspace(workspace_id, "created_dir")["items"],
+                        [{"path": dir_rel, "is_directory": True}],
+                    )
+                bridge.commit_move(workspace_id, note_rel, "renamed_note.md", None, [])
+                with patch.object(
+                    bridge._tree.ignore,
+                    "walk_visible",
+                    side_effect=AssertionError("expected catalog hit"),
+                ):
+                    self.assertEqual(
+                        bridge.search_workspace(workspace_id, "created_note")["items"],
+                        [],
+                    )
+                    self.assertEqual(
+                        bridge.search_workspace(workspace_id, "renamed_note")["items"],
+                        [{"path": "renamed_note.md", "is_directory": False}],
+                    )
+                bridge.set_deletion_mode(workspace_id, "permanent")
+                bridge.delete_entry(workspace_id, "renamed_note.md", "permanent")
+                with patch.object(
+                    bridge._tree.ignore,
+                    "walk_visible",
+                    side_effect=AssertionError("expected catalog hit"),
+                ):
+                    self.assertEqual(
+                        bridge.search_workspace(workspace_id, "renamed_note")["items"],
+                        [],
+                    )
+            finally:
+                bridge._close()
+
 
 if __name__ == "__main__":
     unittest.main()

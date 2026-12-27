@@ -649,6 +649,11 @@ class Bridge:
         """Delete a workspace file or folder using the confirmed deletion mode."""
         with self._lock:
             tree = self._require_tree(workspace_id)
+
+            def recheck_deleted(target: str, is_dir: bool) -> None:
+                self._remove_catalog_path(target, is_directory=is_dir)
+                self._recheck_index(target, is_directory=is_dir)
+
             result, self._active_note, self._open_notes = delete_workspace_entry(
                 tree,
                 path,
@@ -656,9 +661,7 @@ class Bridge:
                 active_note=self._active_note,
                 open_notes=self._open_notes,
                 open_notes_registered=self._open_notes_registered,
-                recheck_index=lambda target, is_dir: self._recheck_index(
-                    target, is_directory=is_dir
-                ),
+                recheck_index=recheck_deleted,
             )
             return result
 
@@ -668,6 +671,7 @@ class Bridge:
             raise ValueError("A search term is required")
         with self._lock:
             tree = self._require_tree(workspace_id)
+            index = self._index
             self._search_generation += 1
             generation = self._search_generation
             ignore_revision = tree.ignore.revision
@@ -679,7 +683,12 @@ class Bridge:
                 and tree.ignore.revision == ignore_revision
             )
 
-        return search_workspace_names(tree, query, is_current=is_current)
+        return search_workspace_names(
+            tree,
+            query,
+            is_current=is_current,
+            catalog_search=index.search_catalog if index is not None else None,
+        )
 
     def search_workspace_content(
         self,
@@ -799,16 +808,27 @@ class Bridge:
             ) -> None:
                 if index is None:
                     return
-                for path in (source, destination):
+                is_move = destination is not None
+                for path, is_move_source in ((source, is_move), (destination, False)):
                     if path is None or not path.is_relative_to(tree.root):
                         continue
                     relative = path.relative_to(tree.root).as_posix()
                     if tree.ignore.is_internal_path(relative):
                         continue
                     if relative == "." or tree.ignore.is_ignore_file(path):
+                        index.invalidate_catalog()
                         index.reconcile()
-                    elif is_directory or path.suffix.lower() == ".md":
-                        index.recheck_path(relative)
+                    else:
+                        if is_move_source:
+                            index.remove_catalog_path(
+                                relative, is_directory=is_directory
+                            )
+                        else:
+                            index.update_catalog_path(
+                                relative, is_directory=is_directory
+                            )
+                        if is_directory or path.suffix.lower() == ".md":
+                            index.recheck_path(relative)
 
             tree = FileTree(
                 Path(workspace_root), self._tree_changed, self._note_changed,
@@ -830,6 +850,7 @@ class Bridge:
                         path, is_directory=is_directory
                     ),
                     self._index_changed,
+                    ignore=tree.ignore,
                 )
                 workspace_index.start()
                 index = workspace_index
@@ -883,9 +904,36 @@ class Bridge:
         if tree.ignore.is_internal_path(relative):
             return
         if tree.ignore.is_ignore_file(Path(relative)):
+            index.invalidate_catalog()
             index.reconcile()
         elif is_directory or relative.lower().endswith(".md"):
             index.recheck_path(relative)
+
+    def _update_catalog_path(self, path: str, *, is_directory: bool = False) -> None:
+        index, tree = self._index, self._tree
+        if index is None or tree is None:
+            return
+        relative = Path(path).as_posix()
+        if tree.ignore.is_internal_path(relative):
+            return
+        if tree.ignore.is_ignore_file(Path(relative)):
+            index.invalidate_catalog()
+            index.reconcile()
+            return
+        index.update_catalog_path(relative, is_directory=is_directory)
+
+    def _remove_catalog_path(self, path: str, *, is_directory: bool = False) -> None:
+        index, tree = self._index, self._tree
+        if index is None or tree is None:
+            return
+        relative = Path(path).as_posix()
+        if tree.ignore.is_internal_path(relative):
+            return
+        if tree.ignore.is_ignore_file(Path(relative)):
+            index.invalidate_catalog()
+            index.reconcile()
+            return
+        index.remove_catalog_path(relative, is_directory=is_directory)
 
     def get_index_status(self, workspace_id: str) -> IndexStatus:
         with self._lock:
@@ -1051,6 +1099,7 @@ class Bridge:
             )
             parent = Path(target_path).parent.as_posix()
             tree.refresh(None if parent in ("", ".") else parent)
+            self._update_catalog_path(result["path"])
             self._recheck_index(result["path"])
             return result
 
@@ -1115,13 +1164,16 @@ class Bridge:
             path = self._require_tree(workspace_id).create_entry(
                 directory, markdown_name(name), False
             )
+            self._update_catalog_path(path)
             self._recheck_index(path)
             return path
 
     def create_directory(self, workspace_id: str, directory: str, name: str) -> str:
         """Create one folder in the active workspace."""
         with self._lock:
-            return self._require_tree(workspace_id).create_entry(directory, name, True)
+            path = self._require_tree(workspace_id).create_entry(directory, name, True)
+            self._update_catalog_path(path, is_directory=True)
+            return path
 
     def plan_link_targets(
         self,
@@ -1189,6 +1241,13 @@ class Bridge:
                 self._active_note = next_active
                 self._open_notes = next_open
 
+            def recheck_moved(target: str, is_dir: bool) -> None:
+                if target == source and target != destination:
+                    self._remove_catalog_path(target, is_directory=is_dir)
+                else:
+                    self._update_catalog_path(target, is_directory=is_dir)
+                self._recheck_index(target, is_directory=is_dir)
+
             return commit_workspace_move(
                 tree,
                 self._history,
@@ -1203,9 +1262,7 @@ class Bridge:
                     workspace_id, s, r
                 ),
                 on_paths_moved=apply_moved_state,
-                recheck_index=lambda target, is_dir: self._recheck_index(
-                    target, is_directory=is_dir
-                ),
+                recheck_index=recheck_moved,
                 note_changed=self._note_changed,
             )
 
@@ -1303,6 +1360,7 @@ class Bridge:
             relative_href = posixpath.relpath(
                 saved["path"], posixpath.dirname(note_relative) or "."
             )
+            self._update_catalog_path(saved["path"])
             self._tree_changed()
             return {
                 "path": saved["path"],
@@ -1334,6 +1392,7 @@ class Bridge:
             relative_href = posixpath.relpath(
                 saved["path"], posixpath.dirname(note_relative) or "."
             )
+            self._update_catalog_path(saved["path"])
             self._tree_changed()
             return {
                 "path": saved["path"],

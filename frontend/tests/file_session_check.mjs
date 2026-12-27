@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { undoDepth } from '@codemirror/commands'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { createServer } from 'vite'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
 try {
@@ -45,6 +48,51 @@ try {
 
   // 3. The first edit is persisted immediately, with both trailing and periodic updates.
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+
+  // Inspect a disk-backed draft after the failed save and before retry.
+  for (const conflict of [false, true]) {
+    const dir = await mkdtemp(join(tmpdir(), 'pynepad-failed-save-'))
+    const draftPath = join(dir, 'draft.json')
+    let disk = { path: 'failed.md', content: 'original', version: '1', has_bom: false }
+    let revision = 0
+    const drafts = new Map()
+    const failed = new FileSession({
+      initialPath: disk.path, initialSnapshot: { ...disk }, draftId: 'workspace',
+      getDraft: async () => [],
+      saveDraft: async (_id, _path, text, version) => {
+        const rev = String(++revision)
+        drafts.set(rev, { text, version })
+        await writeFile(draftPath, JSON.stringify([...drafts.values()]))
+        return rev
+      },
+      discardDraft: async (_id, _path, rev) => {
+        drafts.delete(rev)
+        await writeFile(draftPath, JSON.stringify([...drafts.values()]))
+      },
+      read: async () => ({ ok: true, file: { ...disk } }),
+      save: async () => { throw new Error('injected save failure') },
+      getPreferences: () => ({ autosave: false, auto_reload: true, reload_notice: true }),
+      getFreezeEditors: () => false, onDocumentLoaded: () => {},
+    })
+    try {
+      failed.start()
+      await failed.waitForLoad()
+      failed.onEditorTextChange('first')
+      await delay(20)
+      failed.onEditorTextChange('latest unsaved text')
+      if (conflict) disk = { ...disk, content: 'external change', version: '2' }
+      const originalConsoleError = console.error
+      console.error = () => {}
+      try { assert.equal(await failed.save(), false) } finally { console.error = originalConsoleError }
+      assert.equal(failed.conflict, conflict)
+      assert.equal(failed.text, 'latest unsaved text')
+      assert.deepEqual(JSON.parse(await readFile(draftPath, 'utf8')), [{ text: 'latest unsaved text', version: '1' }])
+      assert.equal(disk.content, conflict ? 'external change' : 'original')
+    } finally {
+      failed.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
   // A delayed recovery read must not discard a draft based on an obsolete opening snapshot.
   for (const missing of [false, true]) {
     const opening = { path: 'race.txt', content: 'draft content', version: '2', has_bom: false }

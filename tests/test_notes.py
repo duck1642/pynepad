@@ -64,6 +64,27 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(read_note(self.root, "note.md"), saved)
         self.assertEqual(self.path.read_bytes(), b"edited\r\n")
 
+    def test_failed_bridge_save_preserves_independently_read_draft(self) -> None:
+        bridge = self._make_bridge()
+        workspace = bridge.open_workspace(str(self.root))["workspace_id"]
+        original = bridge.read_note(workspace, "note.md")
+        revision = bridge.save_draft(workspace, "note.md", "unsaved latest", original["version"])
+        for failure in ("conflict", "replace"):
+            with self.subTest(failure=failure):
+                self.path.write_bytes(b"external" if failure == "conflict" else b"first\r\n")
+                real_replace = os.replace
+                def fail_workspace_replace(src: str, dst: str | Path) -> None:
+                    if Path(dst) == self.path:
+                        raise PermissionError("injected")
+                    real_replace(src, dst)
+                with patch("backend.modules.notes.os.replace", side_effect=fail_workspace_replace):
+                    with self.assertRaises((NoteConflictError, PermissionError)):
+                        bridge.save_note(workspace, "note.md", "unsaved latest", original["version"])
+                recovered = bridge.get_draft(workspace, "note.md", revision)
+                self.assertEqual(recovered["text"], "unsaved latest")
+                self.assertEqual(recovered["version"], original["version"])
+                self.assertEqual(self.path.read_bytes(), b"external" if failure == "conflict" else b"first\r\n")
+
     def test_outside_and_non_markdown_paths_are_rejected(self) -> None:
         for path in ("../note.md", str(self.path), "note.txt"):
             with self.subTest(path=path), self.assertRaises(ValueError):

@@ -289,6 +289,10 @@ export class FileSession {
         // Clear saving before checking external changes so clean files can still auto-reload.
         this.saving = false
         await this.checkExternal()
+        if (!this.disposed && token === this.operation && this.path === currentPath && this.dirty) {
+          this.clearDraftTimers()
+          await this.queueDraftSave(currentPath, this.text, this.version)
+        }
         if (!this.conflict) this.error = `Could not save the ${label}.`
         return false
       } finally {

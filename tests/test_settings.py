@@ -24,6 +24,32 @@ from backend.app.settings import (
 
 
 class SettingsTests(unittest.TestCase):
+    def test_nested_missing_fields_backfill_without_overwriting_existing_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            data = default_settings()
+            data["interface_font"] = {"size": 16}
+            data["selection_toolbar"] = {"mode": "auto"}
+            data["shortcuts"] = {}
+            raw = json.dumps(data)
+            path.write_text(raw, encoding="utf-8")
+            loaded = load_settings(path)
+            self.assertEqual(loaded["interface_font"], {"family": ["system-ui"], "size": 16, "weight": 400})
+            self.assertEqual(loaded["selection_toolbar"], {"mode": "auto", "delay": 500})
+            self.assertEqual(loaded["shortcuts"], {})
+            self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_invalid_nested_value_reports_path_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            data = default_settings()
+            data["selection_toolbar"] = {"delay": "bad"}
+            raw = json.dumps(data)
+            path.write_text(raw, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "left unchanged") as error:
+                load_settings(path)
+            self.assertIn(str(path), str(error.exception))
+            self.assertEqual(path.read_text(encoding="utf-8"), raw)
     def test_command_palette_in_shortcut_action_ids(self) -> None:
         self.assertIn("command_palette", SHORTCUT_ACTION_IDS)
 

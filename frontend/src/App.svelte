@@ -133,7 +133,7 @@
   // Keep progress visible until the operation finishes; completed notices expire.
   $effect(() => {
     const current = workspaceNotice
-    if (!current || current.kind === 'progress') return
+    if (!current || current.kind === 'progress' || current.kind === 'error') return
     const timer = window.setTimeout(() => {
       if (workspaceNotice === current) workspaceNotice = null
     }, current.kind === 'info' ? 5000 : 12000)
@@ -655,7 +655,10 @@
       if (loaded) workspaces = loaded
       workspacesLoaded = true
     }
-    catch (error) { setWorkspaceMessage('Could not load workspaces.'); console.error(error) }
+    catch (error) {
+      setWorkspaceMessage(`Could not load application settings. Check the settings file and restore a backup if needed, then restart. ${String(error)}`)
+      console.error(error)
+    }
   }
 
   async function manageWorkspace(action: 'add' | 'remove' | 'relocate', path = '') {
@@ -1564,7 +1567,7 @@
         await restoreWorkspaceSession(snapshot.workspace_id)
       } catch (error) {
         sessionReadyWorkspaceId = null
-        setWorkspaceMessage(`Could not open workspace: ${path}. Check the folder and its settings.`)
+        setWorkspaceMessage(`Could not open workspace: ${path}. Check .pynepad/settings.json and the folder. Restore a settings backup if needed, then try again. ${String(error)}`)
         console.error(error)
       } finally {
         loadingWorkspace = false

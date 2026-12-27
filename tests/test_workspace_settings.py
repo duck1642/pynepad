@@ -16,6 +16,42 @@ from backend.app.workspace import (
 
 
 class WorkspaceSettingsTests(unittest.TestCase):
+    def test_nested_backfill_and_legacy_fields_survive_bridge_save(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        create_workspace_settings(root)
+        path = root / ".pynepad" / "settings.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["appearance"]["fonts"] = {"body": ["Georgia"]}
+        data["appearance"]["font_sizes"] = {"body": 19}
+        data["appearance"]["font_weights"] = {"body": 600}
+        data["appearance"]["file_icons"] = {"extensions": {".foo": "code"}}
+        data["appearance"]["custom_themes"] = {}
+        data["appearance"]["markdown"]["heading_underlines"] = ["h1"]
+        data["excluded_files"] = ["private.md"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        bridge = self._make_bridge()
+        loaded = bridge.get_workspace_settings(str(root))
+        appearance = loaded["appearance"]
+        self.assertEqual(appearance["fonts"]["body"], ["Georgia"])
+        self.assertEqual(appearance["fonts"]["monospace"], ["monospace"])
+        self.assertEqual(appearance["font_sizes"]["body"], 19)
+        self.assertEqual(appearance["font_weights"]["ui"], 400)
+        self.assertEqual(appearance["file_icons"]["extensions"], {".foo": "code"})
+        self.assertEqual(appearance["custom_themes"], {})
+        save_workspace_settings(root, loaded)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["excluded_files"], ["private.md"])
+        self.assertEqual(saved["appearance"]["markdown"]["heading_underlines"], ["h1"])
+
+    def test_save_refuses_to_replace_corrupt_existing_settings(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        create_workspace_settings(root)
+        path = root / ".pynepad" / "settings.json"
+        raw = b'{"broken":'
+        path.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "left unchanged"):
+            save_workspace_settings(root, default_workspace_settings())
+        self.assertEqual(path.read_bytes(), raw)
     def _make_bridge(self) -> Bridge:
         app_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bridge = Bridge(
@@ -69,7 +105,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         self.assertEqual(appearance["page_width"], "96ch")
         self.assertEqual(appearance["file_icons"], {"set": "minimal", "extensions": {}})
 
-    def test_retired_exclusions_are_ignored_when_loading_settings(self) -> None:
+    def test_retired_exclusions_are_preserved_when_saving_settings(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(directory)
         create_workspace_settings(root)
@@ -93,7 +129,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         self.assertEqual(loaded, current)
         self.assertEqual(path.read_text(encoding="utf-8"), legacy)
         save_workspace_settings(root, loaded)
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), current)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {**current, **retired})
 
     def test_unknown_theme_and_icon_set_ids_are_preserved(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())

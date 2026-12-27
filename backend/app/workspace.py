@@ -458,6 +458,14 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
             if key not in appearance:
                 appearance[key] = value
                 recovered.append(f"appearance.{key}")
+        for section in ("fonts", "font_sizes", "font_weights", "file_icons"):
+            existing = appearance.get(section)
+            default = default_appearance[section]
+            if isinstance(existing, dict) and isinstance(default, dict):
+                for key, value in default.items():
+                    if key not in existing:
+                        existing[key] = value
+                        recovered.append(f"appearance.{section}.{key}")
         default_markdown = cast(dict[str, object], default_appearance["markdown"])
         existing_markdown = _object_with_string_keys(appearance.get("markdown"))
         if existing_markdown is not None:
@@ -475,7 +483,10 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
             settings_file,
             ", ".join(recovered),
         )
-    validate_workspace_settings(settings)
+    try:
+        validate_workspace_settings(settings)
+    except ValueError as error:
+        raise ValueError(f"Invalid workspace settings file '{settings_file}': {error}. The file was left unchanged.") from error
     return settings
 
 
@@ -483,7 +494,23 @@ def save_workspace_settings(workspace_root: Path, settings: dict[str, object]) -
     """Validate and save workspace settings as JSON."""
     settings_file = workspace_settings_path(workspace_root)
     validate_workspace_settings(settings)
-    content = json.dumps(settings, ensure_ascii=False, indent=4)
+    # Preserve retired settings for review or use by older versions.
+    persisted = dict(settings)
+    if settings_file.exists():
+        load_workspace_settings(workspace_root)
+        old = json.loads(settings_file.read_text(encoding="utf-8-sig"))
+        for key in ("separate_excluded_from_index", "excluded_files", "excluded_folders", "not_indexed_files", "not_indexed_folders"):
+            if key in old:
+                persisted[key] = old[key]
+        old_appearance = old.get("appearance")
+        old_markdown = old_appearance.get("markdown") if isinstance(old_appearance, dict) else None
+        if isinstance(old_markdown, dict) and "heading_underlines" in old_markdown:
+            appearance = dict(cast(dict[str, object], persisted["appearance"]))
+            markdown = dict(cast(dict[str, object], appearance["markdown"]))
+            markdown["heading_underlines"] = old_markdown["heading_underlines"]
+            appearance["markdown"] = markdown
+            persisted["appearance"] = appearance
+    content = json.dumps(persisted, ensure_ascii=False, indent=4)
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     temporary: str | None = None
     try:

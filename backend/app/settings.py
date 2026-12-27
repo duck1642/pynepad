@@ -331,12 +331,23 @@ def load_settings(path: Path) -> dict[str, object]:
             if key not in editor:
                 editor[key] = value
                 recovered.append(f"editor.{key}")
+    for parent in ("interface_font", "selection_toolbar"):
+        existing = data.get(parent)
+        default = defaults[parent]
+        if isinstance(existing, dict) and isinstance(default, dict):
+            for key, value in default.items():
+                if key not in existing:
+                    existing[key] = value
+                    recovered.append(f"{parent}.{key}")
     if recovered:
         LOGGER.warning(
             "Backfilled missing settings fields from defaults for %s: %s",
             path,
             ", ".join(recovered),
         )
-    validate_settings(data)
-    data["highlight_colors"] = validate_highlight_colors(data["highlight_colors"])
+    try:
+        validate_settings(data)
+        data["highlight_colors"] = validate_highlight_colors(data["highlight_colors"])
+    except ValueError as error:
+        raise ValueError(f"Invalid settings file '{path}': {error}. The file was left unchanged.") from error
     return data

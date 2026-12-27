@@ -207,9 +207,12 @@ export function renderMarkdownHtml(
     table.parentNode?.insertBefore(wrap, table)
     wrap.appendChild(table)
   }
+  const fmEndOffset = fm && fm.kind !== 'none' ? content.slice(0, content.length - body.length).replace(/\r\n?/g, '\n').length : 0
   if (fm?.kind === 'valid') {
     const card = document.createElement('div')
     card.className = 'read-fm-card'
+    card.dataset.notePos = '0'
+    card.dataset.notePosEnd = String(fmEndOffset)
     const label = document.createElement('span')
     label.className = 'read-fm-label'
     label.textContent = 'frontmatter'
@@ -268,6 +271,8 @@ export function renderMarkdownHtml(
   } else if (fm?.kind === 'invalid') {
     const invalidBox = document.createElement('div')
     invalidBox.className = 'read-fm-invalid'
+    invalidBox.dataset.notePos = '0'
+    invalidBox.dataset.notePosEnd = String(fmEndOffset)
     const notice = document.createElement('div')
     notice.className = 'read-fm-invalid-banner'
     notice.textContent = 'Invalid YAML'

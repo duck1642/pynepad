@@ -302,9 +302,9 @@
   {#each nodes as heading (heading.id)}
     {@const hasChildren = heading.children.length > 0}
     {@const expanded = activeFilter || expandedIds.includes(heading.id)}
-    <li class="outline-row" style={`padding-left: ${4 + depth * 15}px`}>
+    <li class="outline-row" style={`padding-left: ${4 + depth * 16}px`}>
       {#each Array(depth) as _, level}
-        <span class="outline-indent-guide" aria-hidden="true" style={`left: ${10 + level * 15}px`}></span>
+        <span class="outline-indent-guide" aria-hidden="true" style={`left: ${10 + level * 16}px`}></span>
       {/each}
       {#if hasChildren}
         <button class="outline-caret" aria-label={expanded ? `Collapse ${heading.label}` : `Expand ${heading.label}`} aria-expanded={expanded} disabled={activeFilter} onclick={() => toggleNode(heading.id)}><Icon name={expanded ? 'chevron-down' : 'chevron-right'} /></button>

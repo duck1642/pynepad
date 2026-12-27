@@ -216,27 +216,31 @@ export const pyneEditorTheme = EditorView.theme({
   '.cm-panels.cm-panels-bottom': {
     borderTop: '1px solid var(--border)',
   },
-  '.cm-search': {
+  '& .cm-panel.cm-search': {
+    position: 'relative',
     display: 'flex',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: '6px',
-    padding: '8px 10px',
+    padding: '8px 32px 8px 10px',
     fontFamily: 'var(--font-ui)',
-    fontSize: '0.8571rem',
+    fontSize: '0.9231rem',
   },
-  '.cm-search input, .cm-search button': {
+  '& .cm-panel.cm-search input, & .cm-panel.cm-search button, & .cm-panel.cm-search label': {
+    margin: '0',
+  },
+  '& .cm-panel.cm-search input, & .cm-panel.cm-search button': {
     fontFamily: 'var(--font-ui)',
-    fontSize: '0.8214rem',
+    fontSize: '0.9231rem',
   },
-  '.cm-search .cm-textfield': {
+  '& .cm-panel.cm-search .cm-textfield': {
     padding: '4px 8px',
     border: '1px solid var(--border)',
     borderRadius: '4px',
     backgroundColor: 'var(--bg-app)',
     color: 'var(--ink)',
   },
-  '.cm-search .cm-button': {
+  '& .cm-panel.cm-search .cm-button': {
     padding: '4px 9px',
     border: '1px solid var(--border)',
     borderRadius: '4px',
@@ -245,25 +249,36 @@ export const pyneEditorTheme = EditorView.theme({
     color: 'var(--ink)',
     cursor: 'pointer',
   },
-  '.cm-search .cm-button:hover': {
+  '& .cm-panel.cm-search .cm-button:hover': {
     borderColor: 'var(--accent)',
     color: 'var(--accent)',
   },
-  '.cm-search label': {
+  '& .cm-panel.cm-search label': {
     display: 'inline-flex',
     alignItems: 'center',
     gap: '4px',
     color: 'var(--ink-muted)',
+    fontSize: '0.8462rem',
   },
-  '.cm-search input[type="checkbox"]': {
+  '& .cm-panel.cm-search input[type="checkbox"]': {
     accentColor: 'var(--accent)',
+    margin: '0',
   },
-  '.cm-search [name="close"]': {
-    marginLeft: 'auto',
+  '& .cm-panel.cm-search [name="close"]': {
+    position: 'absolute',
+    top: '6px',
+    right: '8px',
+    margin: '0',
+    padding: '2px 5px',
     color: 'var(--ink-muted)',
     backgroundColor: 'transparent',
     border: '0',
-    fontSize: '1.1429rem',
+    fontSize: '1.2308rem',
+    lineHeight: '1',
+    cursor: 'pointer',
+  },
+  '& .cm-panel.cm-search [name="close"]:hover': {
+    color: 'var(--ink)',
   },
 })
 

@@ -160,6 +160,7 @@ export class CodeHeaderWidget extends WidgetType {
 }
 
 const IMAGE_HEIGHT_CACHE = new Map<string, number>()
+const DEFAULT_IMAGE_HEIGHT = 180
 
 export class ImageWidget extends WidgetType {
   constructor(readonly src: string, readonly alt: string) {
@@ -171,33 +172,37 @@ export class ImageWidget extends WidgetType {
   }
 
   override get estimatedHeight(): number {
-    return IMAGE_HEIGHT_CACHE.get(this.src) ?? 180
+    return IMAGE_HEIGHT_CACHE.get(this.src) ?? DEFAULT_IMAGE_HEIGHT
   }
 
   toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'cm-lp-image-block'
+    wrap.style.minHeight = `${IMAGE_HEIGHT_CACHE.get(this.src) ?? DEFAULT_IMAGE_HEIGHT}px`
     const img = document.createElement('img')
     img.src = this.src
     img.alt = this.alt
     img.loading = 'lazy'
     img.addEventListener('load', () => {
+      wrap.style.minHeight = ''
       if (img.naturalHeight > 0 && img.clientHeight > 0) {
         IMAGE_HEIGHT_CACHE.set(this.src, img.clientHeight)
         if (IMAGE_HEIGHT_CACHE.size > 100) {
           const first = IMAGE_HEIGHT_CACHE.keys().next().value
           if (first) IMAGE_HEIGHT_CACHE.delete(first)
         }
-        view.requestMeasure()
       }
+      view.requestMeasure()
     })
     img.addEventListener('error', () => {
+      wrap.style.minHeight = ''
       wrap.classList.add('broken')
       img.remove()
       const fallback = document.createElement('span')
       fallback.className = 'cm-lp-image-fallback'
       fallback.textContent = this.alt ? `Image unavailable: ${this.alt}` : 'Image unavailable'
       wrap.appendChild(fallback)
+      view.requestMeasure()
     })
     wrap.appendChild(img)
     return wrap

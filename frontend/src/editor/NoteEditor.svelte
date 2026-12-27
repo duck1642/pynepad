@@ -308,6 +308,11 @@
       for (const block of article.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
         const rect = block.getBoundingClientRect()
         const pos = Number(block.dataset.notePos)
+        const fmEnd = Number(block.dataset.notePosEnd)
+        if (Number.isInteger(fmEnd) && fmEnd > 0 && rect.top < origin && rect.bottom > origin + scroll.clientHeight && rect.height > 0) {
+          const ratio = Math.min(1, Math.max(0, (origin - rect.top) / rect.height))
+          return { pos: Math.min(editor.state.doc.length, Math.round(ratio * fmEnd)), top: 0 }
+        }
         if ((rect.top >= origin || rect.bottom > origin + scroll.clientHeight) && Number.isInteger(pos) && pos >= 0 && pos <= editor.state.doc.length)
           return { pos, top: rect.top - origin }
       }
@@ -349,7 +354,17 @@
           target = block
         }
       }
-      if (target) scroll.scrollTop = target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.top
+      if (target) {
+        const targetRect = target.getBoundingClientRect()
+        const scrollTop = scroll.getBoundingClientRect().top
+        const fmEnd = Number(target.dataset.notePosEnd)
+        if (Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
+          const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
+          scroll.scrollTop = targetRect.top - scrollTop + ratio * targetRect.height
+        } else {
+          scroll.scrollTop = targetRect.top - scrollTop - anchor.top
+        }
+      }
       return
     }
     const pos = anchor?.pos ?? 0

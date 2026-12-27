@@ -123,6 +123,10 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.equal(await page.locator('.note-outline a').count(), 4);
     const nestedHeading = page.locator('.outline-row').filter({ has: page.getByRole('link', {name:'Detail', exact:true}) });
     assert.equal(await nestedHeading.locator('.outline-indent-guide').count(), 2);
+    assert.deepEqual(await nestedHeading.locator('.outline-indent-guide').evaluateAll(els => els.map(el => {
+      const s = getComputedStyle(el);
+      return [s.backgroundColor, s.borderLeftWidth, s.left];
+    })), [['rgba(0, 0, 0, 0)', '1px', '10px'], ['rgba(0, 0, 0, 0)', '1px', '26px']]);
     assert.equal(await nestedHeading.evaluate(element => element.getBoundingClientRect().height), 27);
     await page.getByRole('button',{name:'Toggle contents panel'}).click();
     assert.equal(await page.locator('.note-outline').count(), 0);
@@ -445,6 +449,59 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 15;
     });
     for (const name of transitions) await checkModePosition(name, 'Row-090');
+    // Check Ctrl+F search panel specificity and 13px root font sizing in both Live and Source.
+    for (const name of ['Live', 'Source']) {
+      await switchMode(name);
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Control+f');
+      const searchPanel = panel.locator('.cm-panel.cm-search');
+      await searchPanel.waitFor();
+      const metrics = await searchPanel.evaluate(el => {
+        const cs = getComputedStyle(el);
+        const label = getComputedStyle(el.querySelector('label'));
+        const input = getComputedStyle(el.querySelector('.cm-textfield'));
+        const btn = getComputedStyle(el.querySelector('button.cm-button'));
+        const close = getComputedStyle(el.querySelector('[name="close"]'));
+        return { padding: cs.padding, fontSize: parseFloat(cs.fontSize), label: parseFloat(label.fontSize), input: parseFloat(input.fontSize), btn: parseFloat(btn.fontSize), closePos: close.position, closeSize: parseFloat(close.fontSize) };
+      });
+      assert.equal(metrics.padding, '8px 32px 8px 10px');
+      assert.ok(Math.abs(metrics.fontSize - 12) < 0.1, `search fontSize=${metrics.fontSize}`);
+      assert.ok(Math.abs(metrics.label - 11) < 0.1, `label fontSize=${metrics.label}`);
+      assert.ok(Math.abs(metrics.input - 12) < 0.1, `input fontSize=${metrics.input}`);
+      assert.ok(Math.abs(metrics.btn - 12) < 0.1, `button fontSize=${metrics.btn}`);
+      assert.equal(metrics.closePos, 'absolute');
+      assert.ok(Math.abs(metrics.closeSize - 16) < 0.1, `close fontSize=${metrics.closeSize}`);
+      await page.keyboard.press('Escape');
+    }
+    // Check tall valid and invalid YAML frontmatter preserve scroll position entering/leaving Read.
+    await switchMode('Live');
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 0; });
+    const tallFm = '---\n' + Array.from({ length: 45 }, (_, i) => `field_${i}: value number ${i}`).join('\n') + '\n---\n\n' +
+      Array.from({ length: 40 }, (_, i) => `Body ${i}`).join('\n\n');
+    await page.evaluate(t => window.external(t), tallFm);
+    await panel.getByText('field_0: value number 0').waitFor();
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 450; });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await switchMode('Read');
+    await panel.locator('.read-fm-card').waitFor();
+    assert.equal(await panel.locator('.read-fm-card').getAttribute('data-note-pos'), '0');
+    const fmReadScroll = await panel.locator('.note-scroll').evaluate(el => el.scrollTop);
+    assert.ok(fmReadScroll > 200, `Expected tall valid frontmatter Read scrollTop > 200, got ${fmReadScroll}`);
+    await switchMode('Live');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const fmBackLiveScroll = await panel.locator('.cm-scroller').evaluate(el => el.scrollTop);
+    assert.ok(fmBackLiveScroll > 200, `Expected tall valid frontmatter Live scrollTop > 200, got ${fmBackLiveScroll}`);
+    const invalidFm = '---\ntitle: [unclosed\n' + Array.from({ length: 30 }, (_, i) => `bad_${i}: oops`).join('\n') + '\n---\n\n# After\n\nBody.';
+    await page.evaluate(t => window.external(t), invalidFm);
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 0; });
+    await panel.getByText('bad_0: oops').waitFor();
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 250; });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await switchMode('Read');
+    await panel.locator('.read-fm-invalid').waitFor();
+    assert.equal(await panel.locator('.read-fm-invalid').getAttribute('data-note-pos'), '0');
+    const invReadScroll = await panel.locator('.note-scroll').evaluate(el => el.scrollTop);
+    assert.ok(invReadScroll > 100, `Expected tall invalid frontmatter Read scrollTop > 100, got ${invReadScroll}`);
     console.log('headless editor checks passed');
   });
 })().catch((error) => { console.error(error); process.exit(1); });

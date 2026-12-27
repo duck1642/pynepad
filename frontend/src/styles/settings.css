@@ -611,6 +611,7 @@
 .setting-row input[type="checkbox"] { accent-color: var(--accent); }
 
 .settings-tab :is(input, select, textarea, kbd, code, pre) { font-family: var(--font-ui); }
+.settings-tab .markdown-sample.note-read :is(code, pre) { font-family: var(--font-mono); }
 .settings-tab select { min-width: 0; max-width: 100%; background: var(--bg-sheet); color: var(--ink); border: 1px solid var(--border); border-radius: 5px; padding: 5px 9px; }
 .settings-tab select[aria-label="Theme"] { width: 175px; }
 .markdown-preview { margin: 0 14px 12px; min-width: 0; }

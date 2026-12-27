@@ -94,6 +94,13 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   await preview.click()
   await page.getByLabel('Strike through completed tasks').uncheck()
   await page.locator('.markdown-sample').scrollIntoViewIfNeeded()
+  const previewFonts = await page.locator('.markdown-sample code').evaluate(el => {
+    const root = getComputedStyle(document.documentElement)
+    const norm = s => s.trim().replace(/'/g, '"')
+    return { code: norm(getComputedStyle(el).fontFamily), mono: norm(root.getPropertyValue('--font-mono')), ui: norm(root.getPropertyValue('--font-ui')) }
+  })
+  assert.equal(previewFonts.code, previewFonts.mono)
+  assert.notEqual(previewFonts.code, previewFonts.ui)
   await snap('preview')
   await page.getByRole('tab', { name: 'Application' }).click()
   await page.evaluate(() => { window.pywebview.api.set_interface_font = async font => { window.savedFont = font } })

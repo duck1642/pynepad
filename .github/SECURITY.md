@@ -1,6 +1,6 @@
 # Security Policy
 
-pynepad is a local desktop application under active development (Windows is currently validated; macOS is planned and Linux is under consideration). Reports about the code and project setup are welcome.
+pynepad is a local desktop application under active development (Windows is currently validated and Linux is a target platform, not yet validated). Reports about the code and project setup are welcome.
 
 ## Reporting a Vulnerability
 

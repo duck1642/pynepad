@@ -29,7 +29,7 @@ npm ci
 Pop-Location
 ```
 
-On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
+On Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
 
 ## Local Checks
 

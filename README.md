@@ -1,6 +1,6 @@
 # pynepad
 
-`pynepad` is a local, Markdown-first text editor and desktop workspace under active development. Windows is the current validated baseline; macOS is planned and Linux is under consideration (neither macOS nor Linux is validated yet).
+`pynepad` is a local, Markdown-first text editor and desktop workspace under active development. Windows is the current validated baseline and Linux is a target platform (Linux is not validated yet).
 
 ## Current Features
 
@@ -42,7 +42,7 @@ Pop-Location
 python start.py
 ```
 
-On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
+On Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
 
 For manual testing with an isolated test workspace and settings under `tmp/interface-iteration`, run `python start_test.py` (or `start-test.bat` on Windows) from the repository root; existing test files are preserved.
 

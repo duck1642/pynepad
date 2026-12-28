@@ -126,13 +126,14 @@
 }
 .outline-nav ul { margin: 0; padding: 0; list-style: none; }
 .outline-row {
+  --outline-row-gap: 1px;
   position: relative;
   min-width: 0;
   height: 27px;
   display: flex;
   align-items: center;
   gap: 5px;
-  margin: 1px 0;
+  margin: var(--outline-row-gap) 0;
   padding-right: 8px;
   border-radius: 5px;
   transition: background-color var(--dur-fast) var(--ease-standard);
@@ -142,7 +143,7 @@
 .outline-row:hover .outline-caret:not(:disabled) { color: var(--ink); }
 .outline-indent-guide {
   position: absolute;
-  top: 0;
+  top: calc(-1 * var(--outline-row-gap));
   bottom: 0;
   width: 0;
   border-left: 1px solid var(--guide);

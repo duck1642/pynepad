@@ -31,6 +31,23 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     }
     await page.getByRole('button', { name: 'note.md', exact: true }).click();
     await empty.waitFor({ state: 'detached' });
+    const search = page.locator('.cmd-search-input');
+    const results = page.locator('.cmd-search-dropdown');
+    for (const width of [668, 380]) {
+      await page.setViewportSize({ width, height: 360 });
+      await page.locator('.top-bar.compact').waitFor();
+      const trigger = await page.locator('.cmd-search-trigger').boundingBox();
+      assert.equal(trigger.y + trigger.height / 2, 20);
+      assert.equal(trigger.width === 28, width <= 420);
+      for (const open of [() => search.click(), () => page.keyboard.press('Control+p')]) {
+        await open();
+        await results.waitFor();
+        assert.ok(await search.evaluate(el => el === document.activeElement && el.clientWidth > 150));
+        assert.equal((await page.locator('.document-host').boundingBox()).y, 40);
+        await page.keyboard.press('Escape');
+        await results.waitFor({ state: 'hidden' });
+      }
+    }
   });
   console.log('empty editor and responsive branding checks passed');
 })().catch(error => { console.error(error); process.exit(1); });

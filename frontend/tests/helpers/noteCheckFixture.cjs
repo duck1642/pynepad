@@ -17,7 +17,7 @@ async function withNoteCheckPage(fn, options = {}) {
     if (options.selectionToolbar) {
       await page.addInitScript(() => { window.testSelectionToolbar = true; });
     }
-    await page.addInitScript(() => {
+    await page.addInitScript(({ includeTextFile }) => {
       let rev = 0, hold = false, release;
       const notes = new Map([
         ['note.md', { content: '# Initial', version: '1' }],
@@ -33,7 +33,7 @@ async function withNoteCheckPage(fn, options = {}) {
       window.templateSettings = { folder: '.', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' };
       const state = new EventTarget();
       const signal = () => state.dispatchEvent(new CustomEvent('change', { detail: { key: 'note_revision' } }));
-      const items = [{ name: 'note.md', is_directory: false, modified_time: null }, { name: 'other.md', is_directory: false, modified_time: null }, { name: 'run.exe', is_directory: false, modified_time: null }];
+      const items = [{ name: 'note.md', is_directory: false, modified_time: null }, { name: 'other.md', is_directory: false, modified_time: null }, { name: 'run.exe', is_directory: false, modified_time: null }, ...(includeTextFile ? [{ name: 'sample.txt', is_directory: false, modified_time: null }] : [])];
       const originalItems = items.slice();
       window.setLargeTree = () => items.splice(0, items.length, ...Array.from({ length: 11000 }, (_, index) => ({ name: `note-${String(index).padStart(5, '0')}.md`, is_directory: false, modified_time: null })));
       window.restoreSmallTree = () => items.splice(0, items.length, ...originalItems);
@@ -110,7 +110,7 @@ async function withNoteCheckPage(fn, options = {}) {
         if (failNextAttachment) { failNextAttachment = false; throw Error('write failed'); }
         return { path: `assets/${filename}`, relative_href: `../assets/${filename}`, name: filename };
       };
-    });
+    }, { includeTextFile: options.textFile ?? false });
 
     await page.goto(baseUrl);
     const notePanel = (notePath) => page.locator(`.note-panel[data-note-path="${notePath}"]`);

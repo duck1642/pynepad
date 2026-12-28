@@ -143,7 +143,7 @@ export type TreeApi = {
     highlight_colors?: HighlightColor[]
     shortcuts?: Record<string, string>
     palette_prefixes?: Record<string, string>
-    editor: { autosave: boolean; auto_reload: boolean; reload_notice: boolean }
+    editor: EditorPreferences
   }>
   set_debug: (enabled: boolean) => Promise<void>
   set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>

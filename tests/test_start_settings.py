@@ -16,6 +16,14 @@ class Event:
 
 
 class StartupSettingsTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows shell identity")
+    def test_taskbar_identity_uses_pynepad(self):
+        with patch("ctypes.OleDLL") as dll:
+            start.set_taskbar_identity()
+            dll.return_value.SetCurrentProcessExplicitAppUserModelID.assert_called_once_with(
+                "Pynepad.Desktop"
+            )
+
     def test_invalid_settings_do_not_prevent_recovery_ui(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -29,12 +37,14 @@ class StartupSettingsTests(unittest.TestCase):
             def create_bridge():
                 return real_bridge(index_directory=root / 'index', recovery_directory=root / 'recovery')
 
-            with patch.object(bridge_module, 'SETTINGS_PATH', settings), \
+            with patch.object(start, 'set_taskbar_identity') as identity, \
+                 patch.object(bridge_module, 'SETTINGS_PATH', settings), \
                  patch.object(start, 'Bridge', side_effect=create_bridge), \
                  patch.object(start, 'MediaServer', return_value=media), \
                  patch.object(start.webview, 'create_window', return_value=window), \
                  patch.object(start.webview, 'start') as run:
                 start.run_window('http://localhost/')
+                identity.assert_called_once_with()
                 icon_name = "pynepad.ico" if sys.platform == "win32" else "pynepad-256.png"
                 icon = Path(start.__file__).resolve().parent / "frontend" / "logo_ideas" / icon_name
                 run.assert_called_once_with(debug=False, http_server=False, icon=str(icon))

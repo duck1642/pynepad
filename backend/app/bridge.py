@@ -25,6 +25,7 @@ from backend.app.settings import (
     SHORTCUT_ACTION_IDS,
     TAB_SIZE_MAX,
     TAB_SIZE_MIN,
+    default_editor_settings,
     load_settings,
     save_settings,
     validate_highlight_colors,
@@ -517,7 +518,7 @@ class Bridge:
 
     def set_editor_preference(self, name: str, value: bool) -> None:
         """Update one editor preference without replacing workspace choices."""
-        if name not in ("autosave", "auto_reload", "reload_notice"):
+        if name not in default_editor_settings():
             raise ValueError("Unknown editor preference")
         if not isinstance(value, bool):
             raise TypeError("Editor preference must be a boolean")

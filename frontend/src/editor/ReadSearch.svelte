@@ -16,8 +16,10 @@
   import Icon from '../components/Icon.svelte'
   let { surface, onclose, query = $bindable('') }: { query: string; surface: HTMLElement; onclose: () => void } = $props()
   let input: HTMLInputElement
+  let moreToggle: HTMLButtonElement
   let count = $state(0)
   let current = $state(-1)
+  let menuOpen = $state(false)
   let ranges: Range[] = []
   const owner = {}
 
@@ -90,10 +92,15 @@
     }
   }
 
+  function closeMenuOutside(event: Event) {
+    if (menuOpen && !moreToggle.parentElement?.contains(event.target as Node)) menuOpen = false
+  }
+
   function close() { clearHighlights(); onclose(); surface.focus() }
   function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
-    else if (event.key === 'Enter') { event.preventDefault(); navigate(current + (event.shiftKey ? -1 : 1)) }
+    if (event.key === 'Escape' && menuOpen) { event.preventDefault(); event.stopPropagation(); menuOpen = false; moreToggle.focus() }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+    else if (event.key === 'Enter' && event.target === input) { event.preventDefault(); navigate(current + (event.shiftKey ? -1 : 1)) }
     else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); input.select() }
   }
 
@@ -108,6 +115,7 @@
   })
 </script>
 
+<svelte:window onpointerdown={closeMenuOutside} onfocusin={closeMenuOutside} />
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="read-search" onkeydown={keydown} role="search" aria-label="Find in note">
   <div class="read-search-controls">
@@ -117,6 +125,11 @@
   <div class="read-search-actions">
     <button type="button" onclick={() => navigate(current - 1)} aria-label="Previous match" title="Previous match"><Icon name="chevron-down" size={16} class="read-search-previous" /></button>
     <button type="button" onclick={() => navigate(current + 1)} aria-label="Next match" title="Next match"><Icon name="chevron-down" size={16} /></button>
+    <button bind:this={moreToggle} class="read-search-more" type="button" onclick={() => menuOpen = !menuOpen} aria-label="More find options" aria-expanded={menuOpen} title="More find options"><Icon name="ellipsis" size={16} /></button>
     <button type="button" onclick={close} aria-label="Close find" title="Close find"><Icon name="x" size={16} /></button>
+    <div class="read-search-menu" class:is-open={menuOpen}>
+      <button type="button" onclick={() => { menuOpen = false; navigate(current - 1); moreToggle.focus() }} aria-label="Previous match" title="Previous match"><Icon name="chevron-down" size={16} class="read-search-previous" /><span>Previous match</span></button>
+      <button type="button" onclick={() => { menuOpen = false; navigate(current + 1); moreToggle.focus() }} aria-label="Next match" title="Next match"><Icon name="chevron-down" size={16} /><span>Next match</span></button>
+    </div>
   </div>
 </div>

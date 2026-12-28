@@ -734,7 +734,31 @@
   white-space: nowrap;
 }
 
+@media (max-width: 720px) {
+  .top-bar .cmd-search { position: static; }
+  .top-bar .cmd-search-dropdown { inset: 100% 6px auto; }
+}
+
 @media (max-width: 420px) {
+  .top-bar .cmd-search { width: 28px; }
+  .top-bar .cmd-search-trigger:not(.open) {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+  .top-bar .cmd-search-trigger:not(.open) .cmd-search-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .top-bar .cmd-search-trigger.open {
+    position: absolute;
+    inset: 6px;
+    width: auto;
+    z-index: 1;
+  }
   .cmd-search-header {
     padding: 7px 8px;
     gap: 6px;

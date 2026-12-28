@@ -123,6 +123,13 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.equal(await page.locator('.note-outline a').count(), 4);
     const nestedHeading = page.locator('.outline-row').filter({ has: page.getByRole('link', {name:'Detail', exact:true}) });
     assert.equal(await nestedHeading.locator('.outline-indent-guide').count(), 2);
+    const guides = await page.locator('.outline-row > .outline-indent-guide:first-child').evaluateAll(
+      els => els.map(el => el.getBoundingClientRect().toJSON())
+    );
+    assert.equal(guides.length, 3);
+    for (let i = 1; i < guides.length; i++) {
+      assert.equal(guides[i - 1].bottom, guides[i].top);
+    }
     assert.deepEqual(await nestedHeading.locator('.outline-indent-guide').evaluateAll(els => els.map(el => {
       const s = getComputedStyle(el);
       return [s.backgroundColor, s.borderLeftWidth, s.left];
@@ -449,28 +456,25 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 15;
     });
     for (const name of transitions) await checkModePosition(name, 'Row-090');
-    // Check Ctrl+F search panel specificity and 13px root font sizing in both Live and Source.
+    // CodeMirror's built-in panel styles must not override the custom Find controls.
     for (const name of ['Live', 'Source']) {
       await switchMode(name);
       await editorFor('note.md').focus();
       await page.keyboard.press('Control+f');
-      const searchPanel = panel.locator('.cm-panel.cm-search');
+      const searchPanel = panel.locator('.cm-panel.cm-search.pyne-find-panel');
       await searchPanel.waitFor();
       const metrics = await searchPanel.evaluate(el => {
-        const cs = getComputedStyle(el);
-        const label = getComputedStyle(el.querySelector('label'));
-        const input = getComputedStyle(el.querySelector('.cm-textfield'));
-        const btn = getComputedStyle(el.querySelector('button.cm-button'));
-        const close = getComputedStyle(el.querySelector('[name="close"]'));
-        return { padding: cs.padding, fontSize: parseFloat(cs.fontSize), label: parseFloat(label.fontSize), input: parseFloat(input.fontSize), btn: parseFloat(btn.fontSize), closePos: close.position, closeSize: parseFloat(close.fontSize) };
+        const close = el.querySelector('.pyne-find-close');
+        return {
+          padding: getComputedStyle(el).padding,
+          fonts: [el, el.querySelector('.pyne-find-input'), el.querySelector('.pyne-find-option'), close]
+            .map(node => getComputedStyle(node).fontSize),
+          closeSize: [close.offsetWidth, close.offsetHeight],
+        };
       });
-      assert.equal(metrics.padding, '8px 32px 8px 10px');
-      assert.ok(Math.abs(metrics.fontSize - 12) < 0.1, `search fontSize=${metrics.fontSize}`);
-      assert.ok(Math.abs(metrics.label - 11) < 0.1, `label fontSize=${metrics.label}`);
-      assert.ok(Math.abs(metrics.input - 12) < 0.1, `input fontSize=${metrics.input}`);
-      assert.ok(Math.abs(metrics.btn - 12) < 0.1, `button fontSize=${metrics.btn}`);
-      assert.equal(metrics.closePos, 'absolute');
-      assert.ok(Math.abs(metrics.closeSize - 16) < 0.1, `close fontSize=${metrics.closeSize}`);
+      assert.equal(metrics.padding, '6px');
+      assert.deepEqual(metrics.fonts, ['12px', '12px', '12px', '12px']);
+      assert.deepEqual(metrics.closeSize, [28, 28]);
       await page.keyboard.press('Escape');
     }
     // Check tall valid and invalid YAML frontmatter preserve scroll position entering/leaving Read.

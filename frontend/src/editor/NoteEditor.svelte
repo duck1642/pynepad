@@ -9,7 +9,7 @@
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
   import ReadSearch from './ReadSearch.svelte'
-  import { isClickOnScrollbar, openFindInEditor, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
+  import { inNoteReplaceExtension, isClickOnScrollbar, openFindInEditor, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import { FileSession } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
@@ -126,6 +126,7 @@
   const lineNumbersCompartment = new Compartment()
   const wordWrapCompartment = new Compartment()
   const tabSizeCompartment = new Compartment()
+  const findReplaceCompartment = new Compartment()
   const livePreviewCompartment = new Compartment()
   const embedLoaders = createEmbedLoaders({
     getWorkspaceId: () => workspaceId,
@@ -145,6 +146,7 @@
   let outlineTimer: ReturnType<typeof setTimeout> | undefined
   let lastOutlinePath: string | null = null
   let prevReadOnly: boolean | undefined
+  let prevFindReplace: boolean | undefined
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
@@ -245,6 +247,16 @@
       editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
       readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
     ] })
+  })
+
+  $effect(() => {
+    const enabled = editorPreferences.find_replace
+    const currentView = view
+    if (!currentView) return
+    if (prevFindReplace === undefined) { prevFindReplace = enabled; return }
+    if (prevFindReplace === enabled) return
+    prevFindReplace = enabled
+    currentView.dispatch({ effects: findReplaceCompartment.reconfigure(inNoteReplaceExtension(enabled)) })
   })
 
   $effect(() => {
@@ -681,6 +693,7 @@
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
       tabSizeCompartment.of(tabSizeExtension(tabSize)),
+      findReplaceCompartment.of(inNoteReplaceExtension(editorPreferences.find_replace)),
       livePreviewCompartment.of(mode === 'live' ? livePreviewExtensions() : []),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
@@ -703,6 +716,7 @@
       }).catch(console.error)
     }
     prevReadOnly = editorReadOnly
+    prevFindReplace = editorPreferences.find_replace
     prevLineNumbers = showLineNumbers
     prevWordWrap = wordWrap
     prevMode = mode

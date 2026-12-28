@@ -89,6 +89,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   autosave: false,
   auto_reload: true,
   reload_notice: true,
+  find_replace: true,
 }
 
 export function isThemeId(value: string): value is ThemeId {

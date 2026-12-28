@@ -211,7 +211,7 @@
 .note-more-menu > summary { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--radius-row); color: var(--ink-muted); cursor: pointer; list-style: none; font-size: 1.4286rem; transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
 .note-more-menu > summary::-webkit-details-marker { display: none; }
 .note-more-menu > summary:hover { background: var(--bg-hover); color: var(--ink); }
-.note-more-content { top: calc(100% + 4px); right: 0; min-width: 156px; }
+.note-more-content { top: calc(100% + 4px); right: 0; min-width: 156px; overflow-y: auto; overscroll-behavior: contain; }
 .note-more-compact-only { display: none; }
 @container editor-pane (max-width: 319px) {
   .note-panel[data-editor-kind='markdown'] .note-nav-buttons,
@@ -309,15 +309,16 @@
   background: transparent;
   pointer-events: none;
 }
-.cm-panels-top .pyne-find-panel {
+.cm-editor .cm-panels-top .cm-panel.cm-search.pyne-find-panel {
+  --find-inset: 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--find-inset);
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
   margin: 0;
-  padding: 7px;
+  padding: var(--find-inset);
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--bg-paper);
@@ -329,47 +330,103 @@
   container-type: inline-size;
   container-name: find-panel;
 }
-.pyne-find-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "query options actions"; align-items: center; gap: 4px 8px; min-width: 0; }
+.pyne-find-main { display: grid; grid-template-columns: minmax(0, 1fr) repeat(5, auto); grid-template-areas: "query options previous next select close"; align-items: center; gap: 4px; min-width: 0; }
 .pyne-find-query-controls { grid-area: query; display: flex; align-items: center; gap: 5px; min-width: 0; }
-.pyne-find-tools { display: contents; }
 .pyne-find-panel .pyne-find-input { box-sizing: border-box; flex: 1 1 auto; width: 0; min-width: 48px; max-width: none; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--ink); background: var(--bg-app); font: inherit; }
 .pyne-find-panel input:focus-visible, .read-search input:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .pyne-find-panel input::selection { color: var(--ink); background: color-mix(in srgb, var(--accent) 32%, var(--bg-app)); }
 .pyne-find-panel .cm-search-count { flex: 0 0 auto; min-width: 44px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pyne-find-actions { grid-area: actions; display: flex; align-items: center; gap: 2px; }
+.pyne-find-panel .cm-search-count:empty,
+.read-search [role="status"]:empty { display: none; }
 .pyne-find-panel .pyne-find-button { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; }
-.pyne-find-panel .pyne-find-button.pyne-find-text-button { display: inline-flex; width: auto; min-width: max-content; height: auto; padding: 4px 8px; }
 .pyne-find-panel .pyne-find-button svg { display: block; }
 .pyne-find-panel .pyne-find-button:hover { background: var(--bg-hover); }
 .pyne-find-previous svg { transform: rotate(180deg); }
 .pyne-find-options { grid-area: options; display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }
-.pyne-find-option { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 5px; color: var(--ink-muted); cursor: pointer; user-select: none; }
+.pyne-find-panel .pyne-find-option { margin: 0; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 5px; color: var(--ink-muted); cursor: pointer; user-select: none; }
 .pyne-find-option:hover { background: var(--bg-hover); color: var(--ink); }
 .pyne-find-option input { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .pyne-find-option:has(input:checked) { background: var(--bg-hover); color: var(--accent); }
 .pyne-find-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pyne-find-replace-row { display: grid; grid-template-columns: minmax(48px, 1fr) auto auto; align-items: center; gap: 5px; min-width: 0; padding-top: 6px; border-top: 1px solid var(--border); }
+.pyne-find-replace-row { display: grid; grid-template-columns: minmax(48px, 1fr) auto auto; align-items: center; gap: 5px; min-width: 0; padding-top: var(--find-inset); border-top: 1px solid var(--border); }
 .pyne-find-replace-row[hidden] { display: none; }
 .pyne-find-replace-row input { min-width: 0; width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--ink); background: var(--bg-app); font: inherit; }
 .pyne-find-panel .pyne-find-replace-row .pyne-find-input { flex: none; width: 100%; }
-.pyne-find-replace-row button { min-height: 28px; padding: 4px 8px; border: 0; border-radius: 5px; color: var(--ink); background: transparent; font: inherit; white-space: nowrap; cursor: pointer; }
-.pyne-find-replace-row button:hover { background: var(--bg-hover); }
+.pyne-find-panel .pyne-find-replace-row button { width: auto; padding: 0 8px; white-space: nowrap; }
+/* Move secondary actions into the menu as the active pane narrows. */
+/* CodeMirror's built-in search theme adds margins to every control. */
+.cm-editor .cm-panel.cm-search.pyne-find-panel :is(input, label, button) { margin: 0 !important; }
+.cm-editor .cm-panel.cm-search.pyne-find-panel label { font-size: inherit !important; white-space: normal; }
+.pyne-find-panel [hidden] { display: none !important; }
+.pyne-find-tools, .pyne-find-actions, .pyne-find-more, .pyne-find-more-menu { display: contents; }
+.pyne-find-previous { grid-area: previous; }
+.pyne-find-next { grid-area: next; }
+.pyne-find-close { grid-area: close; }
+.pyne-find-select-all { grid-area: select; }
+.pyne-find-menu-previous svg { transform: rotate(180deg); }
+.pyne-find-panel .pyne-find-more-toggle,
+.pyne-find-panel .pyne-find-menu-replace-toggle,
+.pyne-find-panel .pyne-find-menu-previous,
+.pyne-find-panel .pyne-find-menu-next,
+.pyne-find-option-label, .pyne-find-action-label,
+.read-search .read-search-more, .read-search-menu { display: none; }
+.pyne-find-replace-row .pyne-find-action-label { display: inline; }
+.pyne-find-panel .pyne-find-replace-row svg { display: none; }
+.read-search-actions { position: relative; }
+
 @container find-panel (max-width: 440px) {
-  .pyne-find-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "query" "tools"; gap: 3px; }
-  .pyne-find-tools { grid-area: tools; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-  .pyne-find-actions, .pyne-find-options { grid-area: auto; flex: 0 0 auto; }
+  .pyne-find-main {
+    grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+    grid-template-areas: "query previous next more close";
+    gap: 3px;
+  }
+  .pyne-find-more { display: block; grid-area: more; }
+  .pyne-find-panel .pyne-find-more-toggle { display: inline-grid; }
+  .pyne-find-panel .pyne-find-more-toggle.has-active-options { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+  .pyne-find-more-menu { display: none; }
+  .pyne-find-more-menu.is-open {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    z-index: 12;
+    top: calc(100% + 4px);
+    right: 0;
+    box-sizing: border-box;
+    width: min(202px, 100%);
+    max-height: min(300px, 52vh);
+    overflow-y: auto;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-sidebar);
+    box-shadow: var(--shadow-pop);
+  }
+  .pyne-find-more-menu .pyne-find-action-label, .pyne-find-option-label { display: inline; }
+  .pyne-find-more-menu .pyne-find-options { flex-direction: column; gap: 0; font-size: 12px; }
+  .pyne-find-panel .pyne-find-more-menu :is(.pyne-find-option, .pyne-find-button) {
+    flex: none; width: 100%; margin: 0; min-height: 28px; height: auto; justify-content: flex-start;
+    gap: 6px; padding: 5px; box-sizing: border-box; font: inherit; text-align: left;
+  }
+  .pyne-find-panel .pyne-find-select-all { display: inline-flex; }
+  .pyne-find-panel .pyne-find-replace-row button { width: 28px; padding: 0; }
+  .pyne-find-panel .pyne-find-replace-row svg { display: block; }
+  .pyne-find-replace-row .pyne-find-action-label { display: none; }
 }
+
 @container find-panel (max-width: 260px) {
-  .pyne-find-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .pyne-find-options { justify-content: space-between; }
-  .pyne-find-actions { justify-content: flex-end; }
-  .pyne-find-replace-row { display: flex; flex-wrap: wrap; justify-content: flex-end; }
-  .pyne-find-panel .pyne-find-replace-row .pyne-find-input { flex: 1 0 100%; }
+  .pyne-find-main { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "query more close"; }
+  .pyne-find-panel :is(.pyne-find-replace-toggle, .cm-search-count, .pyne-find-previous, .pyne-find-next) { display: none; }
+  .pyne-find-panel .pyne-find-more-menu :is(.pyne-find-menu-replace-toggle, .pyne-find-menu-previous, .pyne-find-menu-next) { display: inline-flex; }
 }
-@container editor-pane (max-width: 260px) {
-  .read-search { display: flex; flex-direction: column; align-items: stretch; }
-  .read-search-controls { width: 100%; }
-  .read-search-actions { justify-content: flex-end; }
+@container editor-pane (max-width: 280px) {
+  .read-search [role="status"], .read-search-actions > button:nth-child(-n+2) { display: none; }
+  .read-search .read-search-more { display: inline-grid; }
+  .read-search-menu.is-open {
+    display: flex; position: absolute; z-index: 12; top: calc(100% + 5px); right: 0;
+    flex-direction: column; width: min(168px, calc(100cqw - 36px)); padding: 5px; box-sizing: border-box;
+    border: 1px solid var(--border); border-radius: 7px; background: var(--bg-sidebar); box-shadow: var(--shadow-pop);
+  }
+  .read-search-menu button { display: inline-flex; justify-content: flex-start; gap: 6px; width: 100%; padding: 4px 6px; font: inherit; }
 }
 .note-content .cm-editor { min-height: 100%; max-width: 100%; cursor: text; }
 .note-content .cm-content { cursor: text; }

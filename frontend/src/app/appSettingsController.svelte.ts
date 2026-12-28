@@ -77,7 +77,7 @@ export class AppSettingsController {
     if (!api) return null
     const settings = await api.get_settings()
     this.blockedExtensions = (settings.blocked_extensions ?? []).join(', ')
-    this.editorPreferences = settings.editor ?? defaultEditorPreferences
+    this.editorPreferences = { ...defaultEditorPreferences, ...settings.editor }
     this.debugEnabled = settings.debug ?? false
     this.shortcutOverrides = settings.shortcuts ?? {}
     this.palettePrefixOverrides = settings.palette_prefixes ?? {}

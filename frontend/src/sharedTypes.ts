@@ -70,6 +70,7 @@ export type EditorPreferences = {
   autosave: boolean
   auto_reload: boolean
   reload_notice: boolean
+  find_replace: boolean
 }
 
 export type EditorStatus = {

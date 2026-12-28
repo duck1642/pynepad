@@ -14,6 +14,20 @@ from backend.app.bridge import Bridge
 from backend.services.media import MediaServer
 
 
+def set_taskbar_identity() -> None:
+    """Group Python-launched windows under pynepad before WinForms creates them."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        ctypes.OleDLL("shell32").SetCurrentProcessExplicitAppUserModelID("Pynepad.Desktop")
+    except OSError as error:
+        # An unavailable shell must not prevent opening the editor.
+        if sys.stderr is not None:
+            print(f"Could not set the pynepad taskbar identity: {error}", file=sys.stderr)
+
+
 def available_port() -> int:
     """Choose an available local port for the development server."""
     with socket.socket() as connection:
@@ -40,6 +54,7 @@ def wait_for_vite(process: subprocess.Popen[bytes], address: str) -> None:
 
 def run_window(address: str, *, serve_files: bool = False) -> None:
     """Start PyWebView for the given local frontend."""
+    set_taskbar_identity()
     bridge = Bridge()
     media = MediaServer(bridge._resolve_media, read_file=bridge._read_http_file)
     bridge._media_url = media.url

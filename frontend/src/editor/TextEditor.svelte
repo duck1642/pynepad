@@ -8,6 +8,7 @@
   import {
     createBaseEditorExtensions,
     foldGutterExtension,
+    inNoteReplaceExtension,
     isClickOnScrollbar,
     lineNumbersExtension,
     openFindInEditor,
@@ -83,10 +84,12 @@
   const tabSizeCompartment = new Compartment()
   const languageCompartment = new Compartment()
   const foldGutterCompartment = new Compartment()
+  const findReplaceCompartment = new Compartment()
 
   let loadedLanguage: LanguageSupport | null = null
   let languageRequest = 0
   let prevReadOnly: boolean | undefined
+  let prevFindReplace: boolean | undefined
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
   let prevLanguageKey: string | undefined
@@ -146,6 +149,16 @@
       editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
       readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
     ] })
+  })
+
+  $effect(() => {
+    const enabled = editorPreferences.find_replace
+    const currentView = view
+    if (!currentView) return
+    if (prevFindReplace === undefined) { prevFindReplace = enabled; return }
+    if (prevFindReplace === enabled) return
+    prevFindReplace = enabled
+    currentView.dispatch({ effects: findReplaceCompartment.reconfigure(inNoteReplaceExtension(enabled)) })
   })
 
   $effect(() => {
@@ -212,6 +225,7 @@
       lineNumbersCompartment.of(lineNumbersExtension(showLineNumbers)),
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
       tabSizeCompartment.of(tabSizeExtension(tabSize)),
+      findReplaceCompartment.of(inNoteReplaceExtension(editorPreferences.find_replace)),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
       readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
       EditorView.updateListener.of((update) => {
@@ -238,6 +252,7 @@
 
   onMount(() => {
     prevReadOnly = editorReadOnly
+    prevFindReplace = editorPreferences.find_replace
     prevLineNumbers = showLineNumbers
     prevWordWrap = wordWrap
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })

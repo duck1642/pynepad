@@ -181,7 +181,7 @@ def default_settings() -> dict[str, object]:
 
 def default_editor_settings() -> dict[str, bool]:
     """Return the default saving and external-change preferences."""
-    return {"autosave": False, "auto_reload": True, "reload_notice": True}
+    return {"autosave": False, "auto_reload": True, "reload_notice": True, "find_replace": True}
 
 
 def validate_settings(settings: dict[str, object]) -> None:

@@ -59,7 +59,7 @@ class SettingsTests(unittest.TestCase):
             legacy = {
                 "language": "en",
                 "workspaces": [],
-                "editor": {"autosave": False, "auto_reload": True, "reload_notice": True},
+                "editor": {"autosave": False, "auto_reload": True, "reload_notice": True, "find_replace": True},
                 "debug": False,
                 "blocked_extensions": [],
                 "shortcuts": {},
@@ -229,6 +229,16 @@ class SettingsTests(unittest.TestCase):
                 with self.assertRaises(TypeError):
                     b.set_zoom(True)  # type: ignore[arg-type]
 
+    def test_find_replace_is_app_scoped_and_persisted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with patch.object(bridge_mod, "SETTINGS_PATH", path):
+                bridge = bridge_mod.Bridge(recovery_directory=Path(tmp))
+                self.assertTrue(load_settings(path)["editor"]["find_replace"])
+                for enabled in (False, True):
+                    bridge.set_editor_preference("find_replace", enabled)
+                    self.assertIs(load_settings(path)["editor"]["find_replace"], enabled)
+
     def test_bridge_tab_size_validation_and_persistence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
@@ -268,7 +278,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(loaded["workspaces"], [])
             self.assertEqual(
                 loaded["editor"],
-                {"autosave": True, "auto_reload": True, "reload_notice": True},
+                {"autosave": True, "auto_reload": True, "reload_notice": True, "find_replace": True},
             )
             self.assertTrue(any("workspaces" in msg and "editor.auto_reload" in msg for msg in logs.output))
             self.assertEqual(path.read_text(encoding="utf-8"), raw)

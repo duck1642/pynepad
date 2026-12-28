@@ -323,8 +323,7 @@
 .empty-state p { margin: 0; font-size: 1rem; }
 
 @media (max-width: 720px) {
-  .top-bar.compact, .top-bar { flex: 0 0 auto; height: auto; min-height: 40px; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; padding: 4px 6px; }
-  .top-bar-center { grid-column: 1 / -1; }
+  .top-bar.compact, .top-bar { grid-template-columns: 76px minmax(0, 1fr) 76px; gap: 6px; padding: 0 6px; }
   .top-bar-center:empty { display: none; }
   .connection-status { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 }

@@ -83,9 +83,11 @@
       ) {
         return
       }
+      if (menuEl && event.target instanceof Node && menuEl.contains(event.target) && menuEl.scrollHeight > menuEl.clientHeight + 1) return
       onClose(false)
     }
-    function handleWheel() {
+    function handleWheel(event: WheelEvent) {
+      if (menuEl && event.target instanceof Node && menuEl.contains(event.target) && menuEl.scrollHeight > menuEl.clientHeight + 1) return
       onClose(false)
     }
     function handleResize() {

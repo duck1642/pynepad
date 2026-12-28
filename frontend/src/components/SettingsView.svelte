@@ -501,11 +501,12 @@
 
   let showAutosave = $derived(matches('autosave', 'save changes automatically', 'editor'))
   let showAutoReload = $derived(matches('auto-reload', 'reload notes', 'disk version', 'editor'))
+  let showFindReplace = $derived(matches('replace in find', 'ctrl+f', 'search', 'editor'))
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
   let showTabSize = $derived(matches('tab size', 'indent', 'spaces', 'tab', 'editor'))
   let showSelectionToolbar = $derived(matches('selection toolbar', 'formatting', 'highlight', 'editor'))
   let showHighlightColors = $derived(matches('default highlight color', 'archive', 'restore', 'highlight colors', 'highlight', 'color', 'selection', 'editor'))
-  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showTabSize || showSelectionToolbar || showHighlightColors))
+  let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showFindReplace || showTabSize || showSelectionToolbar || showHighlightColors))
   let newHighlightName = $state('')
   let newHighlightHex = $state('#e08f6a')
   let highlightColorError = $state('')
@@ -723,7 +724,7 @@
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
-      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },
       { id: 'file-access', label: 'Blocked file types', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
@@ -1677,6 +1678,20 @@
                     disabled={!editorPreferencesLoaded || editorPreferenceSaving.reload_notice}
                     onchange={(event) => onSetEditorPreference('reload_notice', event.currentTarget)}
                   />
+                </div>
+              </label>
+            {/if}
+            {#if showFindReplace}
+              <label class="setting-row setting-row-toggle" class:is-modified={!editorPreferences.find_replace}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Replace in Find</span></div>
+                  <span class="setting-desc">Show replacement controls when searching the current document with Ctrl+F.</span>
+                </div>
+                <div class="setting-control">
+                  <input class="setting-switch" type="checkbox" aria-label="Replace in Find"
+                    checked={editorPreferences.find_replace}
+                    disabled={!editorPreferencesLoaded || editorPreferenceSaving.find_replace}
+                    onchange={(event) => onSetEditorPreference('find_replace', event.currentTarget)} />
                 </div>
               </label>
             {/if}

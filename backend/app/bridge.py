@@ -3,12 +3,14 @@
 import hashlib
 import os
 import posixpath
+import sqlite3
 import stat
 import subprocess
 import sys
 import threading
 import webbrowser
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict
 from urllib.parse import urlsplit
@@ -21,6 +23,8 @@ from backend.app.local_history import (
 )
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
+    GRAPH_FPS_MAX,
+    GRAPH_FPS_MIN,
     SETTINGS_PATH,
     SHORTCUT_ACTION_IDS,
     TAB_SIZE_MAX,
@@ -85,6 +89,12 @@ from backend.services.content_search import (
 )
 from backend.services.file_kinds import file_open_kind
 from backend.services.filesystem import FileTree, TreeSnapshot
+from backend.services.graph import (
+    build_graph_binary,
+    layout_cache_path,
+    read_layout_binary,
+    write_layout_binary,
+)
 from backend.services.index_schema import (
     IndexStatus,
     LinkResult,
@@ -180,6 +190,8 @@ class Bridge:
         self._revision = 0
         self._media_url = ""
         self._file_read_url = ""
+        self._graph_url = ""
+        self._graph_layout_url = ""
         self._search_generation = 0
         self._content_search_cancel = threading.Event()
         self._content_search_generation = 0
@@ -243,6 +255,18 @@ class Bridge:
             settings["tab_size"] = tab_size
             save_settings(SETTINGS_PATH, settings)
             return tab_size
+
+    def set_graph_fps(self, fps: int) -> int:
+        """Validate and persist the target frame rate for Graph View."""
+        if type(fps) is not int:
+            raise TypeError("graph_fps must be an integer")
+        if not GRAPH_FPS_MIN <= fps <= GRAPH_FPS_MAX:
+            raise ValueError(f"graph_fps must be between {GRAPH_FPS_MIN} and {GRAPH_FPS_MAX}")
+        with self._lock:
+            settings = load_settings(SETTINGS_PATH)
+            settings["graph_fps"] = fps
+            save_settings(SETTINGS_PATH, settings)
+            return fps
 
     def set_selection_toolbar(self, mode: str, delay: int) -> dict[str, object]:
         """Persist the selection toolbar trigger and a predefined delay."""
@@ -1406,6 +1430,75 @@ class Bridge:
         with self._lock:
             self._require_tree(workspace_id)
             return self._file_read_url
+
+    def get_graph_url(self) -> str:
+        """Return the local binary graph snapshot endpoint."""
+        return self._graph_url
+
+    def get_graph_layout_url(self) -> str:
+        """Return the local cached graph layout endpoint."""
+        return self._graph_layout_url
+
+    def _read_http_graph(self, workspace_id: str) -> tuple[int, bytes, dict[str, str]]:
+        with self._lock:
+            try:
+                tree = self._require_tree(workspace_id)
+            except (TypeError, ValueError):
+                return (
+                    404,
+                    b"",
+                    {"X-Pyne-Ready": "0", "X-Pyne-Error": "Workspace unavailable"},
+                )
+            index = self._index
+            if index is None or index.status()["state"] != "ready":
+                return (202, b"", {"X-Pyne-Ready": "0"})
+            database_path = index.database_path
+            ignore = tree.ignore
+
+        def is_hidden(path: str, is_directory: bool) -> bool:
+            return ignore.is_excluded(path, is_directory=is_directory)
+
+        def path_key(relative: str) -> str:
+            return os.path.normcase(relative).replace("\\", "/")
+
+        try:
+            with closing(sqlite3.connect(database_path, timeout=5.0)) as connection:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA busy_timeout = 5000")
+                payload, node_count, edge_count = build_graph_binary(
+                    connection,
+                    is_hidden=is_hidden,
+                    path_key=path_key,
+                )
+        except sqlite3.OperationalError:
+            return (202, b"", {"X-Pyne-Ready": "0"})
+        with self._lock:
+            if self._index is not index or index.status()["state"] != "ready":
+                return (202, b"", {"X-Pyne-Ready": "0"})
+        return (
+            200,
+            payload,
+            {
+                "X-Pyne-Ready": "1",
+                "X-Pyne-Node-Count": str(node_count),
+                "X-Pyne-Edge-Count": str(edge_count),
+            },
+        )
+
+    def _graph_layout_path(self, workspace_id: str) -> Path:
+        with self._lock:
+            try:
+                root = self._require_tree(workspace_id).root
+            except (TypeError, ValueError) as error:
+                raise LookupError("Workspace unavailable") from error
+            layout_dir = self._recovery_directory / "graph-layouts"
+        return layout_cache_path(layout_dir, root)
+
+    def _read_http_graph_layout(self, workspace_id: str) -> bytes | None:
+        return read_layout_binary(self._graph_layout_path(workspace_id))
+
+    def _write_http_graph_layout(self, workspace_id: str, payload: bytes) -> None:
+        write_layout_binary(self._graph_layout_path(workspace_id), payload)
 
     def _read_http_file(self, workspace_id: str, path: str, kind: str) -> dict[str, object]:
         with self._lock:

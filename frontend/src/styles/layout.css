@@ -174,18 +174,7 @@
 .activity-button svg { width: 18px; height: 18px; }
 .activity-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
 .activity-button:active:not(:disabled) { transform: scale(0.95); }
-.activity-button.active { background: var(--accent-soft); color: var(--accent-ink); }
-.activity-button.active::before {
-  content: '';
-  position: absolute;
-  left: -4px;
-  top: 50%;
-  width: 2.5px;
-  height: 18px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  transform: translateY(-50%);
-}
+.settings-menu[open] > .activity-button { background: var(--bg-hover); color: var(--ink); }
 .activity-button:disabled { opacity: 0.3; }
 .activity-spacer { flex: 1; }
 

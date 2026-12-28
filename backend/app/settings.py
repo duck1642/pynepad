@@ -17,6 +17,9 @@ ZOOM_DEFAULT = 100
 TAB_SIZE_MIN = 2
 TAB_SIZE_MAX = 8
 TAB_SIZE_DEFAULT = 4
+GRAPH_FPS_MIN = 30
+GRAPH_FPS_MAX = 144
+GRAPH_FPS_DEFAULT = 60
 DEFAULT_HIGHLIGHT_COLORS: list[dict[str, object]] = [
     {"id": "red", "hex": "#e78981"},
     {"id": "orange", "hex": "#e5aa75"},
@@ -174,6 +177,7 @@ def default_settings() -> dict[str, object]:
         "zoom": ZOOM_DEFAULT,
         "interface_font": default_interface_font(),
         "tab_size": TAB_SIZE_DEFAULT,
+        "graph_fps": GRAPH_FPS_DEFAULT,
         "selection_toolbar": {"mode": "off", "delay": 500},
         "highlight_colors": [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS],
     }
@@ -260,6 +264,9 @@ def validate_settings(settings: dict[str, object]) -> None:
     tab_size = settings["tab_size"]
     if type(tab_size) is not int or not TAB_SIZE_MIN <= tab_size <= TAB_SIZE_MAX:
         raise ValueError(f"tab_size must be an integer between {TAB_SIZE_MIN} and {TAB_SIZE_MAX}")
+    graph_fps = settings["graph_fps"]
+    if type(graph_fps) is not int or not GRAPH_FPS_MIN <= graph_fps <= GRAPH_FPS_MAX:
+        raise ValueError(f"graph_fps must be an integer between {GRAPH_FPS_MIN} and {GRAPH_FPS_MAX}")
 
     toolbar = settings["selection_toolbar"]
     if not isinstance(toolbar, dict) or set(toolbar) != {"mode", "delay"}:

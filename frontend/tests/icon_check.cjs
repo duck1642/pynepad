@@ -114,16 +114,18 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
       await page.locator(`button.tree-file[title="${name}"] svg.file-icon-${expected}`).waitFor();
     }
     const sidebarToggle = page.getByRole('button', { name: 'Toggle files panel' });
-    const filesButton = page.getByRole('button', { name: 'Files', exact: true });
     const sidebarRect = await sidebarToggle.boundingBox();
     const activityRect = await page.locator('.activity-bar').boundingBox();
     assert.ok(Math.abs((sidebarRect.x + sidebarRect.width / 2) - (activityRect.x + activityRect.width / 2)) < 1, 'Sidebar toggle should align with activity bar');
-    await filesButton.click();
-    assert.equal(await page.locator('.file-tree').count(), 1, 'Files button must not close the sidebar');
+    assert.equal(await page.getByRole('button', { name: 'Files', exact: true }).count(), 0, 'One-way Files button should be removed from ribbon');
+    assert.equal(await page.locator('.activity-bar .activity-button.active').count(), 0, 'Ribbon shortcuts should not show sticky active bars');
+    for (const label of ['Search', 'Command palette', 'New note', 'Graph view', 'Settings']) {
+      await page.locator('.activity-bar').getByLabel(label, { exact: true }).waitFor();
+    }
     await sidebarToggle.click();
     assert.equal(await page.locator('.file-tree').count(), 0, 'Sidebar button closes the sidebar');
-    await filesButton.click();
-    assert.equal(await page.locator('.file-tree').count(), 1, 'Files button opens the sidebar');
+    await sidebarToggle.click();
+    assert.equal(await page.locator('.file-tree').count(), 1, 'Sidebar button reopens the sidebar');
     const folder = page.locator('.tree-folder').first();
     assert.equal(await folder.locator('svg').count(), 1);
     await folder.click();

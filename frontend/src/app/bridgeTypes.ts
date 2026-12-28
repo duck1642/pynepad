@@ -139,6 +139,7 @@ export type TreeApi = {
     zoom?: number
     interface_font?: InterfaceFont
     tab_size?: number
+    graph_fps?: number
     selection_toolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
     highlight_colors?: HighlightColor[]
     shortcuts?: Record<string, string>
@@ -150,6 +151,9 @@ export type TreeApi = {
   set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
   set_interface_font?: (font: InterfaceFont) => Promise<void>
   set_tab_size?: (size: number) => Promise<number>
+  set_graph_fps?: (fps: number) => Promise<number>
+  get_graph_url?: () => Promise<string>
+  get_graph_layout_url?: () => Promise<string>
   set_selection_toolbar?: (mode: 'off' | 'auto' | 'context', delay: number) => Promise<{ mode: 'off' | 'auto' | 'context'; delay: number }>
   set_highlight_colors?: (colors: HighlightColor[]) => Promise<HighlightColor[]>
   get_zoom?: () => Promise<number>

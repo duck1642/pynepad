@@ -31,7 +31,13 @@ class StartupSettingsTests(unittest.TestCase):
             raw = b'{"debug":'
             settings.write_bytes(raw)
             window = SimpleNamespace(events=SimpleNamespace(loaded=Event(), closing=Event()))
-            media = SimpleNamespace(url='http://localhost/', file_url='http://localhost/file', close=lambda: None)
+            media = SimpleNamespace(
+                url='http://localhost/',
+                file_url='http://localhost/file',
+                graph_url='http://localhost/graph',
+                graph_layout_url='http://localhost/graph-layout',
+                close=lambda: None,
+            )
             real_bridge = bridge_module.Bridge
 
             def create_bridge():

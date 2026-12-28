@@ -1,0 +1,439 @@
+.graph-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-sheet);
+  overflow: hidden;
+}
+
+.graph-tab-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.graph-tab-slot > .graph-view {
+  border: 0;
+  border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  box-shadow: none;
+}
+
+.graph-tab-slot > .graph-view .graph-toolbar {
+  background: var(--bg-paper);
+}
+
+.document-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-muted);
+  margin-right: 5px;
+  flex: 0 0 auto;
+}
+
+.document-tab.active .document-tab-icon {
+  color: var(--accent);
+}
+
+.graph-view.is-local {
+  container-type: inline-size;
+  border: 0;
+  border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  box-shadow: none;
+}
+
+.graph-local-toolbar {
+  min-height: 34px;
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+.graph-tool-compact {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+@container (max-width: 210px) {
+  .graph-local-toolbar {
+    padding: 4px 5px;
+    gap: 4px;
+  }
+  .graph-local-toolbar .graph-depth-control > span {
+    display: none;
+  }
+  .graph-local-toolbar .graph-depth-control .graph-segmented button {
+    min-width: 21px;
+    height: 22px;
+    padding: 0 5px;
+    font-size: 0.78rem;
+  }
+  .graph-tool-compact {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 0.78rem;
+  }
+}
+
+.graph-view.is-local .graph-status-pill {
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  font-size: 0.76rem;
+}
+
+.graph-view.is-local .graph-overlay-message {
+  padding: 16px;
+}
+
+.graph-view.is-local .graph-overlay-message p {
+  font-size: 0.84rem;
+}
+
+.graph-toolbar {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+}
+
+.graph-segmented button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.graph-segmented button:hover:not(:disabled):not(.active) {
+  color: var(--ink);
+  background: var(--bg-hover);
+}
+
+.graph-segmented button.active {
+  background: var(--bg-elevated);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.graph-depth-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+.graph-depth-control > span {
+  padding-left: 2px;
+}
+
+.graph-depth-control .graph-segmented button {
+  min-width: 24px;
+  padding: 0 6px;
+  height: 24px;
+}
+
+.graph-filter-wrap {
+  position: relative;
+  flex: 1 1 180px;
+  max-width: 280px;
+  min-width: 110px;
+  display: flex;
+  align-items: center;
+}
+
+.graph-filter-icon {
+  position: absolute;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
+.graph-filter-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  color: var(--ink);
+  font-size: 0.88rem;
+}
+
+.graph-filter-input::placeholder {
+  color: var(--ink-faint);
+}
+
+.graph-filter-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.graph-toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+.graph-tool-button {
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.graph-tool-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.graph-tool-button.active {
+  background: var(--bg-active);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent-ink);
+}
+
+.graph-tool-icon {
+  width: 30px;
+  padding: 0;
+}
+
+.graph-popover-anchor {
+  position: relative;
+}
+
+.graph-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  width: min(264px, calc(100vw - 48px));
+  max-height: var(--graph-popover-max-h, calc(100vh - 150px));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.graph-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.graph-popover-section + .graph-popover-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.graph-popover-title {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.graph-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.graph-toggle-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.graph-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.graph-slider-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.graph-slider-label strong {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.graph-slider-row input[type='range'] {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.graph-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.graph-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-paper);
+}
+
+.graph-canvas-host {
+  position: absolute;
+  inset: 0;
+}
+
+.graph-canvas-host canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.graph-label-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.graph-status-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.graph-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.graph-status-dot.busy {
+  background: var(--warn);
+}
+
+.graph-overlay-message {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: color-mix(in srgb, var(--bg-paper) 86%, transparent);
+  color: var(--ink-muted);
+}
+
+.graph-overlay-message h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.graph-overlay-message p {
+  margin: 0;
+  max-width: 380px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+/* Range slider styling shared by Settings FPS cap control */
+.setting-slider-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.setting-range-input {
+  width: 160px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.setting-slider-value {
+  min-width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink);
+}

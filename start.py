@@ -56,9 +56,17 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
     """Start PyWebView for the given local frontend."""
     set_taskbar_identity()
     bridge = Bridge()
-    media = MediaServer(bridge._resolve_media, read_file=bridge._read_http_file)
+    media = MediaServer(
+        bridge._resolve_media,
+        read_file=bridge._read_http_file,
+        read_graph=bridge._read_http_graph,
+        read_graph_layout=bridge._read_http_graph_layout,
+        write_graph_layout=bridge._write_http_graph_layout,
+    )
     bridge._media_url = media.url
     bridge._file_read_url = media.file_url
+    bridge._graph_url = media.graph_url
+    bridge._graph_layout_url = media.graph_layout_url
     try:
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]

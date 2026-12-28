@@ -5,7 +5,8 @@
   import type { EditorStatus } from '../sharedTypes'
 
   export type PaneTabEntry =
-    { kind: 'document'; key: string; path: string; title: string; icon: FileIconId; status?: EditorStatus }
+    | { kind: 'document'; key: string; path: string; title: string; icon: FileIconId; status?: EditorStatus }
+    | { kind: 'graph'; key: string; path: string; title: string }
 
   let {
     pane,
@@ -95,14 +96,16 @@
 >
   <div class="document-tabs-list" role="tablist" aria-label={splitOpen ? `Open tabs (${pane} pane)` : 'Open tabs'} bind:this={listEl} onwheel={handleListWheel}>
     {#each tabs as tab (tab.key)}
-      {@const dirty = Boolean(tab.status?.dirty || tab.status?.saving)}
-      {@const conflict = Boolean(tab.status?.conflict)}
+      {@const dirty = tab.kind === 'document' && Boolean(tab.status?.dirty || tab.status?.saving)}
+      {@const conflict = tab.kind === 'document' && Boolean(tab.status?.conflict)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="document-tab"
         class:active={activeKey === tab.key}
         class:dirty={dirty || conflict}
-        oncontextmenu={(event) => onTabContextMenu(event, tab.key, tab.path)}
+        oncontextmenu={(event) => {
+          if (tab.kind === 'document') onTabContextMenu(event, tab.key, tab.path)
+        }}
       >
         <button
           class="document-tab-select"
@@ -113,8 +116,13 @@
           onclick={() => onActivateTab(tab.key)}
           onmousedown={(event) => { if (event.button === 1) event.preventDefault() }}
           onauxclick={(event) => { if (event.button === 1 && !tabsLocked) { event.preventDefault(); onCloseTab(tab.key) } }}
-          onkeydown={(event) => onTabContextKeydown(event, tab.key, tab.path)}
+          onkeydown={(event) => {
+            if (tab.kind === 'document') onTabContextKeydown(event, tab.key, tab.path)
+          }}
         >
+          {#if tab.kind === 'graph'}
+            <span class="document-tab-icon" aria-hidden="true"><Icon name="network" size={14} /></span>
+          {/if}
           <span class="document-tab-title">{tab.title}</span>
           {#if conflict}
             <span class="tab-dirty-indicator conflict" title={dirty ? 'Unsaved changes and external conflict' : 'File changed externally'} aria-label={dirty ? 'Unsaved changes and external conflict' : 'External conflict'}>●</span>

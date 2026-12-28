@@ -58,6 +58,10 @@ export class AppSettingsController {
   tabSizeSaving = $state(false)
   tabSizeMessage = $state('')
 
+  graphFps = $state(60)
+  graphFpsSaving = $state(false)
+  graphFpsMessage = $state('')
+
   selectionToolbar = $state<{ mode: 'off' | 'auto' | 'context'; delay: number }>({ mode: 'off', delay: 500 })
   selectionToolbarSaving = $state(false)
   selectionToolbarMessage = $state('')
@@ -84,6 +88,9 @@ export class AppSettingsController {
     this.zoomPercent = typeof settings.zoom === 'number' ? settings.zoom : 100
     if (settings.interface_font) this.interfaceFont = settings.interface_font
     this.tabSize = typeof settings.tab_size === 'number' ? settings.tab_size : 4
+    this.graphFps = typeof settings.graph_fps === 'number'
+      ? Math.max(30, Math.min(144, Math.round(settings.graph_fps)))
+      : 60
     this.selectionToolbar = settings.selection_toolbar ?? { mode: 'off', delay: 500 }
     this.highlightColors = Array.isArray(settings.highlight_colors) && settings.highlight_colors.length > 0
       ? settings.highlight_colors
@@ -165,6 +172,27 @@ export class AppSettingsController {
       console.error(error)
     } finally {
       this.tabSizeSaving = false
+    }
+  }
+
+  async updateGraphFps(nextFps: number) {
+    const clamped = Math.max(30, Math.min(144, Math.round(nextFps)))
+    const api = window.pywebview?.api
+    if (!api?.set_graph_fps) {
+      this.graphFps = clamped
+      return
+    }
+    if (this.graphFpsSaving) return
+    this.graphFpsSaving = true
+    this.graphFpsMessage = ''
+    try {
+      const saved = await api.set_graph_fps(clamped)
+      this.graphFps = typeof saved === 'number' ? Math.max(30, Math.min(144, Math.round(saved))) : clamped
+    } catch (error) {
+      this.graphFpsMessage = 'Could not save graph frame rate.'
+      console.error(error)
+    } finally {
+      this.graphFpsSaving = false
     }
   }
 

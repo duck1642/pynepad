@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
+from backend.services.graph import MAX_LAYOUT_BYTES
+
 IMAGE_TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
@@ -34,6 +36,9 @@ MEDIA_TYPES = {**IMAGE_TYPES, **AUDIO_TYPES, **VIDEO_TYPES}
 EXPOSED_FILE_HEADERS = (
     "X-Pyne-Ok, X-Pyne-Version, X-Pyne-Bom, "
     "X-Pyne-Reason, X-Pyne-Size-Bytes, X-Pyne-Max-Bytes"
+)
+EXPOSED_GRAPH_HEADERS = (
+    "X-Pyne-Ready, X-Pyne-Node-Count, X-Pyne-Edge-Count, X-Pyne-Error"
 )
 
 
@@ -100,22 +105,166 @@ class MediaServer:
         self,
         resolve: Callable[[str, str, str], Path],
         read_file: Callable[[str, str, str], dict[str, object]] | None = None,
+        *,
+        read_graph: Callable[[str], tuple[int, bytes, dict[str, str]]] | None = None,
+        read_graph_layout: Callable[[str], bytes | None] | None = None,
+        write_graph_layout: Callable[[str, bytes], None] | None = None,
     ) -> None:
         token = secrets.token_urlsafe(32)
         image_path = f"/{token}/image"
         file_path = f"/{token}/file"
+        graph_path = f"/{token}/graph"
+        graph_layout_path = f"/{token}/graph-layout"
 
         class Handler(BaseHTTPRequestHandler):
+            def _send_loopback_cors(
+                self,
+                exposed_headers: str | None = None,
+                *,
+                preflight: bool = False,
+            ) -> None:
+                self.send_header("Vary", "Origin")
+                allowed_origin = _allowed_cors_origin(self.headers.get("Origin"))
+                if allowed_origin is None:
+                    return
+                self.send_header("Access-Control-Allow-Origin", allowed_origin)
+                if exposed_headers is not None:
+                    self.send_header("Access-Control-Expose-Headers", exposed_headers)
+                if preflight:
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+            def _send_graph_response(
+                self,
+                status: int,
+                body: bytes = b"",
+                *,
+                content_type: str | None = None,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
+                try:
+                    self.send_response(status)
+                    if content_type is not None:
+                        self.send_header("Content-Type", content_type)
+                    if status != 204:
+                        self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self._send_loopback_cors(EXPOSED_GRAPH_HEADERS)
+                    if extra_headers is not None:
+                        for name, value in extra_headers.items():
+                            self.send_header(name, value)
+                    self.end_headers()
+                    if body:
+                        self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+
+            def _workspace_id_param(self, query: str) -> str | None:
+                params = parse_qs(query, keep_blank_values=False)
+                values = params.get("workspace_id")
+                if not values or not values[0]:
+                    return None
+                return values[0]
+
+            def _handle_graph(self, query: str) -> None:
+                if read_graph is None:
+                    self.send_error(404)
+                    return
+                workspace_id = self._workspace_id_param(query)
+                if workspace_id is None:
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": "Missing workspace_id"}
+                    )
+                    return
+                status, body, extra_headers = read_graph(workspace_id)
+                self._send_graph_response(
+                    status,
+                    body,
+                    content_type="application/octet-stream",
+                    extra_headers=extra_headers,
+                )
+
+            def _handle_graph_layout_get(self, query: str) -> None:
+                if read_graph_layout is None:
+                    self.send_error(404)
+                    return
+                workspace_id = self._workspace_id_param(query)
+                if workspace_id is None:
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": "Missing workspace_id"}
+                    )
+                    return
+                try:
+                    payload = read_graph_layout(workspace_id)
+                except LookupError:
+                    self._send_graph_response(
+                        404, extra_headers={"X-Pyne-Error": "Workspace unavailable"}
+                    )
+                    return
+                if payload is None:
+                    self._send_graph_response(204)
+                    return
+                self._send_graph_response(
+                    200, payload, content_type="application/octet-stream"
+                )
+
+            def _handle_graph_layout_post(self, query: str) -> None:
+                if write_graph_layout is None:
+                    self.send_error(404)
+                    return
+                workspace_id = self._workspace_id_param(query)
+                if workspace_id is None:
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": "Missing workspace_id"}
+                    )
+                    return
+                raw_length = self.headers.get("Content-Length")
+                if raw_length is None or not raw_length.isascii() or not raw_length.isdecimal():
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": "Invalid Content-Length"}
+                    )
+                    return
+                content_length = int(raw_length)
+                if content_length > MAX_LAYOUT_BYTES:
+                    self._send_graph_response(
+                        413, extra_headers={"X-Pyne-Error": "Layout payload too large"}
+                    )
+                    return
+                remaining = content_length
+                chunks: list[bytes] = []
+                while remaining > 0:
+                    chunk = self.rfile.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                if remaining != 0:
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": "Incomplete layout payload"}
+                    )
+                    return
+                payload = b"".join(chunks)
+                try:
+                    write_graph_layout(workspace_id, payload)
+                except ValueError as error:
+                    self._send_graph_response(
+                        400, extra_headers={"X-Pyne-Error": str(error)}
+                    )
+                    return
+                except LookupError:
+                    self._send_graph_response(
+                        404, extra_headers={"X-Pyne-Error": "Workspace unavailable"}
+                    )
+                    return
+                self._send_graph_response(204)
+
             def _send_file_headers(self, content_length: int) -> None:
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Content-Length", str(content_length))
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Vary", "Origin")
-                allowed_origin = _allowed_cors_origin(self.headers.get("Origin"))
-                if allowed_origin is not None:
-                    self.send_header("Access-Control-Allow-Origin", allowed_origin)
-                    self.send_header("Access-Control-Expose-Headers", EXPOSED_FILE_HEADERS)
+                self._send_loopback_cors(EXPOSED_FILE_HEADERS)
 
             def _handle_file(self, query: str) -> None:
                 if read_file is None:
@@ -231,6 +380,12 @@ class MediaServer:
 
             def do_GET(self) -> None:
                 parts = urlsplit(self.path)
+                if parts.path == graph_path:
+                    self._handle_graph(parts.query)
+                    return
+                if parts.path == graph_layout_path:
+                    self._handle_graph_layout_get(parts.query)
+                    return
                 if parts.path == file_path:
                     self._handle_file(parts.query)
                     return
@@ -238,6 +393,27 @@ class MediaServer:
                     self.send_error(404)
                     return
                 self._handle_media(parts.query)
+
+            def do_POST(self) -> None:
+                parts = urlsplit(self.path)
+                if parts.path == graph_layout_path:
+                    self._handle_graph_layout_post(parts.query)
+                    return
+                self.send_error(404)
+
+            def do_OPTIONS(self) -> None:
+                parts = urlsplit(self.path)
+                if parts.path not in (graph_path, graph_layout_path):
+                    self.send_error(404)
+                    return
+                try:
+                    self.send_response(204)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self._send_loopback_cors(EXPOSED_GRAPH_HEADERS, preflight=True)
+                    self.end_headers()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
 
             def do_HEAD(self) -> None:
                 parts = urlsplit(self.path)
@@ -255,6 +431,8 @@ class MediaServer:
         base = f"http://127.0.0.1:{self._server.server_port}/{token}"
         self.url = f"{base}/image"
         self.file_url = f"{base}/file"
+        self.graph_url = f"{base}/graph"
+        self.graph_layout_url = f"{base}/graph-layout"
 
     def close(self) -> None:
         """Stop the server and release its local port."""

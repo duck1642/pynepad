@@ -9,6 +9,9 @@ from unittest.mock import patch
 from backend.app import bridge as bridge_mod
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
+    GRAPH_FPS_DEFAULT,
+    GRAPH_FPS_MAX,
+    GRAPH_FPS_MIN,
     SHORTCUT_ACTION_IDS,
     TAB_SIZE_DEFAULT,
     TAB_SIZE_MAX,
@@ -69,6 +72,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(loaded["palette_prefixes"], {})
             self.assertEqual(loaded["zoom"], ZOOM_DEFAULT)
             self.assertEqual(loaded["tab_size"], TAB_SIZE_DEFAULT)
+            self.assertEqual(loaded["graph_fps"], GRAPH_FPS_DEFAULT)
             self.assertEqual(loaded["selection_toolbar"], {"mode": "off", "delay": 500})
 
     def test_selection_toolbar_settings_persist_and_reject_invalid_values(self) -> None:
@@ -254,6 +258,32 @@ class SettingsTests(unittest.TestCase):
                 for bad_type in (True, "4", 4.0):
                     with self.assertRaises(TypeError):
                         b.set_tab_size(bad_type)  # type: ignore[arg-type]
+
+    def test_bridge_graph_fps_validation_and_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with patch.object(bridge_mod, "SETTINGS_PATH", path):
+                b = bridge_mod.Bridge(recovery_directory=Path(tmp))
+                self.assertEqual(load_settings(path)["graph_fps"], GRAPH_FPS_DEFAULT)
+                for valid in (GRAPH_FPS_MIN, 60, 120, GRAPH_FPS_MAX):
+                    self.assertEqual(b.set_graph_fps(valid), valid)
+                    self.assertEqual(load_settings(path)["graph_fps"], valid)
+                for bad_range in (29, 145, 0, -60):
+                    with self.assertRaises(ValueError):
+                        b.set_graph_fps(bad_range)
+                for bad_type in (True, False, "60", 60.0):
+                    with self.assertRaises(TypeError):
+                        b.set_graph_fps(bad_type)  # type: ignore[arg-type]
+                self.assertEqual(load_settings(path)["graph_fps"], GRAPH_FPS_MAX)
+                legacy = default_settings()
+                del legacy["graph_fps"]
+                raw = json.dumps(legacy)
+                path.write_text(raw, encoding="utf-8")
+                with self.assertLogs("backend.app.settings", level="WARNING") as logs:
+                    loaded = load_settings(path)
+                self.assertEqual(loaded["graph_fps"], GRAPH_FPS_DEFAULT)
+                self.assertTrue(any("graph_fps" in msg for msg in logs.output))
+                self.assertEqual(path.read_text(encoding="utf-8"), raw)
 
     def test_utf8_bom_read_and_bom_free_write(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

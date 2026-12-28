@@ -69,6 +69,7 @@
   import { WorkspaceSettingsController, type WorkspaceNoticeKind } from './app/workspaceSettingsController.svelte'
   import { LinksController } from './app/linksController.svelte'
   import { TemplateController } from './app/templateController.svelte'
+  import { createDefaultGraphPrefs } from './graph/types'
   import {
     ACTIVITY_WIDTH,
     visiblePanels,
@@ -146,7 +147,73 @@
   let workspaceId = $state<string | null>(null)
   let workspaceMediaUrl = $state('')
   let workspaceFileReadUrl = $state('')
+  const GRAPH_TAB_KEY = '__pynepad_graph__'
   let settingsTabOpen = $state(false)
+  let graphTabOpen = $state(false)
+  let graphTabActive = $state(false)
+  let graphPrefs = $state(createDefaultGraphPrefs())
+  type GraphViewCtor = typeof import('./components/GraphView.svelte').default
+  let GraphViewComponent = $state<GraphViewCtor | null>(null)
+  let graphLoadError = $state('')
+  let graphLoadPromise: Promise<void> | null = null
+
+  function ensureGraphViewLoaded() {
+    if (GraphViewComponent || graphLoadPromise) return
+    graphLoadError = ''
+    graphLoadPromise = import('./components/GraphView.svelte')
+      .then((mod) => {
+        GraphViewComponent = mod.default
+      })
+      .catch((error) => {
+        graphLoadError = error instanceof Error ? error.message : 'Could not load Graph View.'
+        console.error(error)
+      })
+      .finally(() => {
+        graphLoadPromise = null
+      })
+  }
+
+  function toggleGraphView() {
+    if (modalOpen) return
+    closeOpenPopups()
+    if (!graphTabOpen) {
+      graphTabOpen = true
+      graphTabActive = true
+      ensureGraphViewLoaded()
+    } else if (!graphTabActive) {
+      graphTabActive = true
+      ensureGraphViewLoaded()
+    } else {
+      graphTabOpen = false
+      graphTabActive = false
+    }
+  }
+
+  function closeGraphTab() {
+    graphTabOpen = false
+    graphTabActive = false
+  }
+
+  function handleActivatePaneTab(key: string) {
+    if (key === GRAPH_TAB_KEY) {
+      graphTabActive = true
+      handleFocusPane('left')
+      ensureGraphViewLoaded()
+      return
+    }
+    if (findTabPane(splitLayout, key) === 'left') {
+      graphTabActive = false
+    }
+    activateNote(key)
+  }
+
+  function handleClosePaneTab(key: string) {
+    if (key === GRAPH_TAB_KEY) {
+      closeGraphTab()
+      return
+    }
+    void closeNoteTab(key)
+  }
   let moving = $state(false)
   let tabsLocked = $state(false)
 
@@ -290,6 +357,7 @@
   let canGoForward = $derived(navIndex >= 0 && navIndex < navHistory.length - 1)
   let openTabs = $derived(noteTabs.length > 0)
   function isTabVisible(key: string): boolean {
+    if (graphTabActive && splitLayout.panes.left.activeKey === key) return false
     return splitLayout.panes.left.activeKey === key
       || (splitLayout.splitOpen && splitLayout.panes.right.activeKey === key)
   }
@@ -309,10 +377,19 @@
         status: tabStatuses[tab.key],
       })
     }
+    if (pane === 'left' && graphTabOpen) {
+      entries.push({
+        kind: 'graph',
+        key: GRAPH_TAB_KEY,
+        path: 'Global graph view',
+        title: 'Graph',
+      })
+    }
     return entries
   }
   let leftPaneTabs = $derived(paneEntries('left'))
   let rightPaneTabs = $derived(splitOpen ? paneEntries('right') : [])
+  let leftPaneActiveKey = $derived(graphTabActive ? GRAPH_TAB_KEY : splitLayout.panes.left.activeKey)
   function paneActiveKind(pane: PaneId): 'markdown' | 'text' | null {
     const key = splitLayout.panes[pane].activeKey
     if (!key) return null
@@ -564,9 +641,14 @@
         return
       }
       if (matchesShortcut(event, appSettings.effectiveShortcuts.close_tab)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTabKey) {
-          event.preventDefault()
-          void closeNoteTab(activeTabKey)
+        if (!event.repeat && !modalOpen && !moving && !tabsLocked) {
+          if (graphTabActive && focusedPane === 'left') {
+            event.preventDefault()
+            closeGraphTab()
+          } else if (activeTabKey) {
+            event.preventDefault()
+            void closeNoteTab(activeTabKey)
+          }
         }
         return
       }
@@ -881,6 +963,7 @@
       }
       unopenableFile = null
       clearWorkspaceMessage()
+      if (focusedPane === 'left') graphTabActive = false
       const markdown = isMarkdownPath(path)
       if (!markdown && isKnownExternalFile(path)) {
         if (historyIndex === undefined) await openTreeFile(path)
@@ -1707,6 +1790,59 @@
       diffReturnFocus = null
     })
   }
+  let ribbonActions = $derived<Array<{
+    id: string
+    label: string
+    title: string
+    icon: 'search' | 'terminal' | 'file-plus' | 'network'
+    size: number
+    disabled: boolean
+    action: () => void
+  }>>([
+    {
+      id: 'search',
+      label: 'Search',
+      title: appSettings.effectiveShortcuts.search
+        ? `Search (${formatShortcutDisplay(appSettings.effectiveShortcuts.search)})`
+        : 'Search',
+      icon: 'search' as const,
+      size: 18,
+      disabled: false,
+      action: () => handleOpenSearch(),
+    },
+    {
+      id: 'commands',
+      label: 'Command palette',
+      title: appSettings.effectiveShortcuts.command_palette
+        ? `Command palette (${formatShortcutDisplay(appSettings.effectiveShortcuts.command_palette)})`
+        : 'Command palette',
+      icon: 'terminal' as const,
+      size: 18,
+      disabled: false,
+      action: () => handleOpenCommandPalette(),
+    },
+    {
+      id: 'new-note',
+      label: 'New note',
+      title: appSettings.effectiveShortcuts.new_note
+        ? `New note (${formatShortcutDisplay(appSettings.effectiveShortcuts.new_note)})`
+        : 'New note',
+      icon: 'file-plus' as const,
+      size: 18,
+      disabled: !workspaceId || creating,
+      action: () => void createEntry('note'),
+    },
+    {
+      id: 'graph',
+      label: 'Graph view',
+      title: graphTabOpen && graphTabActive ? 'Close graph tab' : 'Open graph tab',
+      icon: 'network' as const,
+      size: 18,
+      disabled: false,
+      action: () => toggleGraphView(),
+    },
+  ])
+
   let paletteCommands = $derived<PaletteCommand[]>(buildPaletteCommands({
     workspaceId,
     moving,
@@ -2299,10 +2435,17 @@
   </TopBar>
 
   <div class="workspace-layout" class:files-hidden={!showFiles} class:outline-open={showRightPanel} bind:clientWidth={layoutWidth} style:--files-width={`${panelWidths.files}px`} style:--contents-width={`${panelWidths.contents}px`} inert={modalOpen}>
-    <nav class="activity-bar" aria-label="Application tools">
-      <button class="activity-button" class:active={showFiles} onclick={() => { if (!showFiles) toggleFilePanel() }} aria-label="Files" aria-pressed={showFiles} title="Files"><Icon name="folder" /></button>
-      <button type="button" class="activity-button" onclick={() => handleOpenSearch()} aria-label="Search" title={appSettings.effectiveShortcuts.search ? `Search (${formatShortcutDisplay(appSettings.effectiveShortcuts.search)})` : 'Search'}><Icon name="search" size={18} /></button>
-      <button class="activity-button" disabled aria-label="Graph view" title="Graph view is not available yet"><Icon name="network" /></button>
+    <nav class="activity-bar" aria-label="Quick actions">
+      {#each ribbonActions as item (item.id)}
+        <button
+          type="button"
+          class="activity-button"
+          onclick={item.action}
+          disabled={item.disabled}
+          aria-label={item.label}
+          title={item.title}
+        ><Icon name={item.icon} size={item.size} /></button>
+      {/each}
       <div class="activity-spacer"></div>
       <details bind:open={settingsOpen} class="settings-menu">
         <summary class="activity-button" aria-label="Settings" title={appSettings.effectiveShortcuts.open_settings ? `Settings (${formatShortcutDisplay(appSettings.effectiveShortcuts.open_settings)})` : 'Settings'}><Icon name="settings" /></summary>
@@ -2361,7 +2504,7 @@
     </FileTreePanel>
 
     <section class="document-host" aria-label="Open documents">
-      {#if openTabs}
+      {#if openTabs || graphTabOpen}
         <div
           class="document-host-grid"
           class:split-open={splitOpen}
@@ -2376,14 +2519,14 @@
           <PaneTabBar
             pane="left"
             tabs={leftPaneTabs}
-            activeKey={splitLayout.panes.left.activeKey}
+            activeKey={leftPaneActiveKey}
             focused={focusedPane === 'left'}
             {splitOpen}
             {tabsLocked}
-            activeKind={leftActiveKind}
+            activeKind={graphTabActive ? null : leftActiveKind}
             onFocusPane={handleFocusPane}
-            onActivateTab={activateNote}
-            onCloseTab={(key) => void closeNoteTab(key)}
+            onActivateTab={handleActivatePaneTab}
+            onCloseTab={handleClosePaneTab}
             onTabContextMenu={openTabContextMenu}
             onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
           />
@@ -2411,21 +2554,58 @@
               {tabsLocked}
               activeKind={rightActiveKind}
               onFocusPane={handleFocusPane}
-              onActivateTab={activateNote}
-              onCloseTab={(key) => void closeNoteTab(key)}
+              onActivateTab={handleActivatePaneTab}
+              onCloseTab={handleClosePaneTab}
               onTabContextMenu={openTabContextMenu}
               onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
             />
           {/if}
           {#each (splitOpen ? ['left', 'right'] : ['left']) as paneId}
             {@const pane = paneId as PaneId}
-            {#if !splitLayout.panes[pane].activeKey}
+            {#if !splitLayout.panes[pane].activeKey && !(pane === 'left' && graphTabActive)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="pane-editor-slot empty-state" class:pane-left={pane === 'left'} class:pane-right={pane === 'right'} data-pane={pane} onpointerdown={() => handleFocusPane(pane)}>
                 <EmptyEditor shortcuts={appSettings.effectiveShortcuts} />
               </div>
             {/if}
           {/each}
+          {#if graphTabOpen && graphTabActive}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="pane-editor-slot pane-left graph-tab-slot"
+              class:pane-focused={focusedPane === 'left'}
+              data-pane="left"
+              onpointerdown={() => handleFocusPane('left')}
+              onfocusin={() => handleFocusPane('left')}
+            >
+              {#if GraphViewComponent}
+                <GraphViewComponent
+                  mode="global"
+                  {workspaceId}
+                  activeNotePath={activeMarkdownPath}
+                  {indexRevision}
+                  fpsCap={appSettings.graphFps}
+                  themeKey={wsSettings.appearance.theme}
+                  prefs={graphPrefs}
+                  onOpenNote={(path) => {
+                    graphTabActive = false
+                    void openFile(path)
+                  }}
+                  onClose={closeGraphTab}
+                />
+              {:else if graphLoadError}
+                <section class="empty-state" role="alert">
+                  <h2>Could not load Graph view</h2>
+                  <p>{graphLoadError}</p>
+                  <button type="button" class="text-button" onclick={closeGraphTab}>Close</button>
+                </section>
+              {:else}
+                <section class="empty-state" aria-live="polite">
+                  <p>Loading graph view...</p>
+                </section>
+              {/if}
+            </div>
+          {/if}
           {#each noteTabs as tab (tab.key)}
             {@const pane = findTabPane(splitLayout, tab.key) ?? 'left'}
             {@const visible = isTabVisible(tab.key)}
@@ -2548,6 +2728,13 @@
       noteKey={activeMarkdownKey}
       notePath={activeMarkdownPath}
       headings={activeOutline}
+      {workspaceId}
+      {indexRevision}
+      graphFps={appSettings.graphFps}
+      themeKey={wsSettings.appearance.theme}
+      {graphPrefs}
+      graphComponent={GraphViewComponent}
+      {graphLoadError}
       indexStatus={links.indexStatus}
       backlinks={links.backlinks}
       outgoingLinks={links.outgoingLinks}
@@ -2565,6 +2752,8 @@
         link.resolved
           ? openFile(link.target, link.fragment || undefined, { newTab })
           : openFile(link.source, undefined, { newTab, location: { line: link.line, column: link.column } })}
+      onOpenGraphNote={(path) => openFile(path)}
+      onEnsureGraphLoaded={ensureGraphViewLoaded}
       onRebuildIndex={() => links.rebuild()}
     />
   </div>
@@ -2655,6 +2844,9 @@
           onSetInterfaceFont={patch => appSettings.setInterfaceFont(patch)}
           tabSizeSaving={appSettings.tabSizeSaving}
           tabSizeMessage={appSettings.tabSizeMessage}
+          graphFps={appSettings.graphFps}
+          graphFpsSaving={appSettings.graphFpsSaving}
+          graphFpsMessage={appSettings.graphFpsMessage}
           debugEnabled={appSettings.debugEnabled}
           debugSaving={appSettings.debugSaving}
           debugMessage={appSettings.debugMessage}
@@ -2697,6 +2889,7 @@
           onSetAppearance={(patch) => wsSettings.setAppearance(patch)}
           onSetEditorPreference={(key, input) => appSettings.setEditorPreference(key, input)}
           onSetTabSize={(size) => appSettings.updateTabSize(size)}
+          onSetGraphFps={(fps) => appSettings.updateGraphFps(fps)}
           onSetSelectionToolbar={(next) => appSettings.updateSelectionToolbar(next)}
           onSetHighlightColors={(next) => appSettings.updateHighlightColors(next)}
           onSaveCreationFolder={() => wsSettings.saveCreationFolder()}

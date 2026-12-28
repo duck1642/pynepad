@@ -57,6 +57,9 @@
     editorPreferencesLoaded,
     interfaceFont, interfaceFontSaving, onSetInterfaceFont,
     tabSize = 4,
+    graphFps = 60,
+    graphFpsSaving = false,
+    graphFpsMessage = '',
     selectionToolbar = { mode: 'off', delay: 500 },
     selectionToolbarSaving = false,
     selectionToolbarMessage = '',
@@ -107,6 +110,7 @@
     onSetAppearance,
     onSetEditorPreference,
     onSetTabSize,
+    onSetGraphFps,
     onSetSelectionToolbar,
     onSetHighlightColors,
     onSaveCreationFolder,
@@ -137,6 +141,9 @@
     interfaceFontSaving: boolean
     onSetInterfaceFont: (patch: Partial<InterfaceFont>) => Promise<void>
     tabSize?: number
+    graphFps?: number
+    graphFpsSaving?: boolean
+    graphFpsMessage?: string
     selectionToolbar?: { mode: 'off' | 'auto' | 'context'; delay: number }
     selectionToolbarSaving?: boolean
     selectionToolbarMessage?: string
@@ -187,6 +194,7 @@
     onSetAppearance: (patch: AppearancePatch) => void | Promise<void>
     onSetEditorPreference: (key: keyof EditorPreferences, input: HTMLInputElement) => void | Promise<void>
     onSetTabSize?: (size: number) => void | Promise<void>
+    onSetGraphFps?: (fps: number) => void | Promise<void>
     onSetSelectionToolbar?: (value: { mode: 'off' | 'auto' | 'context'; delay: number }) => void | Promise<void>
     onSetHighlightColors?: (colors: HighlightColor[]) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
@@ -504,6 +512,12 @@
   let showFindReplace = $derived(matches('replace in find', 'ctrl+f', 'search', 'editor'))
   let showReloadNotice = $derived(matches('reload notice', 'notice', 'externally', 'editor'))
   let showTabSize = $derived(matches('tab size', 'indent', 'spaces', 'tab', 'editor'))
+  let showGraphFps = $derived(matches('graph', 'frame rate', 'fps', 'refresh rate', 'animation', 'graph view', '30', '60', '120', '144'))
+  let showGraphGroup = $derived((searching || scope === 'application') && showGraphFps)
+  let graphFpsDraft = $state(untrack(() => graphFps))
+  $effect(() => {
+    graphFpsDraft = graphFps
+  })
   let showSelectionToolbar = $derived(matches('selection toolbar', 'formatting', 'highlight', 'editor'))
   let showHighlightColors = $derived(matches('default highlight color', 'archive', 'restore', 'highlight colors', 'highlight', 'color', 'selection', 'editor'))
   let showEditorGroup = $derived((searching || scope === 'application') && (showAutosave || showAutoReload || showReloadNotice || showFindReplace || showTabSize || showSelectionToolbar || showHighlightColors))
@@ -710,7 +724,7 @@
   let showWorkspaces = $derived((searching || scope === 'application') && matches('workspaces', 'workspace list', 'add', 'remove', 'relocate', 'change path', 'folder', 'previous location', 'recover', 'draft', 'local history'))
 
   let hasAnyMatch = $derived(
-    showInterfaceGroup || showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
+    showInterfaceGroup || showAppearanceGroup || showMarkdownStylesGroup || showThemeColorsGroup || showTypographyGroup || showWorkspaceFilesGroup || showExclusionsGroup || showEditorGroup || showGraphGroup || showShortcutsGroup || showSearchPrefixesGroup || showFileAccessGroup || showConnectionGroup || showWorkspaces,
   )
 
   type TocEntry = { id: string; label: string; scope: Scope; count: number; visible: boolean; level: 0 | 1 }
@@ -725,6 +739,7 @@
       { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'graph', label: 'Graph', scope: 'application', count: showGraphFps ? 1 : 0, visible: showGraphGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },
       { id: 'file-access', label: 'Blocked file types', scope: 'application', count: showBlocked ? 1 : 0, visible: showFileAccessGroup, level: 0 },
@@ -1777,6 +1792,44 @@
         </section>
       {/if}
 
+      {#if showGraphGroup}
+        <section class="settings-group" data-settings-group="graph">
+          <div class="settings-group-header">
+            <h2>Graph</h2>
+            {#if searching}<span class="settings-group-scope">Application</span>{/if}
+          </div>
+          <div class="settings-group-items">
+            {#if showGraphFps}
+              <div class="setting-row" class:is-modified={graphFpsDraft !== 60}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Graph:</span><label class="setting-label" for="settings-graph-fps">Maximum frame rate</label></div>
+                  <span class="setting-desc">Caps graph rendering and layout updates. Common rates: 30, 48, 60, 72, 90, 120, 144 FPS.</span>
+                  {#if graphFpsMessage}
+                    <span class="setting-feedback setting-feedback-error" role="alert">{graphFpsMessage}</span>
+                  {/if}
+                </div>
+                <div class="setting-control setting-slider-control">
+                  <input
+                    id="settings-graph-fps"
+                    class="setting-range-input"
+                    type="range"
+                    min="30"
+                    max="144"
+                    step="1"
+                    aria-label="Graph frame rate cap"
+                    disabled={!editorPreferencesLoaded || graphFpsSaving}
+                    value={graphFpsDraft}
+                    oninput={(event) => { graphFpsDraft = Number(event.currentTarget.value) }}
+                    onchange={(event) => { void onSetGraphFps?.(Number(event.currentTarget.value)) }}
+                  />
+                  <span class="setting-slider-value" aria-live="polite">{graphFpsDraft} FPS</span>
+                </div>
+              </div>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
       {#if showShortcutsGroup}
         <section class="settings-group" data-settings-group="shortcuts">
           <div class="settings-group-header">
@@ -1960,3 +2013,25 @@
     </div>
   </div>
 </section>
+
+<style>
+  .setting-slider-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .setting-range-input {
+    width: 160px;
+    height: 20px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .setting-slider-value {
+    min-width: 58px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--ink);
+  }
+</style>

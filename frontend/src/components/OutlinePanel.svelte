@@ -1,21 +1,19 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { startDockDrag } from '../app/inspectorDrag'
   import BacklinksPanel from './BacklinksPanel.svelte'
   import Icon from './Icon.svelte'
   import PanelResizeHandle from './PanelResizeHandle.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import {
-    MAX_INSPECTOR_SLOTS,
+    MIN_INSPECTOR_HEIGHT,
     createDefaultInspectorSlots,
     loadInspectorSlots,
-    mergeSlotIntoNeighbor,
     movePanelToSlot,
     resizeAdjacentSlots,
     saveInspectorSlots,
     setSlotActiveTab,
-    splitActiveTabOut,
     toggleSlotCollapsed,
-    type InspectorDropPosition,
     type InspectorPanelId,
     type InspectorSlot,
   } from '../app/inspectorSlots'
@@ -99,10 +97,17 @@
   } = $props()
 
   let slots = $state<InspectorSlot[]>(loadInspectorSlots())
+  let localGraph = $state<{ fitLocalGraph(): void; setLocalDepth(depth: number): void }>()
   let stackEl = $state<HTMLDivElement | null>(null)
+  let stackHeight = $state(0)
+  let expandedCount = $derived(slots.filter(slot => !slot.collapsed).length)
+  // Collapsed headers are 38px including borders. Each divider takes 4px.
+  let minimumStackHeight = $derived(expandedCount * MIN_INSPECTOR_HEIGHT
+    + (slots.length - expandedCount) * 38 + Math.max(0, expandedCount - 1) * 4)
 
-  let draggedPanel = $state<InspectorPanelId | null>(null)
-  let dropTarget = $state<{ slotId: string; position: InspectorDropPosition } | null>(null)
+  let cancelDrag: (() => void) | undefined
+  onDestroy(() => cancelDrag?.())
+  $effect(() => { if (!open) cancelDrag?.() })
   let openMenuSlotId = $state<string | null>(null)
 
   let resizingSash = $state<{
@@ -257,16 +262,6 @@
     if (panel === 'graph') onEnsureGraphLoaded?.()
   }
 
-  function handleSplitSlot(slotId: string) {
-    openMenuSlotId = null
-    slots = splitActiveTabOut(slots, slotId)
-  }
-
-  function handleMergeSlot(slotId: string) {
-    openMenuSlotId = null
-    slots = mergeSlotIntoNeighbor(slots, slotId)
-  }
-
   function handleCollapseSlot(slotId: string) {
     openMenuSlotId = null
     slots = toggleSlotCollapsed(slots, slotId)
@@ -307,75 +302,57 @@
   }
 
   $effect(() => {
-    if (!openMenuSlotId) return
+    if (!openMenuSlotId || !stackEl) return
+    const menu = stackEl.querySelector<HTMLElement>('.inspector-slot-menu')
+    if (!menu) return
+    function placeMenu() {
+      const anchor = menu?.parentElement?.getBoundingClientRect()
+      if (!menu || !anchor) return
+      const above = anchor.top - 12
+      const below = window.innerHeight - anchor.bottom - 12
+      const up = below < menu.scrollHeight + 2 && above > below
+      menu.classList.toggle('is-up', up)
+      menu.style.maxHeight = Math.max(0, up ? above : below) + 'px'
+    }
+    placeMenu()
+    const observer = new ResizeObserver(placeMenu)
+    observer.observe(stackEl)
     window.addEventListener('pointerdown', handleOutsidePointerDown)
     window.addEventListener('keydown', handleGlobalKeydown, true)
     return () => {
+      observer.disconnect()
       window.removeEventListener('pointerdown', handleOutsidePointerDown)
       window.removeEventListener('keydown', handleGlobalKeydown, true)
     }
   })
 
-  function canSplitSlotWithDrop(panel: InspectorPanelId, targetSlot: InspectorSlot): boolean {
-    const sourceSlot = slots.find((s) => s.tabs.includes(panel))
-    if (!sourceSlot) return false
-    if (sourceSlot.id === targetSlot.id && sourceSlot.tabs.length === 1) return false
-    if (sourceSlot.tabs.length > 1 && slots.length >= MAX_INSPECTOR_SLOTS) return false
-    return true
+  function beginDrag(event: PointerEvent, panel: InspectorPanelId) {
+    if (event.button !== 0 || !event.isPrimary || !stackEl || resizingSash) return
+    cancelDrag?.()
+    openMenuSlotId = null
+    cancelDrag = startDockDrag(event, stackEl, panel, PANEL_LABELS[panel], target => {
+      slots = movePanelToSlot(slots, panel, target.id, target.position, target.index)
+    })
   }
 
-  function computeDropPosition(event: DragEvent, element: HTMLElement, panel: InspectorPanelId, targetSlot: InspectorSlot): InspectorDropPosition {
-    if (!canSplitSlotWithDrop(panel, targetSlot)) return 'center'
-    const rect = element.getBoundingClientRect()
-    if (rect.height <= 0) return 'center'
-    const relY = (event.clientY - rect.top) / rect.height
-    if (relY < 0.28) return 'top'
-    if (relY > 0.72) return 'bottom'
-    return 'center'
-  }
-
-  function handleTabDragStart(event: DragEvent, panel: InspectorPanelId) {
-    draggedPanel = panel
-    dropTarget = null
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData('text/plain', panel)
-      event.dataTransfer.setData('application/x-pynepad-inspector-panel', panel)
-    }
-  }
-
-  function handleTabDragEnd() {
-    draggedPanel = null
-    dropTarget = null
-  }
-
-  function handleSlotDragOver(event: DragEvent, slot: InspectorSlot) {
-    if (!draggedPanel) return
+  async function moveByKey(event: KeyboardEvent, slot: InspectorSlot, panel: InspectorPanelId) {
+    if (!event.altKey || !event.shiftKey || !event.key.startsWith('Arrow')) return
     event.preventDefault()
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-    const element = event.currentTarget as HTMLElement
-    const position = computeDropPosition(event, element, draggedPanel, slot)
-    if (!dropTarget || dropTarget.slotId !== slot.id || dropTarget.position !== position) {
-      dropTarget = { slotId: slot.id, position }
+    event.stopPropagation()
+    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const index = slot.tabs.indexOf(panel) + step
+      if (index < 0 || index >= slot.tabs.length) return
+      slots = movePanelToSlot(slots, panel, slot.id, 'center', index)
+    } else if (slot.tabs.length > 1) {
+      slots = movePanelToSlot(slots, panel, slot.id, step < 0 ? 'top' : 'bottom')
+    } else {
+      const target = slots[slots.indexOf(slot) + step]
+      if (!target) return
+      slots = movePanelToSlot(slots, panel, target.id, 'center')
     }
-  }
-
-  function handleSlotDragLeave(event: DragEvent, slotId: string) {
-    const element = event.currentTarget as HTMLElement
-    if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return
-    if (dropTarget?.slotId === slotId) dropTarget = null
-  }
-
-  function handleSlotDrop(event: DragEvent, slot: InspectorSlot) {
-    event.preventDefault()
-    const panel = draggedPanel
-    const position = dropTarget?.slotId === slot.id
-      ? dropTarget.position
-      : (panel ? computeDropPosition(event, event.currentTarget as HTMLElement, panel, slot) : 'center')
-    draggedPanel = null
-    dropTarget = null
-    if (!panel) return
-    slots = movePanelToSlot(slots, panel, slot.id, position)
+    await tick()
+    stackEl?.querySelector<HTMLElement>('[data-dock-tab="' + panel + '"]')?.focus()
   }
 
   function findPreviousExpandedSlotId(slotIndex: number): string | null {
@@ -390,13 +367,20 @@
     event.preventDefault()
     const target = event.currentTarget as HTMLElement
     target.setPointerCapture(event.pointerId)
-    const rect = stackEl.getBoundingClientRect()
+    // Start at the rendered sizes, which can differ from saved proportions after a resize.
+    const heights = Array.from(stackEl.querySelectorAll<HTMLElement>('.inspector-slot'),
+      el => el.classList.contains('collapsed') ? 0 : el.getBoundingClientRect().height - 2)
+    const available = heights.reduce((sum, h) => sum + h, 0)
+    const weight = slots.reduce((sum, s) => sum + (s.collapsed ? 0 : s.weight), 0)
+    if (available <= 0) return
     resizingSash = {
       upperId,
       lowerId,
       startY: event.clientY,
-      containerHeight: Math.max(120, rect.height),
-      startSlots: slots.map((s) => ({ ...s, tabs: [...s.tabs] })),
+      containerHeight: available,
+      startSlots: slots.map((s, i) => ({
+        ...s, tabs: [...s.tabs], weight: s.collapsed ? s.weight : weight * heights[i] / available,
+      })),
     }
   }
 
@@ -409,7 +393,7 @@
       resizingSash.lowerId,
       deltaY,
       resizingSash.containerHeight,
-      88,
+      MIN_INSPECTOR_HEIGHT - 2,
     )
   }
 
@@ -419,16 +403,16 @@
 
   function slotHeightStyle(slot: InspectorSlot): string {
     if (slot.collapsed) return '0 0 auto'
-    const expandedCount = slots.filter((s) => !s.collapsed).length
-    if (expandedCount <= 1) return '1 1 auto'
-    return `${slot.weight} 1 0px`
+    // Flex leaves unused space when the visible grow factors sum to less than one.
+    const total = slots.reduce((sum, s) => sum + (s.collapsed ? 0 : s.weight), 0)
+    return `${slot.weight / total} 1 0px`
   }
 </script>
 
 {#if open}
   <aside class="note-outline" class:has-split={slots.length > 1} aria-label={asideLabel}>
     <PanelResizeHandle side="right" {width} onresize={onResize} />
-    <div class="inspector-stack" bind:this={stackEl}>
+    <div class="inspector-stack" bind:this={stackEl} bind:clientHeight={stackHeight}>
       {#each slots as slot, sIdx (slot.id)}
         {@const prevExpandedId = !slot.collapsed ? findPreviousExpandedSlotId(sIdx) : null}
         {#if prevExpandedId}
@@ -446,16 +430,13 @@
           ></div>
         {/if}
 
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <section
           class="inspector-slot"
           class:collapsed={slot.collapsed}
           data-slot-id={slot.id}
           style:flex={slotHeightStyle(slot)}
+          style:min-height={!slot.collapsed && stackHeight >= minimumStackHeight ? MIN_INSPECTOR_HEIGHT + 'px' : undefined}
           aria-label={PANEL_ARIA_LABELS[slot.active]}
-          ondragover={(event) => handleSlotDragOver(event, slot)}
-          ondragleave={(event) => handleSlotDragLeave(event, slot.id)}
-          ondrop={(event) => handleSlotDrop(event, slot)}
         >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
@@ -468,13 +449,14 @@
               {@const soloTab = slot.tabs[0]}
               <button
                 type="button"
-                draggable="true"
+                data-dock-tab={soloTab}
                 class="dock-title"
-                class:is-dragging={draggedPanel === soloTab}
+                aria-expanded={!slot.collapsed}
+                onclick={() => selectSlotTab(slot.id, soloTab)}
                 aria-label={PANEL_ARIA_LABELS[soloTab]}
                 title={`Drag to merge or reorder ${PANEL_LABELS[soloTab]} (right-click for options)`}
-                ondragstart={(event) => handleTabDragStart(event, soloTab)}
-                ondragend={handleTabDragEnd}
+                onpointerdown={(event) => beginDrag(event, soloTab)}
+                onkeydown={(event) => moveByKey(event, slot, soloTab)}
               >
                 <span>{PANEL_LABELS[soloTab]}</span>
                 {#if soloTab === 'links'}
@@ -496,9 +478,8 @@
                   <button
                     type="button"
                     role="tab"
-                    draggable="true"
+                    data-dock-tab={tab}
                     class="outline-seg-btn dock-tab"
-                    class:is-dragging={draggedPanel === tab}
                     aria-label={PANEL_ARIA_LABELS[tab]}
                     aria-selected={slot.active === tab}
                     title={`Drag to split or move ${PANEL_LABELS[tab]} (right-click for options)`}
@@ -509,8 +490,8 @@
                       selectSlotTab(slot.id, tab)
                       openMenuSlotId = slot.id
                     }}
-                    ondragstart={(event) => handleTabDragStart(event, tab)}
-                    ondragend={handleTabDragEnd}
+                    onpointerdown={(event) => beginDrag(event, tab)}
+                    onkeydown={(event) => moveByKey(event, slot, tab)}
                   >
                     <span>{PANEL_LABELS[tab]}</span>
                     {#if tab === 'links'}
@@ -564,6 +545,15 @@
                   disabled={indexStatus.state !== 'ready'}
                   onclick={toggleAllLinks}
                 ><Icon name={linksAnyOpen ? 'collapse' : 'expand'} size={14} /></button>
+              {:else if !slot.collapsed && slot.active === 'graph'}
+                <button
+                  type="button"
+                  class="outline-header-btn inspector-inline-action"
+                  aria-label="Fit local graph to view"
+                  title="Fit local graph to view"
+                  disabled={!localGraph}
+                  onclick={() => localGraph?.fitLocalGraph()}
+                ><Icon name="fit-view" size={14} /></button>
               {/if}
 
               <div class="inspector-slot-menu-wrap">
@@ -574,13 +564,41 @@
                   aria-label="Pane options"
                   aria-haspopup="menu"
                   aria-expanded={openMenuSlotId === slot.id}
-                  title="Pane options (split, merge, collapse)"
+                  title="Pane options"
                   onclick={() => toggleSlotMenu(slot.id)}
                 ><Icon name="ellipsis" size={14} /></button>
 
                 {#if openMenuSlotId === slot.id}
-                  <PopupMenu class={`inspector-slot-menu${sIdx > 0 && sIdx === slots.length - 1 ? ' is-up' : ''}`} label="Pane options">
-                    {#if slot.tabs.length > 1 && !slot.collapsed && slot.active === 'contents'}
+                  <PopupMenu class="inspector-slot-menu" label="Pane options">
+                    {#if !slot.collapsed && slot.active === 'graph'}
+                      <div class="graph-depth-control">
+                        <span>Depth</span>
+                        <div class="graph-segmented" role="group" aria-label="Local graph depth">
+                          {#each [1, 2, 3] as depth}
+                            <button
+                              type="button"
+                              class:active={graphPrefs?.localDepth === depth}
+                              aria-pressed={graphPrefs?.localDepth === depth}
+                              title={`Depth ${depth}`}
+                              disabled={!localGraph}
+                              onclick={() => localGraph?.setLocalDepth(depth)}
+                            >{depth}</button>
+                          {/each}
+                        </div>
+                      </div>
+                      {#if slot.tabs.length > 1}
+                        <button
+                          type="button"
+                          class="popup-menu-item inspector-overflow-action"
+                          disabled={!localGraph}
+                          onclick={() => {
+                            openMenuSlotId = null
+                            localGraph?.fitLocalGraph()
+                          }}
+                        >Fit local graph to view</button>
+                      {/if}
+                      <div class="popup-menu-divider"></div>
+                    {:else if slot.tabs.length > 1 && !slot.collapsed && slot.active === 'contents'}
                       <button
                         type="button"
                         class="popup-menu-item inspector-overflow-action"
@@ -598,9 +616,7 @@
                           toggleAll()
                         }}
                       ><span>{filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}</span></button>
-                      {#if slots.length > 1 || slots.length < MAX_INSPECTOR_SLOTS}
-                        <div class="popup-menu-divider inspector-overflow-action"></div>
-                      {/if}
+                      <div class="popup-menu-divider inspector-overflow-action"></div>
                     {:else if slot.tabs.length > 1 && !slot.collapsed && slot.active === 'links'}
                       <button
                         type="button"
@@ -619,35 +635,17 @@
                           toggleAllLinks()
                         }}
                       ><span>{linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}</span></button>
-                      {#if slots.length > 1 || slots.length < MAX_INSPECTOR_SLOTS}
-                        <div class="popup-menu-divider inspector-overflow-action"></div>
-                      {/if}
-                    {/if}
-                    {#if slot.tabs.length > 1 && slots.length < MAX_INSPECTOR_SLOTS}
-                      <button
-                        type="button"
-                        class="popup-menu-item"
-                        onclick={() => handleSplitSlot(slot.id)}
-                      ><span>Split {PANEL_LABELS[slot.active]} below</span></button>
+                      <div class="popup-menu-divider inspector-overflow-action"></div>
                     {/if}
                     {#if slots.length > 1}
-                      <button
-                        type="button"
-                        class="popup-menu-item"
-                        onclick={() => handleMergeSlot(slot.id)}
-                      ><span>Merge pane</span></button>
                       <button
                         type="button"
                         class="popup-menu-item"
                         onclick={() => handleCollapseSlot(slot.id)}
                       ><span>{slot.collapsed ? 'Expand pane' : 'Collapse pane'}</span></button>
                       <div class="popup-menu-divider"></div>
-                      <button
-                        type="button"
-                        class="popup-menu-item"
-                        onclick={handleResetSlots}
-                      ><span>Reset layout</span></button>
                     {/if}
+                    <button type="button" class="popup-menu-item" onclick={handleResetSlots}>Reset layout</button>
                   </PopupMenu>
                 {/if}
               </div>
@@ -719,6 +717,7 @@
                   {#if graphComponent}
                     {@const GraphPanel = graphComponent}
                     <GraphPanel
+                      bind:this={localGraph}
                       mode="local"
                       {workspaceId}
                       activeNotePath={notePath}
@@ -738,19 +737,6 @@
             </div>
           {/if}
 
-          {#if draggedPanel}
-            {@const canSplit = canSplitSlotWithDrop(draggedPanel, slot)}
-            {@const activeDropPos = dropTarget?.slotId === slot.id ? dropTarget.position : null}
-            <div class="inspector-drop-overlay" class:can-split={canSplit} aria-hidden="true">
-              {#if canSplit}
-                <div class="inspector-drop-zone is-top" class:active={activeDropPos === 'top'}>Split top</div>
-              {/if}
-              <div class="inspector-drop-zone is-center" class:active={activeDropPos === 'center'}>Merge tab</div>
-              {#if canSplit}
-                <div class="inspector-drop-zone is-bottom" class:active={activeDropPos === 'bottom'}>Split bottom</div>
-              {/if}
-            </div>
-          {/if}
         </section>
       {/each}
     </div>

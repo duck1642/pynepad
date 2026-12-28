@@ -12,6 +12,7 @@ export type InspectorDropPosition = 'top' | 'center' | 'bottom'
 
 export const ALL_INSPECTOR_PANELS: readonly InspectorPanelId[] = ['contents', 'links', 'graph'] as const
 export const MAX_INSPECTOR_SLOTS = 3
+export const MIN_INSPECTOR_HEIGHT = 120
 export const INSPECTOR_SLOTS_STORAGE_KEY = 'pynepad.inspectorSlots.v1'
 
 let nextSlotSeq = 2
@@ -180,6 +181,7 @@ export function movePanelToSlot(
   panel: InspectorPanelId,
   targetSlotId: string,
   position: InspectorDropPosition,
+  insertAtTab?: number,
 ): InspectorSlot[] {
   const sourceIdx = slots.findIndex((s) => s.tabs.includes(panel))
   const targetIdx = slots.findIndex((s) => s.id === targetSlotId)
@@ -188,8 +190,12 @@ export function movePanelToSlot(
   const source = slots[sourceIdx]
   const target = slots[targetIdx]
 
-  // No-op when merging into the same slot.
   if (source.id === target.id && position === 'center') {
+    if (insertAtTab !== undefined) {
+      const tabs = source.tabs.filter(t => t !== panel)
+      tabs.splice(insertAtTab, 0, panel)
+      return slots.map(s => s === source ? { ...s, tabs, active: panel, collapsed: false } : s)
+    }
     return setSlotActiveTab(slots, target.id, panel)
   }
 
@@ -217,7 +223,7 @@ export function movePanelToSlot(
 
   if (position === 'center') {
     if (!workTarget.tabs.includes(panel)) {
-      workTarget.tabs.push(panel)
+      workTarget.tabs.splice(insertAtTab ?? workTarget.tabs.length, 0, panel)
     }
     workTarget.active = panel
     workTarget.collapsed = false
@@ -255,7 +261,7 @@ export function resizeAdjacentSlots(
   lowerSlotId: string,
   deltaPx: number,
   containerHeightPx: number,
-  minSlotHeightPx: number = 92,
+  minSlotHeightPx: number = MIN_INSPECTOR_HEIGHT,
 ): InspectorSlot[] {
   const upperIdx = slots.findIndex((s) => s.id === upperSlotId)
   const lowerIdx = slots.findIndex((s) => s.id === lowerSlotId)
@@ -268,7 +274,7 @@ export function resizeAdjacentSlots(
   const deltaWeight = (deltaPx / containerHeightPx) * expandedWeightSum
   const minWeight = (minSlotHeightPx / containerHeightPx) * expandedWeightSum
   const pairSum = slots[upperIdx].weight + slots[lowerIdx].weight
-  const safeMin = Math.min(minWeight, pairSum * 0.45)
+  const safeMin = Math.min(minWeight, pairSum / 2)
 
   const nextUpper = Math.max(safeMin, Math.min(pairSum - safeMin, slots[upperIdx].weight + deltaWeight))
   const nextLower = pairSum - nextUpper

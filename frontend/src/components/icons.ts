@@ -1,5 +1,6 @@
 // Static SVG paths from Lucide, Tabler and the custom new-note icon.
 export const icons = {
+  'fit-view': '<path d="M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4m11-5v4a1 1 0 0 1-1 1h-4"/>',
   'replace-next': '<rect x="3" y="3" width="8" height="7" rx="1"/><path d="M15 6h4v8m-3-3 3 3 3-3M3 16h8M3 20h8"/>',
   'replace-all': '<rect x="3" y="3" width="8" height="6" rx="1"/><rect x="3" y="14" width="8" height="6" rx="1"/><path d="M15 6h4v8m-3-3 3 3 3-3M15 19h7"/>',
   'match-case': '<path d="M2 18 7 5l5 13M4 13h6M21 11v7m0-4a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z"/>',

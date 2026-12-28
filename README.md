@@ -10,13 +10,24 @@
 - Built-in text and code editor with syntax highlighting, line-ending/BOM preservation, external-change reload, and conflict handling.
 - Two-pane split view, workspace session restore, unsaved draft recovery, Local History (saved version snapshots and copy/in-place restore), and read-only Unified/Side-by-Side diff comparison.
 - Filename search, `ripgrep`-backed literal and regex workspace content search (including unsaved editor buffers), metadata filters, and guarded Replace All.
-- Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index with a sidebar Contents/Links panel.
+- Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index, a workspace graph and a local graph for the current note.
 - Workspace-scoped templates (`{{title}}`, `{{date}}`, `{{time}}`) and local attachments/embeds (images, audio, video, bounded text/code, and 1-level Markdown notes; PDF attachments open externally until inline preview is added).
 - Application settings for the interface font, highlight palette, shortcuts, search prefixes and blocked file types. Each workspace has its own theme, reading and code fonts, Markdown styles and exclusions.
 
+## Right sidebar
+
+Open a Markdown note and use the top-right sidebar button to show **Contents**, **Links** and **Graph**. The sidebar remembers the arrangement of its tabs and panes.
+
+- Drag a tab along a header to reorder it or move it into another group. Drop it in the middle of another pane to join that group, or near the top or bottom edge of the pane body to split it. Press `Esc` to cancel.
+- Drag the divider between panes to resize them. Open **⋯** to collapse or expand a pane, or choose **Reset layout** to restore a single group.
+- With a tab focused, use `Alt+Shift+Left/Right` to reorder it. `Alt+Shift+Up/Down` splits a grouped tab above or below its pane, or merges a single-tab pane with its neighbor.
+- In **Graph**, choose **⋯ → Depth** to show notes one, two or three links away. Use the **Fit local graph to view** icon to frame the graph. In narrow groups, Fit moves into **⋯**.
+
+The desktop window has a configured minimum size of 480 × 360. Expanded sidebar panes keep at least 120 px of height when space permits. In shorter windows they shrink proportionally without changing the saved arrangement.
+
 ## Stack
 
-- Frontend: TypeScript, Svelte 5, Vite, CodeMirror 6, Marked, DOMPurify.
+- Frontend: TypeScript, Svelte 5, Vite, CodeMirror 6, Marked, DOMPurify, `@cosmos.gl/graph` (WebGL2).
 - Backend: Python 3.13+, PyWebView, SQLite, `watchdog`, `pathspec`.
 - Native tools: Rust `pulldown-cmark` extension (PyO3 / `maturin`) and `ripgrep` (`rg`).
 

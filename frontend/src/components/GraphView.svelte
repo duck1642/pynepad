@@ -389,7 +389,11 @@
     }
   }
 
-  function handleDepthChange(next: number) {
+  export function fitLocalGraph() {
+    engine?.fitView(220)
+  }
+
+  export function setLocalDepth(next: number) {
     if (sharedPrefs.localDepth === next) return
     mergeLivePositionsIntoCache()
     sharedPrefs.localDepth = next
@@ -651,33 +655,7 @@
 </script>
 
 <section class="graph-view" class:is-local={isLocal} aria-label={isLocal ? 'Local graph' : 'Graph view'} bind:this={viewRoot}>
-  {#if isLocal}
-    <header class="graph-toolbar graph-local-toolbar">
-      <div class="graph-depth-control">
-        <span>Depth</span>
-        <div class="graph-segmented" role="group" aria-label="Local graph depth">
-          {#each [1, 2, 3] as depth (depth)}
-            <button
-              type="button"
-              class:active={sharedPrefs.localDepth === depth}
-              aria-pressed={sharedPrefs.localDepth === depth}
-              title={`Depth ${depth}`}
-              onclick={() => handleDepthChange(depth)}
-            >{depth}</button>
-          {/each}
-        </div>
-      </div>
-
-      <div class="graph-toolbar-spacer"></div>
-
-      <button
-        type="button"
-        class="graph-tool-button graph-tool-compact"
-        title="Fit local graph to view"
-        onclick={() => engine?.fitView(220)}
-      >Fit</button>
-    </header>
-  {:else}
+  {#if !isLocal}
     <header class="graph-toolbar">
       <div class="graph-filter-wrap">
         <span class="graph-filter-icon" aria-hidden="true"><Icon name="search" size={14} /></span>

@@ -47,9 +47,10 @@ class StartupSettingsTests(unittest.TestCase):
                  patch.object(bridge_module, 'SETTINGS_PATH', settings), \
                  patch.object(start, 'Bridge', side_effect=create_bridge), \
                  patch.object(start, 'MediaServer', return_value=media), \
-                 patch.object(start.webview, 'create_window', return_value=window), \
+                 patch.object(start.webview, 'create_window', return_value=window) as create_window, \
                  patch.object(start.webview, 'start') as run:
                 start.run_window('http://localhost/')
+                self.assertEqual(create_window.call_args.kwargs['min_size'], (480, 360))
                 identity.assert_called_once_with()
                 icon_name = "pynepad.ico" if sys.platform == "win32" else "pynepad-256.png"
                 icon = Path(start.__file__).resolve().parent / "frontend" / "logo_ideas" / icon_name

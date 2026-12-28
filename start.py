@@ -70,7 +70,7 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
     try:
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
-            "pynepad", address, js_api=bridge
+            "pynepad", address, js_api=bridge, min_size=(480, 360)
         )
         if window is None:
             raise RuntimeError("PyWebView window could not be created")

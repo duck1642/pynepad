@@ -55,6 +55,15 @@ Pop-Location
 
 Additional targeted Playwright/Node checks live under `frontend/tests/` (for example `split_view_check.cjs`, `content_search_check.cjs`, `backlinks_check.cjs`, and `session_recovery_check.cjs`) and can be run directly with `node tests/<script>` from `frontend/`.
 
+For right sidebar changes, run these checks from `frontend/`. The graph integration test uses headless Microsoft Edge with WebGL2 on Windows.
+
+```powershell
+node tests/inspector_slots_unit.mjs
+node tests/inspector_drag_check.cjs
+node tests/backlinks_check.cjs
+node tests/graph_view_check.cjs
+```
+
 ## Issues and Pull Requests
 
 - For bugs, include reproduction steps, expected behavior, actual behavior, and relevant OS and Python version details.

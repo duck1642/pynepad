@@ -492,14 +492,41 @@ async function startFixtureServer() {
       'Local Graph panel must inherit Global settings without its own settings button',
     )
     const localD2Text = await localPanel.locator('.graph-status-pill').textContent()
-    await localPanel.getByRole('button', { name: '1', exact: true }).click()
+    const inspector = page.locator('.note-outline')
+    const fitLocal = inspector.getByRole('button', { name: 'Fit local graph to view' })
+    const depthMenu = inspector.getByRole('group', { name: 'Local graph depth' })
+    assert.equal(await localPanel.locator('.graph-toolbar').count(), 0)
+    await fitLocal.click({ timeout: 3000 })
+    await inspector.getByRole('button', { name: 'Pane options' }).click()
+    await depthMenu.getByRole('button', { name: '1', exact: true }).click({ timeout: 3000 })
+    assert.equal(await depthMenu.locator('[aria-pressed=true]').innerText(), '1')
     await page.waitForTimeout(450)
     const localD1Text = await localPanel.locator('.graph-status-pill').textContent()
     assert.notEqual(localD1Text, localD2Text, `Expected depth 1 vs depth 2 count change: ${localD1Text} vs ${localD2Text}`)
     await page.screenshot({ path: path.join(OUT_DIR, 'local-sidebar-dark.png') })
 
     // Verify Global setting change propagates to Local Graph at Depth 2 (where Unresolved Topic lives)
-    await localPanel.getByRole('button', { name: '2', exact: true }).click()
+    await depthMenu.getByRole('button', { name: '2', exact: true }).click()
+    assert.equal(await fitLocal.count(), 1, 'Show Fit only once while the menu is open')
+    await inspector.screenshot({ path: path.join(OUT_DIR, 'depth-menu.png') })
+    await page.keyboard.press('Escape')
+    await inspector.screenshot({ path: path.join(OUT_DIR, 'fit-header.png') })
+    const resizeInspector = page.getByRole('separator', { name: 'Resize contents panel' })
+    const originalHandle = await resizeInspector.boundingBox()
+    const moveHandle = async x => {
+      const handle = await resizeInspector.boundingBox()
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 40)
+      await page.mouse.down()
+      await page.mouse.move(x + handle.width / 2, handle.y + 40, { steps: 5 })
+      await page.mouse.up()
+      await page.waitForTimeout(220)
+    }
+    await moveHandle(originalHandle.x + 80)
+    assert.equal(await fitLocal.count(), 0)
+    await inspector.getByRole('button', { name: 'Pane options' }).click()
+    await fitLocal.click({ timeout: 3000 })
+    assert.equal(await depthMenu.isVisible(), false)
+    await moveHandle(originalHandle.x)
     await page.waitForTimeout(350)
     const localD2BeforeFilter = await localPanel.locator('.graph-status-pill').textContent()
     await page.locator('.graph-view:not(.is-local) button[aria-label="Graph display settings"]').click()
@@ -512,16 +539,45 @@ async function startFixtureServer() {
     await page.keyboard.press('Escape')
     await page.waitForSelector('.graph-popover', { state: 'hidden' })
 
-    // 5b. Test Krita/Obsidian Split Slots in right sidebar via compact Pane options menu
-    await page.locator('.note-outline button[aria-label="Pane options"]').first().click()
-    await page.getByRole('button', { name: 'Split Graph below' }).click()
+    // Split the active Graph tab by dragging it to the bottom edge.
+    const dock = page.locator('.note-outline')
+    const panes = dock.locator('.inspector-slot')
+    const fullPane = await panes.first().boundingBox()
+    await dock.locator('[data-dock-tab="graph"]').dragTo(panes.first(), {
+      targetPosition: { x: 60, y: fullPane.height - 24 },
+    })
     await page.waitForTimeout(500)
     assert.equal(await page.locator('.note-outline .inspector-slot').count(), 2, 'Expected 2 stacked right-sidebar slots')
     assert.equal(await page.locator('.note-outline .inspector-slot').nth(0).locator('.outline-seg-btn').count(), 2, 'Top slot should hold Contents + Links')
     assert.equal(await page.locator('.note-outline .inspector-slot').nth(1).locator('.graph-view.is-local').count(), 1, 'Bottom slot should mount Local Graph')
     await page.screenshot({ path: path.join(OUT_DIR, 'dock-split-dark.png') })
 
-    // Verify narrow sidebar (~160px) keeps Local Graph Depth + Fit fully inside toolbar without clipping
+    // Preview one destination at a time, without obscuring the other pane.
+    const preview = dock.locator('.inspector-drop-overlay')
+    const tabBox = await panes.first().locator('.dock-tab').last().boundingBox()
+    const paneBox = await panes.first().boundingBox()
+    await page.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(paneBox.x + 60, paneBox.y + paneBox.height * 0.85, { steps: 10 })
+    await preview.waitFor()
+    assert.equal(await preview.getAttribute('data-position'), 'bottom')
+    await page.waitForTimeout(230)
+    assert.equal((await page.locator('.inspector-drag-tab').boundingBox()).height, 30)
+    await dock.screenshot({ path: path.join(OUT_DIR, 'dock-drag-split.png') })
+    await page.mouse.move(paneBox.x + 60, paneBox.y + paneBox.height * 0.5, { steps: 4 })
+    await preview.waitFor({ state: 'detached' })
+    const graphBox = await panes.last().boundingBox()
+    await page.mouse.move(graphBox.x + 60, graphBox.y + graphBox.height * 0.5, { steps: 8 })
+    await preview.waitFor()
+    assert.equal(await preview.getAttribute('data-position'), 'center')
+    await dock.screenshot({ path: path.join(OUT_DIR, 'dock-drag-merge.png') })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await preview.waitFor({ state: 'detached' })
+    assert.equal(await panes.count(), 2)
+    await page.locator('.inspector-drag-tab').waitFor({ state: 'detached' })
+
+    // A solo Graph still has room for Fit in the header.
     const rightHandle = page.getByRole('separator', { name: 'Resize contents panel' })
     const rhBox = await rightHandle.boundingBox()
     if (rhBox) {
@@ -531,8 +587,8 @@ async function startFixtureServer() {
       await page.mouse.up()
       await page.waitForTimeout(250)
       const narrowCheck = await page.evaluate(() => {
-        const bar = document.querySelector('.graph-local-toolbar')
-        const fit = bar ? Array.from(bar.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Fit') : null
+        const fit = document.querySelector('.outline-header-btn[aria-label="Fit local graph to view"]')
+        const bar = fit?.closest('.outline-header')
         const barRect = bar ? bar.getBoundingClientRect() : null
         const fitRect = fit ? fit.getBoundingClientRect() : null
         const topStrip = document.querySelector('.note-outline .inspector-slot .dock-tab-strip')
@@ -555,6 +611,9 @@ async function startFixtureServer() {
       assert.equal(overflowVisible, true, 'Expected Filter headings action inside Pane options when narrow')
       await page.keyboard.press('Escape')
       await page.waitForSelector('.inspector-slot-menu', { state: 'hidden' })
+      await panes.last().getByRole('button', { name: 'Pane options' }).click()
+      assert.equal(await depthMenu.isVisible(), true)
+      await page.keyboard.press('Escape')
       const rhAfter = await rightHandle.boundingBox()
       await page.mouse.move(rhAfter.x + rhAfter.width / 2, rhAfter.y + 40)
       await page.mouse.down()
@@ -587,8 +646,7 @@ async function startFixtureServer() {
     assert.equal(await page.locator('.note-outline .graph-view.is-local').count(), 1, 'Expanding Graph slot must remount Local Graph')
 
     // Merge back to 1 slot
-    await page.locator('.note-outline .inspector-slot').nth(1).locator('button[aria-label="Pane options"]').click()
-    await page.getByRole('button', { name: 'Merge pane' }).click()
+    await panes.last().locator('.dock-title').dragTo(panes.first())
     await page.waitForTimeout(300)
     assert.equal(await page.locator('.note-outline .inspector-slot').count(), 1, 'Merge should restore 1 slot')
     assert.equal(await page.locator('.note-outline .outline-seg-btn').count(), 3, 'Merged slot should contain all 3 tabs')

@@ -84,6 +84,9 @@ def main() -> None:
             "PyInstaller",
             "--noconfirm",
             "--windowed",
+            "--noupx",
+            "--exclude-module",
+            "cryptography",
             "--icon",
             str(ROOT / "frontend" / "logo_ideas" / "pynepad.ico"),
             "--name",
@@ -107,7 +110,25 @@ def main() -> None:
         ]
         for name in ("COPYING", "LICENSE-MIT", "UNLICENSE"):
             args.extend(("--add-data", f"{staging / name};licenses/ripgrep"))
+        cosmos_licenses = ROOT / "licenses" / "cosmos-gl"
+        if not cosmos_licenses.is_dir():
+            raise FileNotFoundError(f"Missing license directory: {cosmos_licenses}")
+        for license_file in sorted(cosmos_licenses.iterdir()):
+            if license_file.is_file():
+                args.extend(("--add-data", f"{license_file};licenses/cosmos-gl"))
         subprocess.run([*args, str(ROOT / "start.py")], cwd=ROOT, check=True)
+    # Allow .NET Framework (pythonnet/WebView2) to load bundled DLLs even when a
+    # downloaded .zip propagates Mark of the Web (Zone.Identifier) onto them.
+    exe_config = output / "dist" / "pynepad" / "pynepad.exe.config"
+    exe_config.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<configuration>\n"
+        "  <runtime>\n"
+        '    <loadFromRemoteSources enabled="true" />\n'
+        "  </runtime>\n"
+        "</configuration>\n",
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

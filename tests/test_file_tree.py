@@ -758,6 +758,35 @@ class FileTreeTests(unittest.TestCase):
             finally:
                 release.set()
 
+    def test_snapshot_reuses_sorted_items_until_sort_or_items_change(self) -> None:
+        from backend.services.filesystem import sort_items as real_sort
+
+        (self.root / "b.md").write_text("b", encoding="utf-8")
+        (self.root / "a.md").write_text("a", encoding="utf-8")
+        self.tree.set_visible("", True)
+        wait_until(lambda: any(d["path"] == "" and d["items"] is not None for d in self.tree.snapshot()["directories"]))
+
+        with patch("backend.services.filesystem.sort_items", wraps=real_sort) as spy:
+            first = self.tree.snapshot()
+            second = self.tree.snapshot()
+            self.assertEqual(spy.call_count, 0)
+            self.assertEqual(
+                [item["name"] for item in first["directories"][0]["items"] or []],
+                ["a.md", "b.md"],
+            )
+            self.assertEqual(
+                [item["name"] for item in second["directories"][0]["items"] or []],
+                ["a.md", "b.md"],
+            )
+
+            self.tree.set_sort("alphabetic_desc")
+            desc = self.tree.snapshot()
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(
+                [item["name"] for item in desc["directories"][0]["items"] or []],
+                ["b.md", "a.md"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -127,6 +127,9 @@ class Directory:
     deadline: float | None = None
     error: str | None = None
     has_date_metadata: bool = False
+    _sorted_items: list[FileTreeItem] | None = None
+    _sorted_source: list[FileTreeItem] | None = None
+    _sorted_mode: str | None = None
 
 
 class ChangeHandler(FileSystemEventHandler):
@@ -675,7 +678,15 @@ class FileTree:
             for path, directory in self._directories.items():
                 items = directory.items
                 if items is not None:
-                    items = sort_items(items, self._sort_mode)
+                    if (
+                        directory._sorted_items is None
+                        or directory._sorted_source is not items
+                        or directory._sorted_mode != self._sort_mode
+                    ):
+                        directory._sorted_items = sort_items(items, self._sort_mode)
+                        directory._sorted_source = items
+                        directory._sorted_mode = self._sort_mode
+                    items = directory._sorted_items
                 directories.append(
                     {
                         "workspace_id": self.workspace_id,

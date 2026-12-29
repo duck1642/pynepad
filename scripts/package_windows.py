@@ -85,7 +85,7 @@ def check_frontend_freshness(frontend_dist: Path) -> None:
         )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Build the Windows desktop distribution.")
     parser.add_argument(
         "--allow-stale-frontend",
@@ -101,7 +101,7 @@ def main() -> None:
             "entire process; do not use for normal releases)."
         ),
     )
-    cli_args = parser.parse_args()
+    cli_args = parser.parse_args(argv)
 
     machine = platform.machine().lower()
     if sys.platform != "win32" or machine not in RG_TARGETS:

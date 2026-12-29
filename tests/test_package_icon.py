@@ -22,13 +22,15 @@ class PackageIconTests(unittest.TestCase):
             (root / 'frontend' / 'logo_ideas').mkdir()
             (root / 'frontend' / 'logo_ideas' / 'pynepad.ico').write_bytes(b'ico')
             (root / 'frontend' / 'logo_ideas' / 'pynepad-256.png').write_bytes(b'png')
+            (root / 'licenses' / 'cosmos-gl').mkdir(parents=True)
+            (root / 'licenses' / 'cosmos-gl' / 'LICENSE').write_text('mit')
             with patch.object(package_windows, 'ROOT', root), \
                  patch.object(package_windows.sys, 'platform', 'win32'), \
                  patch.object(package_windows.platform, 'machine', return_value='AMD64'), \
                  patch.object(package_windows, 'download_ripgrep', return_value=root / 'rg.exe'), \
                  patch.object(package_windows, 'build_markdown_extension', return_value=root / 'extension.pyd'), \
                  patch.object(package_windows.subprocess, 'run') as run:
-                package_windows.main()
+                package_windows.main([])
             args = run.call_args.args[0]
             self.assertEqual(args[args.index('--icon') + 1], str(root / 'frontend' / 'logo_ideas' / 'pynepad.ico'))
             self.assertIn(f"{root / 'frontend' / 'logo_ideas' / 'pynepad.ico'};frontend/logo_ideas", args)

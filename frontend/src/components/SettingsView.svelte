@@ -1892,44 +1892,59 @@
             <h2>Keyboard shortcuts</h2>
             {#if searching}<span class="settings-group-scope">Application</span>{/if}
           </div>
-          <div class="settings-group-items">
+          <div class="settings-group-items shortcuts-group-items">
             {#if shortcutConflict}
               <p class="setting-feedback shortcut-feedback" role="alert">{shortcutConflict}</p>
             {:else if shortcutsMessage}
               <p class="setting-feedback shortcut-feedback" role="status">{shortcutsMessage}</p>
             {/if}
-            {#each visibleShortcuts as def (def.id)}
-              {@const modified = Object.prototype.hasOwnProperty.call(shortcutOverrides, def.id)}
-              {@const recording = recordingShortcutId === def.id}
-              <div class="setting-row" class:is-modified={modified}>
-                <div class="setting-info">
-                  <div class="setting-title"><span class="setting-cat">Shortcuts:</span><span class="setting-label">{def.label}</span></div>
-                  <span class="setting-desc">{def.description}</span>
-                </div>
-                <div class="setting-control">
-                  <button
-                    type="button"
-                    class="shortcut-recorder-btn"
-                    class:recording
-                    data-shortcut-recorder={recording ? 'true' : undefined}
-                    aria-label={`Edit ${def.label} shortcut`}
-                    title={recording ? 'Press a key combination, Backspace to clear, or Esc to cancel' : 'Click to record a new shortcut'}
-                    disabled={shortcutsSaving}
-                    onclick={() => startRecordingShortcut(def.id)}
-                    onkeydown={(event) => handleShortcutKeydown(event, def)}
-                    onblur={() => { if (recordingShortcutId === def.id) { recordingShortcutId = null; shortcutConflict = '' } }}
-                  >{recording ? 'Press keys...' : formatShortcutDisplay(effectiveShortcuts[def.id])}</button>
-                  <button
-                    type="button"
-                    class="text-button text-button-compact"
-                    aria-label={`Reset ${def.label} shortcut`}
-                    disabled={!modified || shortcutsSaving}
-                    onclick={() => resetShortcut(def.id)}
-                  >Reset</button>
-                </div>
-              </div>
-            {/each}
-            <div class="setting-row theme-actions-row">
+            <div class="shortcuts-table-wrap">
+              <table class="shortcuts-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="shortcuts-col-action">Command</th>
+                    <th scope="col" class="shortcuts-col-binding">Keybinding</th>
+                    <th scope="col" class="shortcuts-col-reset"><span class="sr-only">Reset</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each visibleShortcuts as def (def.id)}
+                    {@const modified = Object.prototype.hasOwnProperty.call(shortcutOverrides, def.id)}
+                    {@const recording = recordingShortcutId === def.id}
+                    <tr class="shortcuts-row" class:is-modified={modified}>
+                      <td class="shortcuts-col-action">
+                        <div class="setting-title"><span class="setting-cat">Shortcuts:</span><span class="setting-label">{def.label}</span></div>
+                        <span class="setting-desc">{def.description}</span>
+                      </td>
+                      <td class="shortcuts-col-binding">
+                        <button
+                          type="button"
+                          class="shortcut-recorder-btn"
+                          class:recording
+                          data-shortcut-recorder={recording ? 'true' : undefined}
+                          aria-label={`Edit ${def.label} shortcut`}
+                          title={recording ? 'Press a key combination, Backspace to clear, or Esc to cancel' : 'Click to record a new shortcut'}
+                          disabled={shortcutsSaving}
+                          onclick={() => startRecordingShortcut(def.id)}
+                          onkeydown={(event) => handleShortcutKeydown(event, def)}
+                          onblur={() => { if (recordingShortcutId === def.id) { recordingShortcutId = null; shortcutConflict = '' } }}
+                        >{recording ? 'Press keys...' : formatShortcutDisplay(effectiveShortcuts[def.id])}</button>
+                      </td>
+                      <td class="shortcuts-col-reset">
+                        <button
+                          type="button"
+                          class="text-button text-button-compact"
+                          aria-label={`Reset ${def.label} shortcut`}
+                          disabled={!modified || shortcutsSaving}
+                          onclick={() => resetShortcut(def.id)}
+                        >Reset</button>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            <div class="setting-row theme-actions-row shortcuts-table-footer">
               <span class="setting-desc">Click a shortcut to rebind it. Press Backspace to clear or Esc to cancel.</span>
               <button
                 type="button"

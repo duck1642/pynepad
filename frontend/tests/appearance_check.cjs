@@ -70,7 +70,10 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   await key('Escape')
   await key('Escape')
   await key('Control+,')
-  const chooseTheme = label => page.getByLabel('Theme', {exact:true}).selectOption({label})
+  const chooseTheme = async label => {
+    await page.locator('summary[aria-label="Theme"]').click()
+    await page.locator('.setting-select-menu[aria-label="Theme"]').getByRole('button', { name: label, exact: true }).click()
+  }
   assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).fontSize), '13px')
   await snap('theme')
   assert.equal(await page.getByLabel('Interface font', {exact:true}).count(), 0)
@@ -106,7 +109,8 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   await page.evaluate(() => { window.pywebview.api.set_interface_font = async font => { window.savedFont = font } })
   await button('Increase interface font size').click()
   await page.waitForFunction(() => window.savedFont?.size === 14 && getComputedStyle(document.documentElement).fontSize === '14px')
-  await page.getByLabel('Default highlight color').selectOption('green')
+  await page.locator('summary[aria-label="Default highlight color"]').click()
+  await page.locator('.setting-select-menu[aria-label="Default highlight color"]').getByRole('button', { name: 'green', exact: true }).click()
   await button('Archive blue highlight color').click()
   await page.locator('.archived-colors summary').click()
   await button('Restore').waitFor()

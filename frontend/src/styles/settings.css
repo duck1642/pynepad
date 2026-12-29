@@ -317,9 +317,56 @@
 .setting-highlight-dot { width: 11px; height: 11px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); flex: 0 0 auto; }
 .setting-highlight-chip button { border: 0; background: transparent; color: var(--ink-muted); padding: 0 2px; cursor: pointer; font-size: 0.9231rem; line-height: 1; }
 .setting-highlight-chip button:hover { color: var(--ink); }
+.default-highlight { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; }
+.setting-inline-field { display: inline-flex; align-items: center; gap: 6px; }
+.setting-inline-label { color: var(--ink-muted); font-size: 0.9231rem; }
 .setting-highlight-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
-.setting-highlight-form input[type="text"] { width: 128px; padding: 4px 7px; font-size: 0.9231rem; }
-.setting-highlight-form input[type="color"] { width: 32px; height: 28px; padding: 2px; border-radius: 5px; }
+.setting-highlight-form input[type="text"] {
+  width: 136px;
+  height: 29px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-sheet);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 0.9231rem;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+.setting-highlight-form input[type="text"]::placeholder { color: var(--ink-faint); }
+.setting-highlight-form input[type="text"]:hover:not(:disabled) { border-color: var(--border-strong); }
+.setting-highlight-form input[type="text"]:focus { border-color: var(--accent); }
+.setting-highlight-form input[type="color"] {
+  width: 32px;
+  height: 29px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-sheet);
+  cursor: pointer;
+}
+.setting-highlight-form input[type="color"]:hover:not(:disabled) { border-color: var(--border-strong); }
+.setting-highlight-form input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.setting-highlight-form input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 3px; }
+.setting-highlight-form button[type="submit"] {
+  height: 29px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-sheet);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 0.9231rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+.setting-highlight-form button[type="submit"]:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.setting-highlight-form button[type="submit"]:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .setting-control {
   flex: 0 0 auto;

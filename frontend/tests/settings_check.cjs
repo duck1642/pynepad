@@ -582,7 +582,8 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
     // Switch theme to Warm Paper: warm-charcoal color overrides disappear, formatting persists.
     await openSettings();
-    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Paper'});
+    await page.locator('summary[aria-label="Theme"]').click();
+    await page.locator('.setting-select-menu[aria-label="Theme"]').getByRole('button', {name:'Warm Paper',exact:true}).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-paper');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-heading-style').trim()), 'italic');
@@ -590,7 +591,8 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // Set a Warm Paper override, switch back to Warm Charcoal, verify Warm Charcoal override is intact.
     await setColorPicker('Heading 1 color', '#1122aa');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#1122aa');
-    await page.getByLabel('Theme', {exact:true}).selectOption({label:'Warm Charcoal'});
+    await page.locator('summary[aria-label="Theme"]').click();
+    await page.locator('.setting-select-menu[aria-label="Theme"]').getByRole('button', {name:'Warm Charcoal',exact:true}).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'warm-charcoal');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--md-h1-color').trim()), '#ff6633');
 

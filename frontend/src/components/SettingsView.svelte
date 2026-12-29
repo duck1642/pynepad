@@ -406,6 +406,10 @@
   })
   let interfaceDisabled = $derived(!editorPreferencesLoaded || interfaceFontSaving)
   let uiFontMenuOpen = $state(false)
+  let themeMenuOpen = $state(false)
+  let selectionModeMenuOpen = $state(false)
+  let selectionDelayMenuOpen = $state(false)
+  let defaultHighlightMenuOpen = $state(false)
   let bodyFontMenuOpen = $state(false)
   let monoFontMenuOpen = $state(false)
   let uiWeightMenuOpen = $state(false)
@@ -908,12 +912,20 @@
                     <span class="setting-desc">Color palette used across panels and editor.</span>
                   </div>
                   <div class="setting-control">
-                    <select aria-label="Theme" disabled={appearanceDisabled} value={appearance.theme}
-                      onchange={event => void onSetAppearance({ theme: event.currentTarget.value })}>
-                      {#each themeOptions as option (option.value)}
-                        <option value={option.value}>{option.label}</option>
-                      {/each}
-                    </select>
+                    <details class="setting-select" bind:open={themeMenuOpen}>
+                      <summary aria-label="Theme" aria-disabled={appearanceDisabled} onclick={(event) => { if (appearanceDisabled) event.preventDefault() }}>
+                        <span>{themeOptions.find((option) => option.value === appearance.theme)?.label ?? appearance.theme}</span>
+                        <Icon name="chevron-down" size={14} />
+                      </summary>
+                      <PopupMenu class="setting-select-menu" label="Theme">
+                        {#each themeOptions as option (option.value)}
+                          {@const selected = appearance.theme === option.value}
+                          <button type="button" class="popup-menu-item" aria-pressed={selected} disabled={appearanceDisabled} onclick={() => { themeMenuOpen = false; void onSetAppearance({ theme: option.value }) }}>
+                            {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                          </button>
+                        {/each}
+                      </PopupMenu>
+                    </details>
                   </div>
                 </div>
               {/if}
@@ -1713,9 +1725,41 @@
             {#if showSelectionToolbar}
               <div class="setting-row">
                 <div class="setting-info"><div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Selection toolbar</span></div><span class="setting-desc">Experimental: currently available for a single-line selection outside code, links and frontmatter.</span>{#if selectionToolbarMessage}<span role="alert" class="setting-feedback setting-feedback-error">{selectionToolbarMessage}</span>{/if}</div>
-                <div class="setting-control">
-                  <label>Open <select aria-label="Selection toolbar mode" value={selectionToolbar.mode} disabled={selectionToolbarSaving} onchange={(event) => onSetSelectionToolbar?.({ ...selectionToolbar, mode: event.currentTarget.value as 'off' | 'auto' | 'context' })}><option value="off">Off</option><option value="auto">After selection</option><option value="context" disabled>Right-click menu (not yet available)</option></select></label>
-                  <label>Delay <select aria-label="Selection toolbar delay" value={selectionToolbar.delay} disabled={selectionToolbarSaving || selectionToolbar.mode !== 'auto'} onchange={(event) => onSetSelectionToolbar?.({ ...selectionToolbar, delay: Number(event.currentTarget.value) })}><option value={0}>Immediate</option><option value={250}>Short</option><option value={500}>Normal</option><option value={900}>Long</option></select></label>
+                <div class="setting-control setting-control-wrap">
+                  <div class="setting-inline-field">
+                    <span class="setting-inline-label">Open</span>
+                    <details class="setting-select setting-select-compact" bind:open={selectionModeMenuOpen}>
+                      <summary aria-label="Selection toolbar mode" aria-disabled={selectionToolbarSaving} onclick={(event) => { if (selectionToolbarSaving) event.preventDefault() }}>
+                        <span>{selectionToolbar.mode === 'auto' ? 'After selection' : selectionToolbar.mode === 'context' ? 'Right-click menu' : 'Off'}</span>
+                        <Icon name="chevron-down" size={14} />
+                      </summary>
+                      <PopupMenu class="setting-select-menu" label="Selection toolbar mode">
+                        {#each [{ value: 'off', label: 'Off', disabled: false }, { value: 'auto', label: 'After selection', disabled: false }, { value: 'context', label: 'Right-click menu (not yet available)', disabled: true }] as option (option.value)}
+                          {@const selected = selectionToolbar.mode === option.value}
+                          <button type="button" class="popup-menu-item" aria-pressed={selected} disabled={selectionToolbarSaving || option.disabled} onclick={() => { selectionModeMenuOpen = false; void onSetSelectionToolbar?.({ ...selectionToolbar, mode: option.value as 'off' | 'auto' | 'context' }) }}>
+                            {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                          </button>
+                        {/each}
+                      </PopupMenu>
+                    </details>
+                  </div>
+                  <div class="setting-inline-field">
+                    <span class="setting-inline-label">Delay</span>
+                    <details class="setting-select setting-select-compact" bind:open={selectionDelayMenuOpen}>
+                      <summary aria-label="Selection toolbar delay" aria-disabled={selectionToolbarSaving || selectionToolbar.mode !== 'auto'} onclick={(event) => { if (selectionToolbarSaving || selectionToolbar.mode !== 'auto') event.preventDefault() }}>
+                        <span>{selectionToolbar.delay === 0 ? 'Immediate' : selectionToolbar.delay === 250 ? 'Short' : selectionToolbar.delay === 900 ? 'Long' : 'Normal'}</span>
+                        <Icon name="chevron-down" size={14} />
+                      </summary>
+                      <PopupMenu class="setting-select-menu" label="Selection toolbar delay">
+                        {#each [{ value: 0, label: 'Immediate' }, { value: 250, label: 'Short' }, { value: 500, label: 'Normal' }, { value: 900, label: 'Long' }] as option (option.value)}
+                          {@const selected = selectionToolbar.delay === option.value}
+                          <button type="button" class="popup-menu-item" aria-pressed={selected} disabled={selectionToolbarSaving || selectionToolbar.mode !== 'auto'} onclick={() => { selectionDelayMenuOpen = false; void onSetSelectionToolbar?.({ ...selectionToolbar, delay: option.value }) }}>
+                            {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                          </button>
+                        {/each}
+                      </PopupMenu>
+                    </details>
+                  </div>
                 </div>
               </div>
             {/if}
@@ -1725,11 +1769,23 @@
                   <div class="setting-title"><span class="setting-cat">Editor:</span><span class="setting-label">Highlight colors</span></div>
                   <span class="setting-desc">Plain <code>==text==</code> follows the default color. Named highlights keep their color even when archived.</span>
                   {#if highlightColorError || highlightColorsMessage}<span role="alert" class="setting-feedback setting-feedback-error">{highlightColorError || highlightColorsMessage}</span>{/if}
-                  <label class="default-highlight">Default highlight color
-                    <select disabled={highlightColorsSaving} value={defaultColor?.id} onchange={event => setDefaultColor(event.currentTarget.value)}>
-                      {#each activeColors as color}<option value={color.id}>{color.id}</option>{/each}
-                    </select>
-                  </label>
+                  <div class="default-highlight">
+                    <span class="setting-inline-label">Default highlight color</span>
+                    <details class="setting-select setting-select-compact" bind:open={defaultHighlightMenuOpen}>
+                      <summary aria-label="Default highlight color" aria-disabled={highlightColorsSaving} onclick={(event) => { if (highlightColorsSaving) event.preventDefault() }}>
+                        <span>{defaultColor?.id ?? ''}</span>
+                        <Icon name="chevron-down" size={14} />
+                      </summary>
+                      <PopupMenu class="setting-select-menu" label="Default highlight color">
+                        {#each activeColors as color (color.id)}
+                          {@const selected = defaultColor?.id === color.id}
+                          <button type="button" class="popup-menu-item" aria-pressed={selected} disabled={highlightColorsSaving} onclick={() => { defaultHighlightMenuOpen = false; setDefaultColor(color.id) }}>
+                            {color.id}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}
+                          </button>
+                        {/each}
+                      </PopupMenu>
+                    </details>
+                  </div>
                   <div class="setting-highlight-chips" aria-label="Configured highlight colors">
                     {#each activeColors as item (item.id)}
                       <span class="setting-highlight-chip">

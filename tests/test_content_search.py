@@ -754,6 +754,42 @@ class ContentSearchTests(unittest.TestCase):
             {"a/keep.md", "b/keep.md"},
         )
 
+    def test_nested_ignore_discovery_is_cached_until_invalidated(self) -> None:
+        from backend.services.content_search import (
+            _collect_visible_nested_ignores as real_collect,
+        )
+
+        sub = self.root / "sub"
+        sub.mkdir()
+        (sub / ".pynepadignore").write_text("hidden.md\n", encoding="utf-8")
+        (sub / "hidden.md").write_text("needle\n", encoding="utf-8")
+        (sub / "shown.md").write_text("needle\n", encoding="utf-8")
+        ignore = WorkspaceIgnore(self.root)
+
+        with patch(
+            "backend.services.content_search._collect_visible_nested_ignores",
+            wraps=real_collect,
+        ) as spy:
+            first = self.search("needle", ignore=ignore)
+            second = self.search("needle", ignore=ignore)
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual({h["path"] for h in first["results"]}, {"sub/shown.md"})
+            self.assertEqual({h["path"] for h in second["results"]}, {"sub/shown.md"})
+
+            # Adding a new nested ignore file and invalidating subtree forces rescan.
+            other = self.root / "other"
+            other.mkdir()
+            (other / ".pynepadignore").write_text("drop.md\n", encoding="utf-8")
+            (other / "drop.md").write_text("needle\n", encoding="utf-8")
+            (other / "keep.md").write_text("needle\n", encoding="utf-8")
+            ignore.invalidate_subtree("other", bump_on_cached=False)
+            third = self.search("needle", ignore=ignore)
+            self.assertEqual(spy.call_count, 2)
+            self.assertEqual(
+                {h["path"] for h in third["results"]},
+                {"sub/shown.md", "other/keep.md"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

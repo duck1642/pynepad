@@ -1257,7 +1257,12 @@ def _try_fast_disk_search(
         ):
             return None
 
-        if state.ignore.has_nested_ignore_files():
+        cached_nested = state.ignore.cached_nested_ignores(state.ignore_revision)
+        nested_from_cache = cached_nested is not None
+        if cached_nested is not None:
+            nested_entries = cached_nested
+            first_io_error = None
+        elif state.ignore.has_nested_ignore_files():
             nested_entries, rev_error, scan_cancelled, scan_io_error = (
                 _collect_visible_nested_ignores(
                     executable,
@@ -1271,6 +1276,8 @@ def _try_fast_disk_search(
                 return False, True, rev_error, None
             if nested_entries is None:
                 return None
+            if not nested_entries:
+                state.ignore.set_cached_nested_ignores(state.ignore_revision, [])
             first_io_error = scan_io_error
         else:
             nested_abort = threading.Event()
@@ -1327,6 +1334,7 @@ def _try_fast_disk_search(
                 return None
 
             if not nested_entries:
+                state.ignore.set_cached_nested_ignores(state.ignore_revision, [])
                 state.results.extend(speculative.results)
                 state.seen.update(speculative.seen)
                 state.cached_path = speculative.cached_path
@@ -1364,6 +1372,10 @@ def _try_fast_disk_search(
                 return False, True, rev_error, None
             if merged_text is None:
                 return None
+            if not nested_from_cache:
+                state.ignore.set_cached_nested_ignores(
+                    state.ignore_revision, nested_entries
+                )
             if merged_text:
                 merged_path = Path(temp_dir) / "ignore-merged"
                 merged_path.write_text(merged_text, encoding="utf-8", newline="\n")

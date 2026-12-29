@@ -182,6 +182,7 @@ class WorkspaceIgnore:
         self._fast_cache: dict[tuple[str, ...], _FastBasenameMatcher | None] = {}
         self._ignore_dirs: set[tuple[str, ...]] = set()
         self._root_rules_text: str | None = None
+        self._nested_ignore_cache: tuple[int, list[tuple[str, str]]] | None = None
         self._revision = 0
 
     @property
@@ -222,6 +223,7 @@ class WorkspaceIgnore:
                         self._fast_cache.pop(key, None)
                 if not base:
                     self._root_rules_text = None
+            self._nested_ignore_cache = None
             self._revision += 1
             return self._revision
 
@@ -262,10 +264,33 @@ class WorkspaceIgnore:
                 self._cache.pop(key, None)
                 self._fast_cache.pop(key, None)
                 removed_cached = True
+            self._nested_ignore_cache = None
             should_bump = removed_ignore or (bump_on_cached and removed_cached)
             if should_bump:
                 self._revision += 1
             return should_bump
+
+    def cached_nested_ignores(
+        self, expected_revision: int
+    ) -> list[tuple[str, str]] | None:
+        """Return cached nested ignore file entries if still valid for expected_revision."""
+        with self._lock:
+            if (
+                self._revision != expected_revision
+                or self._nested_ignore_cache is None
+                or self._nested_ignore_cache[0] != expected_revision
+            ):
+                return None
+            return list(self._nested_ignore_cache[1])
+
+    def set_cached_nested_ignores(
+        self, expected_revision: int, entries: list[tuple[str, str]]
+    ) -> None:
+        """Cache discovered nested ignore file entries when the revision is unchanged."""
+        with self._lock:
+            if self._revision != expected_revision:
+                return
+            self._nested_ignore_cache = (expected_revision, list(entries))
 
     def has_nested_ignore_files(self) -> bool:
         """Return whether any known ignore file exists below the workspace root."""

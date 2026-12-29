@@ -420,6 +420,27 @@ try {
   assert.equal(relocateSaved.length, 1)
   assert.equal(relocateSaved[0][1], 'new.md')
   relocateSession.dispose()
+
+  // 7. Read-only save errors surface a specific user message while generic errors remain unchanged.
+  let saveError = new Error('NoteReadOnlyError: Note is read-only and could not be saved')
+  const roSession = new FileSession({
+    initialPath: 'ro.md',
+    initialSnapshot: { path: 'ro.md', content: 'original', version: 'v1', has_bom: false },
+    read: async (path) => ({ ok: true, file: { path, content: 'original', version: 'v1', has_bom: false } }),
+    save: async () => { throw saveError },
+    getPreferences: () => ({ autosave: false, auto_reload: true, reload_notice: true }),
+    getFreezeEditors: () => false,
+    onDocumentLoaded: () => {},
+  })
+  roSession.start()
+  await roSession.waitForLoad()
+  roSession.onEditorTextChange('changed')
+  assert.equal(await roSession.save('v1', 'manual'), false)
+  assert.equal(roSession.error, 'Could not save the note: the file is read-only.')
+  saveError = new Error('generic disk error')
+  assert.equal(await roSession.save('v1', 'manual'), false)
+  assert.equal(roSession.error, 'Could not save the note.')
+  roSession.dispose()
 } finally {
   await server.close()
 }

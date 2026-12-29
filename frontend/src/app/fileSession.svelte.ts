@@ -295,7 +295,12 @@ export class FileSession {
           this.clearDraftTimers()
           await this.queueDraftSave(currentPath, this.text, this.version)
         }
-        if (!this.conflict) this.error = `Could not save the ${label}.`
+        if (!this.conflict) {
+          const message = reason instanceof Error ? reason.message : String(reason ?? '')
+          this.error = /is read-only\b/i.test(message)
+            ? `Could not save the ${label}: the file is read-only.`
+            : `Could not save the ${label}.`
+        }
         return false
       } finally {
         this.saving = false

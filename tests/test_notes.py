@@ -495,11 +495,36 @@ class NoteTests(unittest.TestCase):
         readonly.chmod(stat.S_IREAD)
         self.addCleanup(lambda: readonly.exists() and readonly.chmod(stat.S_IWRITE | stat.S_IREAD))
         if os.name == "nt":
-            with self.assertRaises(PermissionError):
+            with self.assertRaises(PermissionError) as caught:
                 save_text_file(self.root, "readonly.txt", "changed", version)
+            self.assertIn("is read-only", str(caught.exception))
             self.assertEqual(readonly.read_bytes(), b"original")
             leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".pynepad-")]
             self.assertEqual(leftovers, [])
+
+    def test_readonly_note_preserves_conflict_priority_and_skips_history(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows FILE_ATTRIBUTE_READONLY behavior")
+        from backend.app.local_history import LocalHistoryStore
+        from backend.modules.notes import NoteReadOnlyError
+
+        target = self.root / "readonly.md"
+        target.write_bytes(b"original")
+        version = read_note(self.root, "readonly.md")["version"]
+        history_dir = Path(tempfile.mkdtemp(prefix="pynepad-ro-hist-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(history_dir, ignore_errors=True))
+        history = LocalHistoryStore(history_dir)
+        target.chmod(stat.S_IREAD)
+        self.addCleanup(lambda: target.exists() and target.chmod(stat.S_IWRITE | stat.S_IREAD))
+
+        with self.assertRaises(NoteReadOnlyError):
+            save_note(self.root, "readonly.md", "changed", version, history=history)
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertEqual(list(history_dir.rglob("*.snp")), [])
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".pynepad-")], [])
+
+        with self.assertRaises(NoteConflictError):
+            save_note(self.root, "readonly.md", "changed", "0" * 64, history=history)
 
     def test_save_conflict_streams_large_disk_file_without_overwriting(self) -> None:
         target = self.root / "grown.txt"

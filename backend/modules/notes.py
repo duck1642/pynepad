@@ -139,6 +139,10 @@ class NoteConflictError(Exception):
     """Signal that the file no longer matches the version being edited."""
 
 
+class NoteReadOnlyError(PermissionError):
+    """Signal that a regular target file is marked read-only and cannot be overwritten."""
+
+
 def validate_note_rewrites(
     root: Path, rewrites: list[NoteSnapshot], versions: dict[str, str] | None = None
 ) -> None:
@@ -422,6 +426,20 @@ def _save_workspace_bytes(
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
     try:
+        # On Windows, replacing a file with FILE_ATTRIBUTE_READONLY fails with
+        # WinError 5. Detect that early after checking for external conflicts so
+        # we avoid pointless temp files, history snapshots, and retry delays.
+        if os.name == "nt":
+            try:
+                target_info = path.stat()
+            except FileNotFoundError as error:
+                raise NoteConflictError(f"{label} was deleted or moved") from error
+            if stat.S_ISREG(target_info.st_mode) and not (target_info.st_mode & stat.S_IWRITE):
+                current_version, _ = _file_version_and_mode(path, label)
+                if current_version != expected_version:
+                    raise NoteConflictError(f"{label} changed on disk")
+                raise NoteReadOnlyError(f"{label} is read-only and could not be saved")
+
         # A failed temporary write cannot truncate the existing file.
         if phase_callback is not None:
             phase_callback("write_staging")
@@ -473,6 +491,19 @@ def _save_workspace_bytes(
                 os.replace(temporary, path)
                 break
             except PermissionError as error:
+                if os.name == "nt" and getattr(error, "winerror", None) == 5:
+                    try:
+                        target_info = path.stat()
+                    except OSError:
+                        target_info = None
+                    if (
+                        target_info is not None
+                        and stat.S_ISREG(target_info.st_mode)
+                        and not (target_info.st_mode & stat.S_IWRITE)
+                    ):
+                        raise NoteReadOnlyError(
+                            f"{label} is read-only and could not be saved"
+                        ) from error
                 if (
                     os.name != "nt"
                     or getattr(error, "winerror", None) not in (5, 32)

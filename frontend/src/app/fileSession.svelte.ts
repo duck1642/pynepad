@@ -13,10 +13,12 @@ export type FileReadOutcome =
   | { ok: true; file: LoadedFileSnapshot }
   | { ok: false; reason: 'too_large' | 'binary' | 'unsupported_encoding'; sizeBytes: number; maxBytes: number }
 
+export type SaveSource = 'manual' | 'autosave'
+
 export type FileSessionOptions = {
   initialPath: string
   read: (path: string) => Promise<FileReadOutcome>
-  save: (path: string, content: string, expectedVersion: string, hasBom: boolean) => Promise<LoadedFileSnapshot>
+  save: (path: string, content: string, expectedVersion: string, hasBom: boolean, source: SaveSource) => Promise<LoadedFileSnapshot>
   getPreferences: () => EditorPreferences
   getFreezeEditors: () => boolean
   onDocumentLoaded: (content: string, reason: DocumentLoadReason) => void
@@ -166,7 +168,7 @@ export class FileSession {
       && !this.conflict
     if (canSave) {
       this.saveTimer = setTimeout(() => {
-        if (!this.prompt && !this.options.getFreezeEditors()) void this.save()
+        if (!this.prompt && !this.options.getFreezeEditors()) void this.save(this.version, 'autosave')
       }, 1000)
     }
   }
@@ -252,7 +254,7 @@ export class FileSession {
     }
   }
 
-  async save(expected = this.version): Promise<boolean> {
+  async save(expected = this.version, source: SaveSource = 'manual'): Promise<boolean> {
     if (this.draftRecoveryPending || this.draftRecovery.status === 'available') return false
     if (this.savePromise) return this.savePromise
     if (!this.path || (this.conflict && expected === this.version)) return false
@@ -266,7 +268,7 @@ export class FileSession {
     this.error = ''
     this.savePromise = (async () => {
       try {
-        const result = await this.options.save(currentPath, content, expected, bom)
+        const result = await this.options.save(currentPath, content, expected, bom, source)
         if (token !== this.operation) return false
         this.version = result.version
         this.savedText = content

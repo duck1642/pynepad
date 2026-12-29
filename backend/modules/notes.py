@@ -18,6 +18,7 @@ from backend.app.local_history import (
     HistoryVersionConflict,
     LocalHistoryStore,
 )
+from backend.app.save_diagnostics import SavePhase
 
 UTF8_BOM = b"\xef\xbb\xbf"
 UTF16_UTF32_BOMS = (
@@ -415,11 +416,14 @@ def _save_workspace_bytes(
     workspace_root: Path | None = None,
     relative_path: str | None = None,
     history_reason: HistoryReason = "save",
+    phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
     try:
         # A failed temporary write cannot truncate the existing file.
+        if phase_callback is not None:
+            phase_callback("write_staging")
         try:
             with tempfile.NamedTemporaryFile(
                 dir=path.parent, prefix=".pynepad-", delete=False
@@ -432,6 +436,8 @@ def _save_workspace_bytes(
             raise NoteConflictError(f"{label} was deleted or moved") from error
 
         if history is not None:
+            if phase_callback is not None:
+                phase_callback("local_history")
             if workspace_root is None or relative_path is None:
                 raise ValueError("Local history needs a workspace and relative path")
             if hashlib.sha256(data).hexdigest() != expected_version:
@@ -449,6 +455,8 @@ def _save_workspace_bytes(
 
         # Keep this final check after the history write. External changes are still
         # caught here, while a small race remains between this check and os.replace.
+        if phase_callback is not None:
+            phase_callback("version_check")
         current_version, mode = _file_version_and_mode(path, label)
         if current_version != expected_version:
             raise NoteConflictError(f"{label} changed on disk")
@@ -456,6 +464,8 @@ def _save_workspace_bytes(
         # Another process can still write between the version check and replacement.
         # On Windows, a short-lived index read can also deny replacement because
         # ordinary Python read handles do not always share delete access.
+        if phase_callback is not None:
+            phase_callback("atomic_replace")
         for attempt in range(6):
             try:
                 os.replace(temporary, path)
@@ -479,6 +489,8 @@ def _save_workspace_bytes(
         ):
             # Preserve all prior versions until the workspace write commits.
             # Once committed, enforce retention best-effort.
+            if phase_callback is not None:
+                phase_callback("history_prune")
             try:
                 history.prune_path(workspace_root, relative_path)
             except OSError:
@@ -518,8 +530,11 @@ def save_note(
     *,
     history: LocalHistoryStore | None = None,
     history_reason: HistoryReason = "save",
+    phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> NoteSnapshot:
     """Replace an unchanged note with UTF-8 content (with BOM when has_bom is True)."""
+    if phase_callback is not None:
+        phase_callback("validation")
     if (
         not isinstance(content, str)
         or not isinstance(expected_version, str)
@@ -537,6 +552,7 @@ def save_note(
         workspace_root=root,
         relative_path=relative,
         history_reason=history_reason,
+        phase_callback=phase_callback,
     )
     return {
         "path": relative,
@@ -634,8 +650,11 @@ def save_text_file(
     *,
     history: LocalHistoryStore | None = None,
     history_reason: HistoryReason = "save",
+    phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> TextFileSnapshot:
     """Replace an unchanged workspace text file atomically (writing BOM if has_bom)."""
+    if phase_callback is not None:
+        phase_callback("validation")
     if (
         not isinstance(content, str)
         or not isinstance(expected_version, str)
@@ -656,6 +675,7 @@ def save_text_file(
         workspace_root=root,
         relative_path=relative,
         history_reason=history_reason,
+        phase_callback=phase_callback,
     )
     return {
         "path": relative,

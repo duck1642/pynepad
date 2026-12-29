@@ -19,7 +19,7 @@
     type DocumentLoadReason,
   } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
-  import { FileSession } from '../app/fileSession.svelte'
+  import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { readTextFileFast } from '../app/fastFileRead'
   import { noteLineEndings, noteText } from './noteLineEndings'
   import { documentCounts, editorCursor } from './documentInfo'
@@ -109,10 +109,10 @@
       if (!api?.read_text_file) throw new Error('Backend unavailable')
       return await readTextFileFast(workspaceFileReadUrl, workspaceId, targetPath, () => api.read_text_file!(workspaceId, targetPath))
     },
-    save: async (targetPath, content, expectedVersion, hasBom) => {
+    save: async (targetPath, content, expectedVersion, hasBom, source: SaveSource) => {
       const api = window.pywebview?.api
       if (!api?.save_text_file) throw new Error('Backend unavailable')
-      return await api.save_text_file(workspaceId, targetPath, content, expectedVersion, hasBom)
+      return await api.save_text_file(workspaceId, targetPath, content, expectedVersion, hasBom, source)
     },
     getPreferences: () => editorPreferences,
     getFreezeEditors: () => freezeEditors,

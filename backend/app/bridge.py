@@ -21,6 +21,11 @@ from backend.app.local_history import (
     HistoryUsage,
     LocalHistoryStore,
 )
+from backend.app.save_diagnostics import (
+    SaveDiagnosticLog,
+    SavePhase,
+    safe_save_source,
+)
 from backend.app.settings import (
     DEFAULT_PALETTE_PREFIXES,
     GRAPH_FPS_MAX,
@@ -161,12 +166,14 @@ class Bridge:
         self,
         index_directory: Path | None = None,
         recovery_directory: Path | None = None,
+        save_diagnostics: SaveDiagnosticLog | None = None,
     ) -> None:
         self._tree: FileTree | None = None
         self._index: WorkspaceIndex | None = None
         self._index_directory = index_directory
         self._recovery_directory = recovery_directory or SETTINGS_PATH.parent
         self._history = LocalHistoryStore(self._recovery_directory / "history")
+        self._save_diagnostics = save_diagnostics
         self._lock = threading.RLock()
         self._window: Window | None = None
         self._signal_event = threading.Event()
@@ -1594,18 +1601,42 @@ class Bridge:
         content: str,
         version: str,
         has_bom: bool = False,
+        diagnostic_source: object = "manual",
     ) -> NoteSnapshot:
-        with self._lock:
-            snapshot = save_note(
-                self._require_tree(workspace_id).root,
-                path,
-                content,
-                version,
-                has_bom,
-                history=self._history,
-            )
-            self._recheck_index(path)
-            return snapshot
+        diagnostics = self._save_diagnostics
+        source = (
+            safe_save_source(diagnostic_source)
+            if diagnostics is not None
+            else "unknown"
+        )
+        phase: SavePhase = "workspace"
+
+        def set_phase(next_phase: SavePhase) -> None:
+            nonlocal phase
+            phase = next_phase
+
+        try:
+            with self._lock:
+                root = self._require_tree(workspace_id).root
+                set_phase("validation")
+                snapshot = save_note(
+                    root,
+                    path,
+                    content,
+                    version,
+                    has_bom,
+                    history=self._history,
+                    phase_callback=set_phase if diagnostics is not None else None,
+                )
+                set_phase("post_save_refresh")
+                self._recheck_index(path)
+        except Exception as error:
+            if diagnostics is not None:
+                diagnostics.record(source, phase, error)
+            raise
+        if diagnostics is not None:
+            diagnostics.record(source, "complete")
+        return snapshot
 
     def save_text_file(
         self,
@@ -1614,21 +1645,44 @@ class Bridge:
         content: str,
         version: str,
         has_bom: bool = False,
+        diagnostic_source: object = "manual",
     ) -> TextFileSnapshot:
-        with self._lock:
-            tree = self._require_tree(workspace_id)
-            snapshot = save_text_file(
-                tree.root,
-                path,
-                content,
-                version,
-                has_bom,
-                history=self._history,
-            )
-            if tree.ignore.is_ignore_file(Path(path)):
-                tree.ignore_file_changed((tree.root / path, None))
-                self._recheck_index(path)
-            return snapshot
+        diagnostics = self._save_diagnostics
+        source = (
+            safe_save_source(diagnostic_source)
+            if diagnostics is not None
+            else "unknown"
+        )
+        phase: SavePhase = "workspace"
+
+        def set_phase(next_phase: SavePhase) -> None:
+            nonlocal phase
+            phase = next_phase
+
+        try:
+            with self._lock:
+                tree = self._require_tree(workspace_id)
+                set_phase("validation")
+                snapshot = save_text_file(
+                    tree.root,
+                    path,
+                    content,
+                    version,
+                    has_bom,
+                    history=self._history,
+                    phase_callback=set_phase if diagnostics is not None else None,
+                )
+                if tree.ignore.is_ignore_file(Path(path)):
+                    set_phase("post_save_refresh")
+                    tree.ignore_file_changed((tree.root / path, None))
+                    self._recheck_index(path)
+        except Exception as error:
+            if diagnostics is not None:
+                diagnostics.record(source, phase, error)
+            raise
+        if diagnostics is not None:
+            diagnostics.record(source, "complete")
+        return snapshot
 
     def set_directory_visible(
         self, workspace_id: str, path: str, visible: bool

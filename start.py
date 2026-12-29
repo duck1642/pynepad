@@ -52,10 +52,16 @@ def wait_for_vite(process: subprocess.Popen[bytes], address: str) -> None:
     raise TimeoutError("Vite did not become ready within 30 seconds")
 
 
-def run_window(address: str, *, serve_files: bool = False) -> None:
+def run_window(
+    address: str,
+    *,
+    serve_files: bool = False,
+    bridge: Bridge | None = None,
+    window_title: str = "pynepad",
+) -> None:
     """Start PyWebView for the given local frontend."""
     set_taskbar_identity()
-    bridge = Bridge()
+    bridge = bridge or Bridge()
     media = MediaServer(
         bridge._resolve_media,
         read_file=bridge._read_http_file,
@@ -70,7 +76,7 @@ def run_window(address: str, *, serve_files: bool = False) -> None:
     try:
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
-            "pynepad", address, js_api=bridge, min_size=(480, 360)
+            window_title, address, js_api=bridge, min_size=(480, 360)
         )
         if window is None:
             raise RuntimeError("PyWebView window could not be created")

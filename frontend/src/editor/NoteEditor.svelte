@@ -11,7 +11,7 @@
   import ReadSearch from './ReadSearch.svelte'
   import { inNoteReplaceExtension, isClickOnScrollbar, openFindInEditor, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
-  import { FileSession } from '../app/fileSession.svelte'
+  import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
   import { parseFrontmatter } from './frontmatter'
   import { extractOutlineFromMarkdown } from './markdownOutline'
@@ -170,10 +170,10 @@
       const note = await readNoteFast(workspaceFileReadUrl, workspaceId, targetPath, () => api.read_note(workspaceId, targetPath))
       return { ok: true, file: note }
     },
-    save: async (targetPath, content, expectedVersion, hasBom) => {
+    save: async (targetPath, content, expectedVersion, hasBom, source: SaveSource) => {
       const api = window.pywebview?.api
       if (!api) throw new Error('Backend unavailable')
-      return await api.save_note(workspaceId, targetPath, content, expectedVersion, hasBom)
+      return await api.save_note(workspaceId, targetPath, content, expectedVersion, hasBom, source)
     },
     getPreferences: () => editorPreferences,
     getFreezeEditors: () => freezeEditors,

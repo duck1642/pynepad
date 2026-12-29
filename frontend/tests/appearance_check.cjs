@@ -37,7 +37,7 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   await key('Escape')
   await checkSizes(650, true, false)
   await checkSizes(480, false, false)
-  await button('Files').click()
+  await button('Toggle files panel').click()
   await page.locator('.file-tree').waitFor()
   await checkSizes(1280, true, true)
   await page.locator('.compact-menu').waitFor({ state: 'detached' })

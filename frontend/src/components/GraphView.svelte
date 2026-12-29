@@ -7,11 +7,13 @@
     decodeLayoutBinary,
     encodeLayoutBinary,
     parseGraphBinary,
+    parseGraphQuery,
   } from '../graph/graphData'
   import { getOrCreateGraphCacheEntry } from '../graph/graphCache'
   import { GraphEngine, readGraphThemeFromDom } from '../graph/graphEngine'
   import {
     DEFAULT_GRAPH_FORCES,
+    type GraphColorGroup,
     type GraphForces,
     type GraphSharedPrefs,
     type GraphSnapshot,
@@ -41,6 +43,9 @@
     onClose?: () => void
   } = $props()
 
+  const DEFAULT_GROUP_PALETTE = ['#84ba93', '#d8a05a', '#91cdd1', '#d97264', '#b996d8', '#c7c16c']
+  let groupSeq = 0
+
   let localFallbackPrefs = $state<GraphSharedPrefs>({
     showOrphans: true,
     showUnresolved: true,
@@ -48,10 +53,14 @@
     textFadeThreshold: 0,
     localDepth: 2,
     forces: { ...DEFAULT_GRAPH_FORCES },
+    colorGroups: [],
   })
   let sharedPrefs = $derived(prefs ?? localFallbackPrefs)
   let query = $state('')
+  let parsedTokens = $derived(parseGraphQuery(query))
   let settingsOpen = $state(false)
+  let groupsOpen = $state(false)
+  let groupsWrap = $state<HTMLDivElement | null>(null)
 
   let isLocal = $derived(mode === 'local')
 
@@ -417,6 +426,20 @@
     onClose?.()
   }
 
+  function addColorGroup() {
+    const color = DEFAULT_GROUP_PALETTE[sharedPrefs.colorGroups.length % DEFAULT_GROUP_PALETTE.length]
+    const next: GraphColorGroup = { id: `grp-${Date.now()}-${++groupSeq}`, query: '', color }
+    sharedPrefs.colorGroups = [...sharedPrefs.colorGroups, next]
+  }
+
+  function updateColorGroup(id: string, patch: Partial<GraphColorGroup>) {
+    sharedPrefs.colorGroups = sharedPrefs.colorGroups.map((g) => (g.id === id ? { ...g, ...patch } : g))
+  }
+
+  function removeColorGroup(id: string) {
+    sharedPrefs.colorGroups = sharedPrefs.colorGroups.filter((g) => g.id !== id)
+  }
+
   function handleKeydown(event: KeyboardEvent) {
     if (isLocal) return
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -424,6 +447,12 @@
       event.preventDefault()
       event.stopPropagation()
       settingsOpen = false
+      return
+    }
+    if (groupsOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      groupsOpen = false
       return
     }
     event.preventDefault()
@@ -458,9 +487,12 @@
   })
 
   function handleOutsidePointerDown(event: PointerEvent) {
-    if (!settingsOpen || !popoverWrap) return
-    if (event.target instanceof Node && !popoverWrap.contains(event.target)) {
+    if (!(event.target instanceof Node)) return
+    if (settingsOpen && popoverWrap && !popoverWrap.contains(event.target)) {
       settingsOpen = false
+    }
+    if (groupsOpen && groupsWrap && !groupsWrap.contains(event.target)) {
+      groupsOpen = false
     }
   }
 
@@ -641,6 +673,13 @@
     engine.setTheme(readGraphThemeFromDom())
   })
 
+  $effect(() => {
+    const groups = sharedPrefs.colorGroups
+    // Track inner fields so inline query/color edits update both Global and Local graphs live.
+    void groups.map((g) => `${g.id}:${g.query}:${g.color}`).join('|')
+    engine?.setColorGroups(groups)
+  })
+
   let emptyMessage = $derived.by(() => {
     if (webglError || errorMessage || scanning || loading) return ''
     if (!workspaceId) return 'Select a workspace to explore note connections.'
@@ -663,12 +702,78 @@
           class="graph-filter-input"
           type="search"
           aria-label="Filter graph nodes"
-          placeholder="Filter notes..."
+          placeholder="Filter: +path:docs/ -orphans..."
+          title="Space-separated +/- rules: path:, name:, orphans, unresolved, or plain text"
           bind:value={query}
         />
       </div>
+      {#if parsedTokens.length > 0}
+        <div class="graph-query-tokens" aria-label="Active graph filters">
+          {#each parsedTokens as tok, idx (`${idx}:${tok.raw}`)}
+            <span class="graph-query-token" class:is-exclude={tok.sign === 'exclude'}>{tok.sign === 'exclude' ? '-' : '+'}{tok.raw.replace(/^[+-]/, '')}</span>
+          {/each}
+        </div>
+      {/if}
 
       <div class="graph-toolbar-spacer"></div>
+
+      <div class="graph-popover-anchor" bind:this={groupsWrap}>
+        <button
+          type="button"
+          class="graph-tool-button"
+          class:active={groupsOpen}
+          aria-label="Graph color groups"
+          aria-expanded={groupsOpen}
+          title="Color groups (inherited by Local graph)"
+          onclick={() => { groupsOpen = !groupsOpen; if (groupsOpen) settingsOpen = false }}
+        >
+          <span class="graph-group-btn-dot" style:background={sharedPrefs.colorGroups[0]?.color ?? 'var(--accent)'}></span>
+          <span>Groups{#if sharedPrefs.colorGroups.length > 0} ({sharedPrefs.colorGroups.length}){/if}</span>
+        </button>
+
+        {#if groupsOpen}
+          <div class="graph-popover graph-groups-popover" role="dialog" aria-label="Graph color groups">
+            <div class="graph-popover-section">
+              <div class="graph-groups-header">
+                <h3 class="graph-popover-title">Color groups</h3>
+                <button type="button" class="graph-group-add-btn" onclick={addColorGroup}>+ New</button>
+              </div>
+              {#if sharedPrefs.colorGroups.length === 0}
+                <p class="graph-groups-empty">First matching rule wins. Supports path:, name:, orphans, unresolved, +/-.</p>
+              {:else}
+                <div class="graph-groups-list">
+                  {#each sharedPrefs.colorGroups as group (group.id)}
+                    <div class="graph-group-row">
+                      <input
+                        type="color"
+                        class="graph-group-color"
+                        aria-label="Group color"
+                        value={group.color}
+                        oninput={(e) => updateColorGroup(group.id, { color: e.currentTarget.value })}
+                      />
+                      <input
+                        type="text"
+                        class="graph-group-query"
+                        aria-label="Group query"
+                        placeholder="e.g. path:daily/"
+                        value={group.query}
+                        oninput={(e) => updateColorGroup(group.id, { query: e.currentTarget.value })}
+                      />
+                      <button
+                        type="button"
+                        class="graph-group-remove"
+                        aria-label="Remove color group"
+                        title="Remove group"
+                        onclick={() => removeColorGroup(group.id)}
+                      >×</button>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
 
       <button
         type="button"
@@ -685,7 +790,7 @@
           aria-label="Graph display settings"
           aria-expanded={settingsOpen}
           title="Display and force settings"
-          onclick={() => { settingsOpen = !settingsOpen }}
+          onclick={() => { settingsOpen = !settingsOpen; if (settingsOpen) groupsOpen = false }}
         >
           <Icon name="settings" size={15} />
         </button>

@@ -6,9 +6,11 @@ import {
   computeInitialPositions,
   decodeLayoutBinary,
   encodeLayoutBinary,
+  matchesGraphColorQuery,
   normalizeGraphPath,
   noteLabelFromPath,
   parseGraphBinary,
+  parseGraphQuery,
 } from '../src/graph/graphData.ts'
 
 function makePyngBuffer({ paths, edges, degrees, existing, version = 1, magic = 'PYNG' }) {
@@ -239,5 +241,25 @@ const spiralA = computeInitialPositions(globalAll, null, 2048)
 const spiralB = computeInitialPositions(globalAll, null, 2048)
 assert.deepEqual(Array.from(spiralA), Array.from(spiralB))
 assert.notEqual(spiralA[0], spiralA[2])
+
+// 9. Danbooru-style +/- query parsing, filtering, and color-group matching
+const parsed = parseGraphQuery('+path:docs/ -orphans name:alpha -unresolved')
+assert.equal(parsed.length, 4)
+assert.deepEqual(parsed.map((t) => [t.sign, t.kind, t.value]), [
+  ['include', 'path', 'docs/'],
+  ['exclude', 'orphan', ''],
+  ['include', 'name', 'alpha'],
+  ['exclude', 'unresolved', ''],
+])
+const filteredExclude = buildSubgraph(snapshot, {
+  scope: 'global',
+  activePath: null,
+  depth: 2,
+  filters: { showOrphans: true, showUnresolved: true, showArrows: false, query: '-orphans -unresolved' },
+})
+assert.ok(filteredExclude.paths.every((p) => p !== 'orphan.md' && p !== 'ghost.md'))
+assert.equal(matchesGraphColorQuery('path:folder/ -orphans', 'folder/a.md', 'a', true, 2), true)
+assert.equal(matchesGraphColorQuery('path:folder/ -orphans', 'folder/a.md', 'a', true, 0), false)
+assert.equal(matchesGraphColorQuery('is:unresolved', 'missing.md', 'missing', false, 1), true)
 
 console.log('graph_data_unit.mjs: all assertions passed')

@@ -43,6 +43,12 @@ export interface GraphForces {
   gravity: number
 }
 
+export interface GraphColorGroup {
+  id: string
+  query: string
+  color: string
+}
+
 export interface GraphSharedPrefs {
   showOrphans: boolean
   showUnresolved: boolean
@@ -50,6 +56,7 @@ export interface GraphSharedPrefs {
   textFadeThreshold: number
   localDepth: number
   forces: GraphForces
+  colorGroups: GraphColorGroup[]
 }
 
 export const DEFAULT_GRAPH_FORCES: GraphForces = {
@@ -67,6 +74,7 @@ export function createDefaultGraphPrefs(): GraphSharedPrefs {
     textFadeThreshold: 0,
     localDepth: 2,
     forces: { ...DEFAULT_GRAPH_FORCES },
+    colorGroups: [],
   }
 }
 

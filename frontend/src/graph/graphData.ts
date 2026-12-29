@@ -302,6 +302,88 @@ function emptySubgraph(): GraphSubgraph {
   }
 }
 
+export interface ParsedGraphToken {
+  sign: 'include' | 'exclude'
+  raw: string
+  kind: 'text' | 'path' | 'name' | 'orphan' | 'unresolved'
+  value: string
+}
+
+export function parseGraphQuery(raw: string): ParsedGraphToken[] {
+  const trimmed = raw.trim()
+  if (!trimmed) return []
+  const tokens: ParsedGraphToken[] = []
+  for (const part of trimmed.split(/\s+/)) {
+    if (!part) continue
+    let sign: 'include' | 'exclude' = 'include'
+    let body = part
+    if (body.startsWith('-')) {
+      sign = 'exclude'
+      body = body.slice(1)
+    } else if (body.startsWith('+')) {
+      sign = 'include'
+      body = body.slice(1)
+    }
+    if (!body) continue
+    const lower = body.toLowerCase()
+    if (lower === 'orphans' || lower === 'orphan' || lower === 'is:orphan') {
+      tokens.push({ sign, raw: part, kind: 'orphan', value: '' })
+    } else if (lower === 'unresolved' || lower === 'is:unresolved') {
+      tokens.push({ sign, raw: part, kind: 'unresolved', value: '' })
+    } else if (lower.startsWith('path:')) {
+      const value = lower.slice(5)
+      if (value) tokens.push({ sign, raw: part, kind: 'path', value })
+    } else if (lower.startsWith('name:')) {
+      const value = lower.slice(5)
+      if (value) tokens.push({ sign, raw: part, kind: 'name', value })
+    } else {
+      tokens.push({ sign, raw: part, kind: 'text', value: lower })
+    }
+  }
+  return tokens
+}
+
+export function matchesGraphToken(
+  token: ParsedGraphToken,
+  pathLower: string,
+  labelLower: string,
+  isExisting: boolean,
+  isOrphan: boolean,
+): boolean {
+  switch (token.kind) {
+    case 'orphan':
+      return isOrphan
+    case 'unresolved':
+      return !isExisting
+    case 'path':
+      return pathLower.includes(token.value)
+    case 'name':
+      return labelLower.includes(token.value)
+    default:
+      return pathLower.includes(token.value) || labelLower.includes(token.value)
+  }
+}
+
+export function matchesGraphColorQuery(
+  query: string,
+  path: string,
+  label: string,
+  isExisting: boolean,
+  degree: number,
+): boolean {
+  const tokens = parseGraphQuery(query)
+  if (tokens.length === 0) return false
+  const pathLower = path.toLowerCase()
+  const labelLower = label.toLowerCase()
+  const isOrphan = degree === 0
+  for (const tok of tokens) {
+    const matched = matchesGraphToken(tok, pathLower, labelLower, isExisting, isOrphan)
+    if (tok.sign === 'exclude' && matched) return false
+    if (tok.sign === 'include' && !matched) return false
+  }
+  return true
+}
+
 export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions): GraphSubgraph {
   const { scope, activePath, filters } = options
   const N = snapshot.nodeCount
@@ -345,26 +427,37 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
     candidate.fill(1)
   }
 
-  // Filter unresolved nodes and query matches. Keep anchor node pinned in local mode.
-  const query = filters.query.trim().toLowerCase()
+  // Filter unresolved nodes and Danbooru-style +/- query tokens. Keep anchor pinned in local mode.
+  const queryTokens = parseGraphQuery(filters.query)
+  const staticIncludes = queryTokens.filter((t) => t.sign === 'include' && t.kind !== 'orphan')
+  const staticExcludes = queryTokens.filter((t) => t.sign === 'exclude' && t.kind !== 'orphan')
+  const requireOrphan = queryTokens.some((t) => t.sign === 'include' && t.kind === 'orphan')
+  const excludeOrphan = queryTokens.some((t) => t.sign === 'exclude' && t.kind === 'orphan')
+
   for (let i = 0; i < N; i++) {
     if (!candidate[i]) continue
     if (scope === 'local' && i === anchorSnapshotIdx) continue
-    if (!filters.showUnresolved && snapshot.existing[i] === 0) {
+    const isExisting = snapshot.existing[i] === 1
+    if (!filters.showUnresolved && !isExisting) {
       candidate[i] = 0
       continue
     }
-    if (query) {
-      const matchesPath = snapshot.paths[i].toLowerCase().includes(query)
-      const matchesLabel = snapshot.labels[i].toLowerCase().includes(query)
-      if (!matchesPath && !matchesLabel) {
+    if (staticIncludes.length > 0 || staticExcludes.length > 0) {
+      const pathLower = snapshot.paths[i].toLowerCase()
+      const labelLower = snapshot.labels[i].toLowerCase()
+      if (staticExcludes.some((tok) => matchesGraphToken(tok, pathLower, labelLower, isExisting, false))) {
         candidate[i] = 0
+        continue
+      }
+      if (staticIncludes.some((tok) => !matchesGraphToken(tok, pathLower, labelLower, isExisting, false))) {
+        candidate[i] = 0
+        continue
       }
     }
   }
 
   // Filter orphans against surviving edges.
-  if (!filters.showOrphans) {
+  if (!filters.showOrphans || requireOrphan || excludeOrphan) {
     const connected = new Uint8Array(N)
     const E = snapshot.edgeCount
     for (let e = 0; e < E; e++) {
@@ -378,7 +471,9 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
     for (let i = 0; i < N; i++) {
       if (!candidate[i]) continue
       if (scope === 'local' && i === anchorSnapshotIdx) continue
-      if (!connected[i]) candidate[i] = 0
+      const isOrphan = connected[i] === 0
+      if ((!filters.showOrphans || excludeOrphan) && isOrphan) candidate[i] = 0
+      else if (requireOrphan && !isOrphan) candidate[i] = 0
     }
   }
 

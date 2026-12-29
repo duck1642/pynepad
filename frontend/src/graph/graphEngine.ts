@@ -1,7 +1,7 @@
 import { Graph, type GraphConfig } from '@cosmos.gl/graph'
-import { computeInitialPositions } from './graphData'
+import { computeInitialPositions, matchesGraphColorQuery } from './graphData'
 import { GraphLabelOverlay } from './graphLabels'
-import type { GraphForces, GraphStats, GraphSubgraph, GraphTheme } from './types'
+import type { GraphColorGroup, GraphForces, GraphStats, GraphSubgraph, GraphTheme } from './types'
 
 type Rgba = [number, number, number, number]
 
@@ -111,6 +111,7 @@ export class GraphEngine {
   private fpsCap: number
   private showArrows: boolean
   private textFadeThreshold: number
+  private colorGroups: GraphColorGroup[] = []
   private callbacks: GraphEngineCallbacks
 
   private subgraph: GraphSubgraph | null = null
@@ -476,6 +477,14 @@ export class GraphEngine {
     this.wake(true)
   }
 
+  public setColorGroups(groups: GraphColorGroup[]) {
+    this.colorGroups = groups.map((g) => ({ ...g }))
+    if (this.subgraph && this.graph && this.ready) {
+      this.applyAppearanceArrays(this.subgraph)
+      this.wake(false)
+    }
+  }
+
   private applyAppearanceArrays(subgraph: GraphSubgraph) {
     const graph = this.graph
     if (!graph) return
@@ -510,12 +519,31 @@ export class GraphEngine {
       if (isActive) {
         color = accent
         size = 11.5
-      } else if (!isExisting) {
-        color = unresolvedNode
-        size = 4.2 + Math.min(3.5, Math.sqrt(deg) * 0.8)
       } else {
-        color = mixRgba(baseNode, hubNode, weight * 0.78, 0.96)
-        size = 4.8 + Math.min(9.5, Math.sqrt(deg) * 1.9)
+        let matchedColor: Rgba | null = null
+        if (this.colorGroups.length > 0) {
+          const path = subgraph.paths[i]
+          const label = subgraph.labels[i]
+          for (const group of this.colorGroups) {
+            if (!group.query.trim()) continue
+            if (matchesGraphColorQuery(group.query, path, label, isExisting, deg)) {
+              matchedColor = parseCssColorToRgba(group.color, baseNode)
+              break
+            }
+          }
+        }
+        if (matchedColor) {
+          color = [matchedColor[0], matchedColor[1], matchedColor[2], isExisting ? 0.96 : 0.72]
+          size = isExisting
+            ? 4.8 + Math.min(9.5, Math.sqrt(deg) * 1.9)
+            : 4.2 + Math.min(3.5, Math.sqrt(deg) * 0.8)
+        } else if (!isExisting) {
+          color = unresolvedNode
+          size = 4.2 + Math.min(3.5, Math.sqrt(deg) * 0.8)
+        } else {
+          color = mixRgba(baseNode, hubNode, weight * 0.78, 0.96)
+          size = 4.8 + Math.min(9.5, Math.sqrt(deg) * 1.9)
+        }
       }
 
       colors[i * 4] = color[0]

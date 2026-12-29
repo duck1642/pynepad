@@ -114,6 +114,130 @@
   outline-offset: 1px;
 }
 
+.graph-query-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 320px;
+}
+
+.graph-query-token {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  white-space: nowrap;
+}
+
+.graph-query-token.is-exclude {
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 42%, transparent);
+}
+
+.graph-group-btn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+}
+
+.graph-groups-popover {
+  width: min(296px, calc(100vw - 48px));
+}
+
+.graph-groups-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.graph-group-add-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.graph-group-add-btn:hover {
+  background: var(--bg-hover);
+}
+
+.graph-groups-empty {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.graph-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.graph-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-group-color {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+  cursor: pointer;
+  flex: 0 0 24px;
+}
+
+.graph-group-query {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.graph-group-query:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.graph-group-remove {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 22px;
+}
+
+.graph-group-remove:hover {
+  background: var(--bg-hover);
+  color: var(--error);
+}
+
 .graph-toolbar-spacer {
   flex: 1 1 auto;
 }

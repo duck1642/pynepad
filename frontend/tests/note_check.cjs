@@ -75,13 +75,15 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
     await page.locator('.settings-modal').waitFor({ state: 'detached' });
     await page.getByRole('button',{name:'note.md',exact:true}).click();
-    await page.getByRole('button',{name:'New note',exact:true}).click();
+    const newTreeNote = page.getByRole('complementary', { name: 'Workspace file tree' })
+      .getByRole('button', { name: 'New note', exact: true });
+    await newTreeNote.click();
     await submitInputPrompt('Draft');
     await page.getByRole('button',{name:'Draft.md',exact:true}).waitFor();
     await page.getByLabel('Search files').fill('Draft');
     await page.getByRole('button',{name:'Created/Draft.md',exact:true}).waitFor();
     await page.getByLabel('Search files').fill('');
-    await page.getByRole('button',{name:'New note',exact:true}).click();
+    await newTreeNote.click();
     await submitInputPrompt('Draft');
     await page.getByText('Could not create the item. Check its name, location, and whether it already exists.').waitFor();
     await page.getByRole('button',{name:'note.md',exact:true}).click();

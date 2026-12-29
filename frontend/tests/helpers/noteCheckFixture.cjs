@@ -17,12 +17,14 @@ async function withNoteCheckPage(fn, options = {}) {
     if (options.selectionToolbar) {
       await page.addInitScript(() => { window.testSelectionToolbar = true; });
     }
-    await page.addInitScript(({ includeTextFile }) => {
+    await page.addInitScript(({ includeTextFile, autosave }) => {
       let rev = 0, hold = false, release;
       const notes = new Map([
         ['note.md', { content: '# Initial', version: '1' }],
         ['other.md', { content: '# Other', version: '1' }],
       ]);
+      window.disk = (notePath = 'note.md') => notes.get(notePath)?.content ?? null;
+      window.savedNotes = [];
       const templates = new Map([
         ['templates/daily.md', '\n\n## Template for {{title}}\nDate: {{date}}\nTime: {{time}}\nExact: {{date:YYYYMMDDHHmmss}}'],
         ['templates/empty.md', ''],
@@ -70,7 +72,7 @@ async function withNoteCheckPage(fn, options = {}) {
           open_workspace_file: async (id, p) => { window.openedFile = { id, path: p }; return true; },
           open_external_link: async () => {},
           finish_close: async () => { window.didClose = true; },
-          get_settings: async () => ({ workspaces: ['test'], blocked_extensions: [], editor: { autosave: false, auto_reload: true, reload_notice: true } }),
+          get_settings: async () => ({ workspaces: ['test'], blocked_extensions: [], editor: { autosave: Boolean(autosave), auto_reload: true, reload_notice: true } }),
           set_editor_preference: async () => {},
           set_new_items_folder: async () => {},
           set_template_settings: async (id, folder, dateFormat, timeFormat) => { window.templateSettings = { folder, dateFormat, timeFormat }; return { templates_folder: folder, template_date_format: dateFormat, template_time_format: timeFormat }; },
@@ -84,7 +86,7 @@ async function withNoteCheckPage(fn, options = {}) {
           get_tree: async () => snap(),
           refresh_tree: async () => snap(),
           read_note: async (id, p) => { const note = notes.get(p); if (!note || note.content === null) throw Error('missing'); return { path: p, content: note.content, version: note.version }; },
-          save_note: async (id, p, text, expected) => { if (hold) await new Promise((r) => { release = r; }); const note = notes.get(p); if (!note || note.content === null || expected !== note.version) throw Error('conflict'); note.content = text; note.version = String(Number(note.version) + 1); return { path: p, content: text, version: note.version }; },
+          save_note: async (id, p, text, expected) => { if (hold) await new Promise((r) => { release = r; }); const note = notes.get(p); if (!note || note.content === null || expected !== note.version) throw Error('conflict'); note.content = text; note.version = String(Number(note.version) + 1); window.savedNotes.push({ path: p, content: text, version: note.version }); return { path: p, content: text, version: note.version }; },
         },
       };
       const drafts = new Map(); let draftRevision = 0;
@@ -110,7 +112,7 @@ async function withNoteCheckPage(fn, options = {}) {
         if (failNextAttachment) { failNextAttachment = false; throw Error('write failed'); }
         return { path: `assets/${filename}`, relative_href: `../assets/${filename}`, name: filename };
       };
-    }, { includeTextFile: options.textFile ?? false });
+    }, { includeTextFile: options.textFile ?? false, autosave: options.autosave ?? false });
 
     await page.goto(baseUrl);
     const notePanel = (notePath) => page.locator(`.note-panel[data-note-path="${notePath}"]`);

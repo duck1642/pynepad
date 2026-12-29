@@ -155,7 +155,7 @@ export class TableBlockWidget extends WidgetType {
     const alignments = [...parsed.alignments]
     const rows = parsed.rows.map((r) => [...r])
 
-    const commit = (rebuild = false) => {
+    const commit = (rebuild = false, moveCaretToTableEnd = false) => {
       const nextRaw = serializeMarkdownTable(headers, alignments, rows)
       if (nextRaw === widgetState.raw) return
       if (widgetState.from < 0 || widgetState.to > view.state.doc.length) return
@@ -181,6 +181,7 @@ export class TableBlockWidget extends WidgetType {
           to: prevTo - suffix,
           insert: nextRaw.slice(prefix, nextRaw.length - suffix),
         },
+        ...(moveCaretToTableEnd ? { selection: { anchor: prevFrom + nextRaw.length } } : {}),
       })
     }
 
@@ -198,18 +199,39 @@ export class TableBlockWidget extends WidgetType {
     const cellElements: HTMLElement[][] = []
     const headCells: HTMLElement[] = []
 
-    const focusCell = (rIdx: number, cIdx: number) => {
-      const target = cellElements[rIdx]?.[cIdx]
-      if (!target) return
+    const focusCellElement = (target: HTMLElement, toEnd: boolean) => {
       target.focus()
       const sel = window.getSelection()
       if (sel) {
         const range = document.createRange()
         range.selectNodeContents(target)
-        range.collapse(false)
+        range.collapse(!toEnd)
         sel.removeAllRanges()
         sel.addRange(range)
       }
+    }
+
+    const focusCell = (rIdx: number, cIdx: number) => {
+      const target = cellElements[rIdx]?.[cIdx]
+      if (target) focusCellElement(target, true)
+    }
+
+    const focusRebuiltCell = (bodyRow: number, colIdx: number) => {
+      const expectedDoc = view.state.doc
+      const expectedFrom = widgetState.from
+      setTimeout(() => {
+        if (!view.dom.isConnected || view.state.doc !== expectedDoc || document.activeElement !== view.contentDOM) return
+        const rebuiltBlock = Array.from(view.contentDOM.querySelectorAll<HTMLElement>('.cm-lp-table-block')).find((candidate) => {
+          try {
+            return view.posAtDOM(candidate) === expectedFrom
+          } catch {
+            return false
+          }
+        })
+        const cell = rebuiltBlock?.querySelectorAll('tbody tr')[bodyRow]?.querySelectorAll('td')[colIdx]
+        if (!(cell instanceof HTMLElement)) return
+        focusCellElement(cell, false)
+      }, 0)
     }
 
     const openContextMenu = (event: MouseEvent, isHeader: boolean, rowIdx: number, colIdx: number) => {
@@ -308,7 +330,12 @@ export class TableBlockWidget extends WidgetType {
         addMenuItem('Delete row', false, () => {
           if (rowIdx < 0 || rowIdx >= rows.length) return
           rows.splice(rowIdx, 1)
-          commit(true)
+          if (rows.length > 0) {
+            commit(true)
+            focusRebuiltCell(Math.min(rowIdx, rows.length - 1), colIdx)
+          } else {
+            commit(true, true) // With no body row left, place the source caret after the table.
+          }
         })
       }
       addMenuItem('Delete column', headers.length <= 1, () => {

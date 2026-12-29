@@ -56,6 +56,12 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
       true,
       'Edited table cell must keep focus during live CM sync',
     );
+    const blankTableCell = panel.locator('.cm-lp-table tbody tr').first().locator('td').nth(1);
+    await blankTableCell.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(80);
+    assert.equal(await saveBtn.isDisabled(), false, 'Clearing a table cell should mark the note dirty');
     await panel.locator('.cm-line').last().click();
     await page.waitForTimeout(120);
 
@@ -86,6 +92,21 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await panel.locator('.cm-lp-table-add-row').click();
     await page.waitForTimeout(80);
     assert.equal(await panel.locator('.cm-lp-table tbody tr').count(), 3);
+    assert.deepEqual(
+      await panel.locator('.cm-lp-table tbody tr').last().locator('td').allTextContents(),
+      ['', '', '', '', '', '', '', ''],
+      'The added row starts with all cells empty',
+    );
+
+    // Save the empty cell and row through the editor's Save action, then verify the persisted Markdown.
+    await saveBtn.click();
+    await page.waitForFunction(() => {
+      const btn = document.querySelector('.note-panel[data-note-path="live.md"] button[aria-label="Save"]');
+      return btn?.disabled && window.disk('live.md')?.includes('| Column 8 |');
+    });
+    const persistedTable = await page.evaluate(() => window.disk('live.md'));
+    assert.ok(persistedTable.includes('| EditedCell |  |  |  |  |  |  |  |'), 'Empty body cell is saved as an empty Markdown cell');
+    assert.ok(persistedTable.includes('|  |  |  |  |  |  |  |  |'), 'Added empty row is saved with all table columns');
 
     // Verify Read mode renders the updated table with rounded full-grid borders and matching content-fit behavior
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
@@ -137,6 +158,14 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await page.waitForTimeout(550);
     assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 1);
     assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A2');
+    const afterDeleteFocus = await delPanel.evaluate((root) => {
+      return {
+        cellFocused: document.activeElement?.matches('.cm-lp-table tbody td') ?? false,
+        focusedCellText: document.activeElement?.textContent ?? null,
+      };
+    });
+    assert.equal(afterDeleteFocus.cellFocused, true, 'Deleting a row returns focus to the surviving table cell');
+    assert.equal(afterDeleteFocus.focusedCellText, 'A2', 'The same row position receives focus after deleting the first row');
 
     await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
     await tableMenu.waitFor();
@@ -144,6 +173,15 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await page.waitForTimeout(80);
     assert.equal(await delPanel.locator('.cm-lp-table tbody tr').count(), 0);
     assert.deepEqual(await delPanel.locator('.cm-lp-table thead th').allTextContents(), ['Col1', 'Col2', 'Col3']);
+    const emptyTableCaret = await delPanel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      return { focused: document.activeElement === content, atDocumentEnd: Boolean(view && view.state.selection.main.head === view.state.doc.length) };
+    });
+    assert.equal(emptyTableCaret.focused, true, 'Deleting the last body row returns focus to the source editor');
+    assert.equal(emptyTableCaret.atDocumentEnd, true, 'With no body row left, the caret sits at the safe end of the table');
 
     await page.keyboard.press('Control+z');
     await page.waitForTimeout(80);
@@ -196,6 +234,20 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await page.locator('.status-bar').click();
     await page.waitForTimeout(50);
     assert.equal(await page.locator('.cm-lp-table-menu').count(), 0);
+
+    // After row deletion, the surviving cell gets the text caret and remains editable.
+    await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().click({ button: 'right' });
+    await tableMenu.waitFor();
+    await tableMenu.getByRole('menuitem', { name: 'Delete row' }).click();
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('.note-panel[data-note-path="table_delete.md"] .cm-lp-table tbody tr');
+      return rows.length === 1 && rows[0].textContent?.includes('C2');
+    });
+    await page.waitForFunction(() => document.activeElement?.matches('.cm-lp-table tbody td') && document.activeElement.textContent === 'C2');
+    await page.keyboard.type('Caret');
+    assert.equal(await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().textContent(), 'CaretC2');
+    await delPanel.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => window.disk('table_delete.md')?.includes('| CaretC2 |'));
 
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);

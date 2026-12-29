@@ -325,6 +325,7 @@ async function withLivePreviewPage(fn) {
           },
         ],
       ]);
+      window.disk = (notePath) => notes.get(notePath)?.content ?? null;
 
       const treeSnapshot = {
         workspace_id: 'w',

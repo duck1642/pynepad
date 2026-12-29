@@ -466,7 +466,8 @@ def _save_workspace_bytes(
         # ordinary Python read handles do not always share delete access.
         if phase_callback is not None:
             phase_callback("atomic_replace")
-        for attempt in range(6):
+        retry_delays = (0.01, 0.02, 0.04, 0.08, 0.15)
+        for attempt in range(len(retry_delays) + 1):
             try:
                 os.replace(temporary, path)
                 break
@@ -474,11 +475,20 @@ def _save_workspace_bytes(
                 if (
                     os.name != "nt"
                     or getattr(error, "winerror", None) not in (5, 32)
-                    or attempt == 5
+                    or attempt == len(retry_delays)
                 ):
                     raise
-                time.sleep(0.01)
-                current_version, _current_mode = _file_version_and_mode(path, label)
+                time.sleep(retry_delays[attempt])
+                try:
+                    current_version, _current_mode = _file_version_and_mode(path, label)
+                except PermissionError as check_error:
+                    if (
+                        os.name != "nt"
+                        or getattr(check_error, "winerror", None) not in (5, 32)
+                        or attempt == len(retry_delays)
+                    ):
+                        raise
+                    continue
                 if current_version != expected_version:
                     raise NoteConflictError(f"{label} changed on disk") from error
         temporary = None

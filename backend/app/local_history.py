@@ -16,13 +16,47 @@ import time
 from pathlib import Path
 from typing import Literal, TypedDict, cast
 
+_REASON_CODES: dict[str, str] = {
+    "save": "s",
+    "replace": "r",
+    "link-rewrite": "l",
+    "restore": "t",
+}
+_CODE_TO_REASON: dict[str, HistoryReason] = {
+    "s": "save",
+    "r": "replace",
+    "l": "link-rewrite",
+    "t": "restore",
+}
+_WINDOWS_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.15, 0.25)
 _SNAPSHOT_NAME = re.compile(
-    r"^(\d{20})-(?:(save|replace|link-rewrite|restore)-)?"
-    r"([0-9a-f]{64})-([0-9a-f]{8})\.snapshot$"
+    r"^(\d{20})-(?:(save|replace|link-rewrite|restore|[srlt])-)?"
+    r"([0-9a-f]{64})-([0-9a-f]{8})\.(?:snapshot|snp)$"
 )
-_BUCKET_NAME = re.compile(r"^[0-9a-f]{64}$")
+_BUCKET_NAME = re.compile(r"^(?:[0-9a-f]{32}|[0-9a-f]{64})$")
 _CHUNK_SIZE = 1024 * 1024
 HistoryReason = Literal["save", "replace", "link-rewrite", "restore"]
+
+
+def _short_hash(value: str) -> str:
+    """Return a 128-bit (32-hex) SHA-256 prefix to keep Windows paths under MAX_PATH."""
+    return hashlib.sha256(os.fsencode(value)).hexdigest()[:32]
+
+
+def _replace_with_windows_retry(source: str | Path, destination: str | Path) -> None:
+    """Retry transient Windows sharing violations (WinError 5/32) during atomic replace."""
+    for attempt in range(len(_WINDOWS_RETRY_DELAYS) + 1):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as error:
+            if (
+                os.name != "nt"
+                or getattr(error, "winerror", None) not in (5, 32)
+                or attempt == len(_WINDOWS_RETRY_DELAYS)
+            ):
+                raise
+            time.sleep(_WINDOWS_RETRY_DELAYS[attempt])
 
 
 class HistoryVersionConflict(Exception):
@@ -88,13 +122,17 @@ class LocalHistoryStore:
         directory = self.data_directory.resolve(strict=False)
         if directory == root or directory.is_relative_to(root):
             raise OSError("Local history storage must stay outside the workspace")
-        workspace_key = hashlib.sha256(
-            os.fsencode(_workspace_identity(root))
-        ).hexdigest()
-        path_key = hashlib.sha256(
-            os.fsencode(_path_identity(relative_path))
-        ).hexdigest()
+        workspace_key = _short_hash(_workspace_identity(root))
+        path_key = _short_hash(_path_identity(relative_path))
         bucket = directory / workspace_key / path_key
+        for part in (directory, bucket.parent, bucket):
+            try:
+                mode = part.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            is_junction = getattr(part, "is_junction", lambda: False)()
+            if stat.S_ISLNK(mode) or is_junction:
+                raise OSError("Local history storage cannot follow a link or junction")
         resolved_bucket = bucket.resolve(strict=False)
         if not resolved_bucket.is_relative_to(directory):
             raise OSError("Local history entry resolves outside its data directory")
@@ -110,9 +148,7 @@ class LocalHistoryStore:
         data_directory = self.data_directory.resolve(strict=False)
         if data_directory == root or data_directory.is_relative_to(root):
             raise OSError("Local history storage must stay outside the workspace")
-        workspace_key = hashlib.sha256(
-            os.fsencode(_workspace_identity(root))
-        ).hexdigest()
+        workspace_key = _short_hash(_workspace_identity(root))
         workspace_directory = data_directory / workspace_key
 
         def bucket(relative_path: str) -> Path:
@@ -125,9 +161,7 @@ class LocalHistoryStore:
                 or ntpath.splitdrive(relative_path)[0]
             ):
                 raise ValueError("Local history move paths must be workspace-relative")
-            path_key = hashlib.sha256(
-                os.fsencode(_path_identity(relative_path))
-            ).hexdigest()
+            path_key = _short_hash(_path_identity(relative_path))
             candidate = workspace_directory / path_key
             for item in (workspace_directory, candidate):
                 try:
@@ -293,12 +327,14 @@ class LocalHistoryStore:
             except OSError:
                 continue
             if stat.S_ISREG(mode):
+                raw_reason = match.group(2) or "save"
+                reason = _CODE_TO_REASON.get(raw_reason, raw_reason)
                 entries.append(
                     (
                         candidate,
                         int(match.group(1)),
                         match.group(3),
-                        match.group(2) or "save",
+                        reason,
                     )
                 )
         entries.sort(key=lambda entry: (entry[1], entry[0].name))
@@ -369,11 +405,12 @@ class LocalHistoryStore:
 
             latest_created_ns = entries[-1][1] if entries else 0
             created_ns = max(time.time_ns(), latest_created_ns + 1)
+            reason_code = _REASON_CODES[reason]
             snapshot = directory / (
-                f"{created_ns:020d}-{reason}-{version}-"
-                f"{secrets.token_hex(4)}.snapshot"
+                f"{created_ns:020d}-{reason_code}-{version}-"
+                f"{secrets.token_hex(4)}.snp"
             )
-            os.replace(temporary, snapshot)
+            _replace_with_windows_retry(temporary, snapshot)
             temporary = None
             if not defer_prune:
                 self._prune(self._entries(directory))
@@ -426,9 +463,7 @@ class LocalHistoryStore:
         if not data_directory.is_dir():
             raise OSError("Local History storage is not a directory")
 
-        workspace_key = hashlib.sha256(
-            os.fsencode(_workspace_identity(root))
-        ).hexdigest()
+        workspace_key = _short_hash(_workspace_identity(root))
         workspace_directory = data_directory / workspace_key
         try:
             workspace_info = workspace_directory.lstat()
@@ -476,16 +511,15 @@ class LocalHistoryStore:
 
     def _previous_directory(self, previous_root: Path, relative_path: str) -> Path:
         """Look up an old path by name only, never following a replacement root."""
-        workspace_key = hashlib.sha256(
-            os.fsencode(_workspace_identity(previous_root))
-        ).hexdigest()
-        path_key = hashlib.sha256(
-            os.fsencode(_path_identity(relative_path))
-        ).hexdigest()
+        workspace_key = _short_hash(_workspace_identity(previous_root))
+        path_key = _short_hash(_path_identity(relative_path))
         directory = self.data_directory / workspace_key / path_key
+        data_resolved = self.data_directory.resolve(strict=False)
         for part in (self.data_directory, directory.parent, directory):
             if part.is_symlink() or part.is_junction():
                 raise OSError("Previous history cannot follow a link or junction")
+        if not directory.resolve(strict=False).is_relative_to(data_resolved):
+            raise OSError("Previous history resolves outside its data directory")
         return directory
 
     def list_previous_entries(

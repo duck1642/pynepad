@@ -1629,7 +1629,10 @@ class Bridge:
                     phase_callback=set_phase if diagnostics is not None else None,
                 )
                 set_phase("post_save_refresh")
-                self._recheck_index(path)
+                try:
+                    self._recheck_index(path)
+                except Exception:
+                    pass
         except Exception as error:
             if diagnostics is not None:
                 diagnostics.record(source, phase, error)
@@ -1674,8 +1677,11 @@ class Bridge:
                 )
                 if tree.ignore.is_ignore_file(Path(path)):
                     set_phase("post_save_refresh")
-                    tree.ignore_file_changed((tree.root / path, None))
-                    self._recheck_index(path)
+                    try:
+                        tree.ignore_file_changed((tree.root / path, None))
+                        self._recheck_index(path)
+                    except Exception:
+                        pass
         except Exception as error:
             if diagnostics is not None:
                 diagnostics.record(source, phase, error)

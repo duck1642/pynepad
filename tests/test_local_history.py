@@ -1100,6 +1100,70 @@ class BridgeLocalHistoryTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"before")
         self.assertEqual(list(path.parent.glob(".pynepad-*")), [])
 
+    def test_snapshot_path_stays_under_legacy_windows_max_path(self) -> None:
+        source = self.root / "note.md"
+        source.write_bytes(b"before")
+        version = hashlib.sha256(b"before").hexdigest()
+        store = self.bridge._history
+        store.record_current_file(
+            self.root, "note.md", source, version, reason="link-rewrite"
+        )
+        entries = store.list_entries(self.root, "note.md")
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["reason"], "link-rewrite")
+        self.assertEqual(entries[0]["version"], version)
+        bucket = store._entry_directory(self.root, "note.md")
+        # Worst-case Windows path with a 30-char username under C:\Users\<user>\pynepad\history
+        projected = (
+            len("C:\\Users\\")
+            + 30
+            + len("\\pynepad\\history\\")
+            + len(bucket.parent.name)
+            + 1
+            + len(bucket.name)
+            + 1
+            + len(entries[0]["id"])
+        )
+        self.assertLess(projected, 259)
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
+    def test_save_retries_transient_permission_error_during_version_recheck(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        actual_replace = os.replace
+        actual_check = None
+        from backend.modules import notes as notes_mod
+        actual_check = notes_mod._file_version_and_mode
+        replace_calls = 0
+        check_calls = 0
+
+        def flaky_replace(source: object, destination: object) -> None:
+            nonlocal replace_calls
+            if os.path.normcase(os.path.normpath(str(Path(destination).resolve(strict=False)))) == os.path.normcase(os.path.normpath(str(path.resolve(strict=False)))):
+                replace_calls += 1
+                if replace_calls == 1:
+                    raise PermissionError(errno.EACCES, "transient lock", str(destination), 32)
+            actual_replace(source, destination)
+
+        def flaky_check(target: Path, label: str) -> tuple[str, int]:
+            nonlocal check_calls
+            check_calls += 1
+            if check_calls == 2:
+                raise PermissionError(errno.EACCES, "transient check lock", str(target), 32)
+            return actual_check(target, label)
+
+        with (
+            patch("backend.modules.notes.os.replace", side_effect=flaky_replace),
+            patch("backend.modules.notes._file_version_and_mode", side_effect=flaky_check),
+        ):
+            saved = self.bridge.save_note(self.workspace, "note.md", "after", initial["version"])
+
+        self.assertEqual(saved["content"], "after")
+        self.assertEqual(path.read_bytes(), b"after")
+        self.assertGreaterEqual(replace_calls, 2)
+        self.assertGreaterEqual(check_calls, 2)
+
     @unittest.skipUnless(os.name == "nt", "Windows transient file-handle semantics")
     def test_save_does_not_overwrite_external_change_after_retryable_replace_error(
         self,

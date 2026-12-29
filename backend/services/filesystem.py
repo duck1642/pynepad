@@ -380,6 +380,9 @@ class FileTree:
     def _remove_readonly(func: Callable[[str], object], path: str, exc: BaseException) -> None:
         if not isinstance(exc, PermissionError):
             raise exc
+        target = Path(path)
+        if target.is_symlink() or target.is_junction():
+            raise exc
         os.chmod(path, stat.S_IWRITE)
         func(path)
 
@@ -443,6 +446,8 @@ class FileTree:
                 try:
                     target.unlink()
                 except PermissionError:
+                    if target.is_symlink() or target.is_junction():
+                        raise
                     os.chmod(target, stat.S_IWRITE)
                     target.unlink()
         except Exception:

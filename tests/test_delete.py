@@ -116,8 +116,13 @@ class DeleteEntryTests(unittest.TestCase):
         precious.write_text("keep this file", encoding="utf-8")
         original_is_junction = Path.is_junction
 
+        linked_resolved = linked_parent.resolve(strict=False)
+
         def fake_is_junction(candidate: Path) -> bool:
-            return candidate == linked_parent or original_is_junction(candidate)
+            return (
+                candidate.resolve(strict=False) == linked_resolved
+                or original_is_junction(candidate)
+            )
 
         with mock.patch.object(Path, "is_junction", fake_is_junction):
             with self.assertRaisesRegex(ValueError, "Cannot delete through a link or junction"):

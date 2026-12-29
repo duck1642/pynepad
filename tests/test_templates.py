@@ -207,6 +207,24 @@ class TemplatesServiceTests(unittest.TestCase):
         self.assertTrue(snap["has_bom"])
         self.assertEqual(snap["version"], hashlib.sha256(payload).hexdigest())
 
+        # Reject templates_folder escaping workspace root or passing through a mocked junction.
+        (self.root / "note.md").write_text("# Escape\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            read_workspace_template(self.root, "..", "note.md")
+        tpl_resolved = templates.resolve(strict=False)
+        orig_is_junction = Path.is_junction
+
+        def fake_junction(candidate: Path) -> bool:
+            return (
+                candidate.resolve(strict=False) == tpl_resolved
+                or orig_is_junction(candidate)
+            )
+
+        from unittest.mock import patch
+        with patch.object(Path, "is_junction", fake_junction):
+            with self.assertRaisesRegex(ValueError, "symlink or junction"):
+                read_workspace_template(self.root, "tpl", "tpl/bom.md")
+
 
 if __name__ == "__main__":
     unittest.main()

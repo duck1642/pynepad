@@ -81,11 +81,18 @@ def read_workspace_template(
         raise ValueError("Template path must be a workspace-relative Markdown file")
 
     resolved_root = root.resolve(strict=True)
+    configured_parts = Path(configured_folder).parts
+    folder_cursor = resolved_root
+    for part in configured_parts:
+        folder_cursor = folder_cursor / part
+        if folder_cursor.is_symlink() or folder_cursor.is_junction():
+            raise ValueError("Template folder cannot pass through a symlink or junction")
     folder = (resolved_root / configured_folder).resolve(strict=True)
     candidate = resolved_root / relative
     resolved = candidate.resolve(strict=True)
     if (
         not folder.is_dir()
+        or not folder.is_relative_to(resolved_root)
         or not resolved.is_file()
         or not resolved.is_relative_to(folder)
     ):
@@ -106,7 +113,7 @@ def read_workspace_template(
                 raise ValueError("Template must be a regular file")
             data = source.read()
             after_read = os.fstat(source.fileno())
-            current_path = candidate.stat()
+            current_path = candidate.lstat()
             after_resolve = candidate.resolve(strict=True)
             if (
                 (opened.st_dev, opened.st_ino)

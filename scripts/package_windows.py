@@ -1,8 +1,10 @@
 """Build the Windows desktop distribution from existing frontend build output."""
 
+import argparse
 import hashlib
 import io
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -65,15 +67,55 @@ def build_markdown_extension(destination: Path) -> Path:
     return path
 
 
+def check_frontend_freshness(frontend_dist: Path) -> None:
+    index_html = frontend_dist / "index.html"
+    if not index_html.is_file():
+        raise FileNotFoundError("Run npm run build in frontend before packaging")
+    dist_mtime = index_html.stat().st_mtime
+    sources = [ROOT / "frontend" / "index.html", ROOT / "frontend" / "package.json"]
+    src_dir = ROOT / "frontend" / "src"
+    if src_dir.is_dir():
+        sources.extend(p for p in src_dir.rglob("*") if p.is_file())
+    newest_src = max((p for p in sources if p.is_file()), key=lambda p: p.stat().st_mtime, default=None)
+    if newest_src is not None and newest_src.stat().st_mtime > dist_mtime:
+        raise RuntimeError(
+            f"frontend/dist is older than {newest_src.relative_to(ROOT)}; "
+            "run npm --prefix frontend run build before packaging "
+            "(or pass --allow-stale-frontend to override)"
+        )
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Build the Windows desktop distribution.")
+    parser.add_argument(
+        "--allow-stale-frontend",
+        action="store_true",
+        help="Skip checking whether frontend/dist is newer than frontend/src.",
+    )
+    parser.add_argument(
+        "--allow-remote-sources",
+        action="store_true",
+        help=(
+            "Opt-in only: write pynepad.exe.config with loadFromRemoteSources=true "
+            "beside pynepad.exe (weakens .NET Framework CAS/MOTW blocking for the "
+            "entire process; do not use for normal releases)."
+        ),
+    )
+    cli_args = parser.parse_args()
+
     machine = platform.machine().lower()
     if sys.platform != "win32" or machine not in RG_TARGETS:
         raise RuntimeError("Build with native 64-bit Python on Windows x64 or ARM64")
     frontend = ROOT / "frontend" / "dist"
-    if not (frontend / "index.html").is_file():
+    if not cli_args.allow_stale_frontend:
+        check_frontend_freshness(frontend)
+    elif not (frontend / "index.html").is_file():
         raise FileNotFoundError("Run npm run build in frontend before packaging")
     output = ROOT / "tmp" / "windows-package"
     output.mkdir(parents=True, exist_ok=True)
+    build_dir = output / "build"
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
     with TemporaryDirectory(dir=output) as directory:
         staging = Path(directory)
         ripgrep = download_ripgrep(staging, *RG_TARGETS[machine])
@@ -82,6 +124,7 @@ def main() -> None:
             sys.executable,
             "-m",
             "PyInstaller",
+            "--clean",
             "--noconfirm",
             "--windowed",
             "--noupx",
@@ -94,7 +137,7 @@ def main() -> None:
             "--distpath",
             str(output / "dist"),
             "--workpath",
-            str(output / "build"),
+            str(build_dir),
             "--specpath",
             str(output),
             "--add-binary",
@@ -117,18 +160,21 @@ def main() -> None:
             if license_file.is_file():
                 args.extend(("--add-data", f"{license_file};licenses/cosmos-gl"))
         subprocess.run([*args, str(ROOT / "start.py")], cwd=ROOT, check=True)
-    # Allow .NET Framework (pythonnet/WebView2) to load bundled DLLs even when a
-    # downloaded .zip propagates Mark of the Web (Zone.Identifier) onto them.
     exe_config = output / "dist" / "pynepad" / "pynepad.exe.config"
-    exe_config.write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\n'
-        "<configuration>\n"
-        "  <runtime>\n"
-        '    <loadFromRemoteSources enabled="true" />\n'
-        "  </runtime>\n"
-        "</configuration>\n",
-        encoding="utf-8",
-    )
+    if cli_args.allow_remote_sources:
+        # Opt-in only: disables .NET Framework MOTW/remote assembly blocking for
+        # this process. Prefer a code-signed installer or user Unblock-File.
+        exe_config.write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<configuration>\n"
+            "  <runtime>\n"
+            '    <loadFromRemoteSources enabled="true" />\n'
+            "  </runtime>\n"
+            "</configuration>\n",
+            encoding="utf-8",
+        )
+    elif exe_config.exists():
+        exe_config.unlink()
 
 
 if __name__ == "__main__":

@@ -278,7 +278,7 @@ export class GraphEngine {
       linkArrowsSizeScale: 0.85,
       linkVisibilityDistanceRange: [30, 140],
       linkVisibilityMinTransparency: 0.45,
-      simulationDecay: 2800,
+      simulationDecay: 420,
       simulationFriction: 0.84,
       simulationRepulsion: this.forces.repulsion,
       simulationLinkDistance: this.forces.linkDistance,
@@ -829,8 +829,9 @@ export class GraphEngine {
       this.settleEmitted = true
       if (this.autoFitOnSettle && !this.userAdjustedCamera && this.graph && this.ready && this.subgraph && this.subgraph.nodeCount > 0) {
         this.autoFitOnSettle = false
-        this.graph.fitView(0, 0.18, false)
-        this.graph.renderOneFrame()
+        this.graph.fitView(260, 0.18, false)
+        this.transitionUntil = Math.max(this.transitionUntil, performance.now() + 380)
+        this.wake(true)
       }
       this.emitStats(true)
       const finalPositions = this.getPositions()

@@ -108,6 +108,25 @@ class DeleteEntryTests(unittest.TestCase):
                     self.bridge.delete_entry(self.workspace_id, bad, "permanent")
         self.assertTrue((self.root / ".pynepad" / "settings.json").exists())
 
+    def test_delete_refuses_to_traverse_a_mocked_junction_parent(self) -> None:
+        self.bridge.set_deletion_mode(self.workspace_id, "permanent")
+        linked_parent = self.root / "linked_dir"
+        linked_parent.mkdir()
+        precious = linked_parent / "precious.md"
+        precious.write_text("keep this file", encoding="utf-8")
+        original_is_junction = Path.is_junction
+
+        def fake_is_junction(candidate: Path) -> bool:
+            return candidate == linked_parent or original_is_junction(candidate)
+
+        with mock.patch.object(Path, "is_junction", fake_is_junction):
+            with self.assertRaisesRegex(ValueError, "Cannot delete through a link or junction"):
+                self.bridge.delete_entry(
+                    self.workspace_id, "linked_dir/precious.md", "permanent"
+                )
+
+        self.assertEqual(precious.read_text(encoding="utf-8"), "keep this file")
+
     def test_unsupported_custom_folder_mode_stops_delete(self) -> None:
         note = self.root / "note.md"
         note.write_text("# Safe\n", encoding="utf-8")

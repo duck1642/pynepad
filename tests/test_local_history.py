@@ -583,6 +583,81 @@ class BridgeLocalHistoryTests(unittest.TestCase):
         self.addCleanup(self.bridge._close)
         self.workspace = self.bridge.open_workspace(str(self.root))["workspace_id"]
 
+    def _restart_bridge(self) -> tuple[Bridge, str]:
+        self.bridge._close()
+        with patch("backend.app.bridge.SETTINGS_PATH", self.app_data / "settings.json"):
+            restarted = Bridge(
+                index_directory=self.app_data / "indexes",
+                recovery_directory=self.app_data,
+            )
+        self.addCleanup(restarted._close)
+        workspace = restarted.open_workspace(str(self.root))["workspace_id"]
+        return restarted, workspace
+
+    def test_ordinary_save_history_survives_bridge_restart(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before save\r\n")
+        before = self.bridge.read_note(self.workspace, "note.md")
+        saved = self.bridge.save_note(
+            self.workspace, "note.md", "after save\r\n", before["version"]
+        )
+
+        restarted, workspace = self._restart_bridge()
+        listing = restarted.list_local_history(workspace, "note.md")
+        self.assertEqual(listing["current_version"], saved["version"])
+        self.assertEqual(len(listing["entries"]), 1)
+        historical = restarted.get_local_history_snapshot(
+            workspace, "note.md", listing["entries"][0]["id"]
+        )
+        self.assertEqual(historical["content"], "before save\r\n")
+        self.assertFalse(historical["has_bom"])
+        self.assertEqual(path.read_bytes(), b"after save\r\n")
+
+    def test_failed_save_preserves_history_and_draft_across_bridge_restart(self) -> None:
+        path = self.root / "note.md"
+        path.write_bytes(b"before save\r\n")
+        before = self.bridge.read_note(self.workspace, "note.md")
+        saved = self.bridge.save_note(
+            self.workspace, "note.md", "saved version\r\n", before["version"]
+        )
+        draft_text = "latest unsaved draft\r\n"
+        draft_revision = self.bridge.save_draft(
+            self.workspace, "note.md", draft_text, saved["version"]
+        )
+        actual_replace = os.replace
+
+        def fail_workspace_replace(source: object, destination: object) -> None:
+            if Path(destination).resolve() == path.resolve():
+                raise PermissionError("save destination is locked")
+            actual_replace(source, destination)
+
+        with patch("backend.modules.notes.os.replace", side_effect=fail_workspace_replace):
+            with self.assertRaisesRegex(PermissionError, "save destination is locked"):
+                self.bridge.save_note(
+                    self.workspace, "note.md", draft_text, saved["version"]
+                )
+
+        restarted, workspace = self._restart_bridge()
+        self.assertEqual(path.read_bytes(), b"saved version\r\n")
+        recovered = restarted.get_draft(workspace, "note.md", draft_revision)
+        self.assertIsNotNone(recovered)
+        assert recovered is not None
+        self.assertEqual(recovered["revision"], draft_revision)
+        self.assertEqual(recovered["path"], "note.md")
+        self.assertEqual(recovered["text"], draft_text)
+        self.assertEqual(recovered["version"], saved["version"])
+        listing = restarted.list_local_history(workspace, "note.md")
+        self.assertEqual(listing["current_version"], saved["version"])
+        historical_contents = [
+            restarted.get_local_history_snapshot(workspace, "note.md", item["id"])[
+                "content"
+            ]
+            for item in listing["entries"]
+        ]
+        self.assertCountEqual(
+            historical_contents, ["before save\r\n", "saved version\r\n"]
+        )
+
     def test_bridge_save_and_replace_all_capture_previous_bytes(self) -> None:
         note = self.root / "note.md"
         note.write_bytes(UTF8_BOM + b"before token\r\n")

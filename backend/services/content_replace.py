@@ -137,9 +137,19 @@ def _read_versioned_text(root: Path, relative: str) -> tuple[str, str, bool] | N
         is_markdown = relative.lower().endswith(".md")
         if not is_markdown and info.st_size > TEXT_FILE_MAX_BYTES:
             return None
-        with path.open("rb") as file:
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        try:
+            file = os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with file:
             opened = os.fstat(file.fileno())
-            if not stat.S_ISREG(opened.st_mode):
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+            ):
                 return None
             if not is_markdown and opened.st_size > TEXT_FILE_MAX_BYTES:
                 return None

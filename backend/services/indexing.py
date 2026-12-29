@@ -49,6 +49,7 @@ from backend.services.workspace_ignore import (
     WorkspaceIgnore,
     _is_real_directory,
     _is_regular_non_junction,
+    open_shared_binary,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -1217,7 +1218,8 @@ class WorkspaceIndex:
                 if not stat.S_ISREG(info.st_mode):
                     self._delete_note(connection, path_key)
                     return
-            raw = path.read_bytes()
+            with open_shared_binary(path) as stream:
+                raw = stream.read()
         except (OSError, ValueError) as error:
             if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
                 LOGGER.warning("Skipping index note %s: %s", relative, error)

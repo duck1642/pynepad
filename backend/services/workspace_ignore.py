@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -10,6 +11,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import BinaryIO
 
 from pathspec.gitignore import GitIgnoreSpec
 from pathspec.patterns.gitignore import GitIgnorePatternError
@@ -98,6 +100,80 @@ def _is_real_directory(info: os.stat_result) -> bool:
 def _is_regular_non_junction(info: os.stat_result) -> bool:
     """Return True for regular files, rejecting symlinks and Windows mount points."""
     return stat.S_ISREG(info.st_mode) and not _is_mount_point(info)
+
+
+def open_shared_binary(path: Path) -> BinaryIO:
+    """Open a regular non-link file for binary reading without blocking writers/deleters."""
+    target = Path(path)
+    info = target.lstat()
+    if stat.S_ISLNK(info.st_mode) or not _is_regular_non_junction(info):
+        raise OSError(errno.EINVAL, "Expected a regular non-link file", str(target))
+
+    if sys.platform != "win32":
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(target, flags)
+        try:
+            opened = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+            ):
+                raise OSError(errno.EINVAL, "File changed while opening", str(target))
+            return os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    import msvcrt
+
+    import pywintypes
+    import win32con
+    import win32file
+
+    open_reparse_flag = getattr(win32con, "FILE_FLAG_OPEN_REPARSE_POINT", 0x00200000)
+    try:
+        handle = win32file.CreateFile(
+            str(target),
+            win32con.GENERIC_READ,
+            win32con.FILE_SHARE_READ
+            | win32con.FILE_SHARE_WRITE
+            | win32con.FILE_SHARE_DELETE,
+            None,
+            win32con.OPEN_EXISTING,
+            win32con.FILE_ATTRIBUTE_NORMAL | open_reparse_flag,
+            None,
+        )
+    except pywintypes.error as error:
+        if error.winerror in (2, 3):
+            raise FileNotFoundError(
+                errno.ENOENT, error.strerror, str(target), error.winerror
+            ) from error
+        if error.winerror in (5, 32):
+            raise PermissionError(
+                errno.EACCES, error.strerror, str(target), error.winerror
+            ) from error
+        raise OSError(None, error.strerror, str(target), error.winerror) from error
+
+    try:
+        fd = msvcrt.open_osfhandle(int(handle), os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        handle.Close()
+        raise
+    handle.Detach()
+    stream = os.fdopen(fd, "rb")
+    try:
+        opened = os.fstat(stream.fileno())
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or (getattr(opened, "st_file_attributes", 0) & reparse)
+            or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise OSError(errno.EINVAL, "File changed or is a link", str(target))
+        return stream
+    except BaseException:
+        stream.close()
+        raise
 
 
 def _read_rules(path: Path) -> str:

@@ -99,7 +99,7 @@ def _workspace_folder(root: Path, configured: str, *, create: bool = True) -> Pa
             if not resolved_folder.is_relative_to(resolved_root):
                 raise ValueError("Attachment folder must stay inside the workspace")
             return resolved_folder
-        info = folder.stat()
+        info = folder.stat(follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode):
             raise NotADirectoryError("Attachment folder path is not a directory")
         resolved_folder = folder.resolve(strict=True)

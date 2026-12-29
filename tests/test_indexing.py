@@ -68,14 +68,14 @@ class WorkspaceIndexTests(unittest.TestCase):
         (self.root / "target.md").touch()
         for name in ("good.md", "busy.md"):
             (self.root / name).write_text("[Target](target.md)", encoding="utf-8")
-        read_bytes = Path.read_bytes
+        from backend.services.workspace_ignore import open_shared_binary as real_open
 
-        def read_note(path: Path) -> bytes:
+        def read_note(path: Path):
             if path.name == "busy.md":
                 raise PermissionError("File is busy")
-            return read_bytes(path)
+            return real_open(path)
 
-        with patch.object(Path, "read_bytes", read_note):
+        with patch("backend.services.indexing.open_shared_binary", side_effect=read_note):
             self._start()
             self.index.recheck_path("busy.md")
             self.assertTrue(self.index.wait_until_ready())
@@ -86,6 +86,23 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.index.recheck_path("busy.md")
         self.assertTrue(self.index.wait_until_ready())
         self.assertEqual(len(self.index.backlinks("target.md")), 2)
+
+    def test_warm_reconcile_detects_same_size_same_mtime_external_edit(self) -> None:
+        note = self.root / "note.md"
+        original = b"# Note\n[Old](old.md)\n"
+        note.write_bytes(original)
+        self._start()
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["old.md"])
+
+        st = note.stat()
+        replaced = b"# Note\n[New](new.md)\n"
+        self.assertEqual(len(replaced), len(original))
+        note.write_bytes(replaced)
+        os.utime(note, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        self.index.reconcile(rebuild=False)
+        self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["new.md"])
 
     def test_extracts_note_links_with_ranges_and_resolves_once(self) -> None:
         (self.root / "Team Plan.md").write_text("Target", encoding="utf-8")

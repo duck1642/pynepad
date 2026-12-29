@@ -197,6 +197,8 @@ def _stored_draft(value: object, *, identity: str) -> RecoveryDraft:
 def _read_json(path: Path, *, description: str) -> object | None:
     """Read a JSON record, returning None when its file or JSON is unusable."""
     try:
+        if _is_link_or_junction(path.parent.parent) or _is_link_or_junction(path.parent) or _is_link_or_junction(path):
+            raise OSError(f"{description} cannot follow a link or junction")
         data: object = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, UnicodeError, json.JSONDecodeError, RecursionError):
         return None
@@ -211,6 +213,8 @@ def _atomic_write_json(
     """Write a JSON record atomically and retain the old file on failure."""
     temporary: str | None = None
     try:
+        if _is_link_or_junction(path.parent.parent) or _is_link_or_junction(path.parent) or _is_link_or_junction(path):
+            raise OSError(f"{description} cannot write through a link or junction")
         content = json.dumps(payload, ensure_ascii=True, indent=2)
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
@@ -415,6 +419,8 @@ def discard_draft(
         return
     target = _revision_path(base, revision)
     try:
+        if _is_link_or_junction(data_dir) or _is_link_or_junction(target.parent) or _is_link_or_junction(target):
+            raise OSError(f"Cannot discard draft through a link or junction: {relative_path}")
         target.unlink(missing_ok=True)
     except OSError as error:
         raise OSError(

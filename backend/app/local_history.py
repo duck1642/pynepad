@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Literal, TypedDict, cast
 
+from backend.services.workspace_ignore import open_shared_binary
+
 _REASON_CODES: dict[str, str] = {
     "save": "s",
     "replace": "r",
@@ -343,7 +345,7 @@ class LocalHistoryStore:
     @staticmethod
     def _file_hash(path: Path) -> str:
         digest = hashlib.sha256()
-        with path.open("rb") as file:
+        with open_shared_binary(path) as file:
             for chunk in iter(lambda: file.read(_CHUNK_SIZE), b""):
                 digest.update(chunk)
         return digest.hexdigest()
@@ -366,7 +368,7 @@ class LocalHistoryStore:
         temporary: str | None = None
         try:
             digest = hashlib.sha256()
-            with source_path.open("rb") as source:
+            with open_shared_binary(source_path) as source:
                 if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                     raise ValueError("Local history can only snapshot regular files")
                 with tempfile.NamedTemporaryFile(
@@ -573,7 +575,8 @@ class LocalHistoryStore:
         if entry is None:
             raise FileNotFoundError("Local history version no longer exists")
         path, created_ns, version, reason = entry
-        data = path.read_bytes()
+        with open_shared_binary(path) as stream:
+            data = stream.read()
         if hashlib.sha256(data).hexdigest() != version:
             raise OSError(f"Local history snapshot is damaged: {path.name}")
         return {

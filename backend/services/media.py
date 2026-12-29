@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
+from backend.services.workspace_ignore import open_shared_binary
+
 from backend.services.graph import MAX_LAYOUT_BYTES
 
 IMAGE_TYPES = {
@@ -320,7 +322,7 @@ class MediaServer:
                     )
                     path = resolve(workspace, note, src)
                     content_type = MEDIA_TYPES[path.suffix.lower()]
-                    media = path.open("rb")
+                    media = open_shared_binary(path)
                 except (KeyError, IndexError, ValueError, OSError):
                     self.send_error(404)
                     return

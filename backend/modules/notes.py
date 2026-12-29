@@ -18,6 +18,7 @@ from backend.app.local_history import (
     HistoryVersionConflict,
     LocalHistoryStore,
 )
+from backend.services.workspace_ignore import open_shared_binary
 from backend.app.save_diagnostics import SavePhase
 
 UTF8_BOM = b"\xef\xbb\xbf"
@@ -396,7 +397,7 @@ def _file_version_and_mode(path: Path, label: str = "File") -> tuple[str, int]:
     if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"Expected a regular file: {path.name}")
     try:
-        with path.open("rb") as existing:
+        with open_shared_binary(path) as existing:
             fd_info = os.fstat(existing.fileno())
             if not stat.S_ISREG(fd_info.st_mode):
                 raise ValueError(f"Expected a regular file: {path.name}")
@@ -521,7 +522,8 @@ def _save_workspace_bytes(
 
 def read_note(root: Path, relative: str) -> NoteSnapshot:
     """Read UTF-8 bytes and identify the exact disk version by its hash."""
-    data = note_path(root, relative).read_bytes()
+    with open_shared_binary(note_path(root, relative)) as stream:
+        data = stream.read()
     content, has_bom = _decode_utf8_with_bom(data)
     return {
         "path": relative,

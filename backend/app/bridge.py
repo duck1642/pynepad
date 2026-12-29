@@ -895,6 +895,14 @@ class Bridge:
                     if workspace_index is not None:
                         workspace_index.close()
                 raise
+            warnings: list[str] = []
+            resolved_recovery = self._recovery_directory.resolve(strict=False)
+            if resolved_recovery == tree.root or resolved_recovery.is_relative_to(tree.root):
+                warnings.append(
+                    "Pynepad app data is inside this workspace. Local history saving is blocked until the workspace is moved outside it."
+                )
+            if warnings:
+                snapshot["warnings"] = warnings
             self._tree = tree
             self._index = index
             return snapshot

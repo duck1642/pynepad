@@ -1677,6 +1677,9 @@
         applySnapshot(snapshot)
         await syncTree()
         await restoreWorkspaceSession(snapshot.workspace_id)
+        if (snapshot.warnings?.length) {
+          setWorkspaceMessage(snapshot.warnings.join(' '), 'warning')
+        }
       } catch (error) {
         sessionReadyWorkspaceId = null
         setWorkspaceMessage(`Could not open workspace: ${path}. Check .pynepad/settings.json and the folder. Restore a settings backup if needed, then try again. ${String(error)}`)

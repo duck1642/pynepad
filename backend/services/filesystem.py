@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, TypedDict
+from typing import Callable, NotRequired, TypedDict
 from uuid import uuid4
 
 from send2trash import send2trash
@@ -114,6 +114,7 @@ class TreeSnapshot(TypedDict):
     revision: int
     directories: list[DirectorySnapshot]
     watcher_error: str | None
+    warnings: NotRequired[list[str]]
 
 
 @dataclass

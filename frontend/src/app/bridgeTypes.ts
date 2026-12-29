@@ -40,6 +40,7 @@ export type TreeSnapshot = {
   revision: number
   directories: DirectorySnapshot[]
   watcher_error: string | null
+  warnings?: string[]
 }
 
 export type NoteSnapshot = LoadedFileSnapshot

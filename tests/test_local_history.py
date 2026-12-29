@@ -1647,6 +1647,25 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             )
         self.assertTrue(acquired_inside)
 
+    def test_open_workspace_warns_when_app_data_is_inside_workspace(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pynepad-nested-data-") as tmp_dir:
+            nested_workspace = Path(tmp_dir)
+            inside_recovery = nested_workspace / "pynepad-data"
+            inside_index = nested_workspace / "pynepad-index"
+            bridge = Bridge(
+                index_directory=inside_index,
+                recovery_directory=inside_recovery,
+            )
+            try:
+                snapshot = bridge.open_workspace(str(nested_workspace))
+                warnings = snapshot.get("warnings")
+                self.assertIsInstance(warnings, list)
+                assert warnings is not None
+                self.assertTrue(any("Local history" in item for item in warnings))
+                self.assertNotIn(str(inside_recovery), " ".join(warnings))
+            finally:
+                bridge._close()
+
 
 if __name__ == "__main__":
     unittest.main()

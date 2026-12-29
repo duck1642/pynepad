@@ -466,6 +466,7 @@
   line-height: inherit !important;
   font-style: normal !important;
   color: inherit !important;
+  text-decoration: none;
 }
 .note-content.live-preview .cm-lp-fm-line.cm-activeLine {
   border-radius: 0;

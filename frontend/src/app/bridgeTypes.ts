@@ -297,7 +297,7 @@ export type TreeApi = {
   }>
   create_note: (id: string, directory: string, name: string) => Promise<string>
   create_directory: (id: string, directory: string, name: string) => Promise<string>
-  resolve_note_link: (id: string, note: string, href: string) => Promise<{ path: string; fragment: string }>
+  resolve_note_link: (id: string, note: string, href: string) => Promise<{ path: string; fragment: string; is_file?: boolean }>
   open_workspace_file: (id: string, path: string) => Promise<boolean>
   reveal_workspace_file: (id: string, path: string) => Promise<void>
   set_blocked_extensions: (extensions: string[]) => Promise<void>

@@ -545,6 +545,10 @@
       else {
         const target = await api.resolve_note_link(workspaceId, baseNotePath, href)
         if (session.isDisposed) return
+        if (target.is_file === false) {
+          session.error = `Linked target is missing or is not a file: ${target.path}. Check the link target.`
+          return
+        }
         if (!target.path.toLowerCase().endsWith('.md') && target.fragment) {
           session.error = 'Opening a specific section of this file is not supported.'
           return

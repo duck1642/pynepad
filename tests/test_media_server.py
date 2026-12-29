@@ -212,15 +212,53 @@ class MediaServerTests(unittest.TestCase):
         nested_target = self.bridge.resolve_note_link(
             self.workspace_id, "nested/child.md", "grand.md"
         )
-        self.assertEqual(nested_target, {"path": "nested/grand.md", "fragment": ""})
+        self.assertEqual(
+            nested_target,
+            {"path": "nested/grand.md", "fragment": "", "is_file": True},
+        )
         self_target = self.bridge.resolve_note_link(
             self.workspace_id, "nested/child.md", "child.md"
         )
         self.assertEqual(self_target["path"], "nested/child.md")
+        self.assertTrue(self_target["is_file"])
         source_target = self.bridge.resolve_note_link(
             self.workspace_id, "nested/child.md", "../source/örnek%20file.py"
         )
         self.assertEqual(source_target["path"], "source/örnek file.py")
+        self.assertTrue(source_target["is_file"])
+        missing_target = self.bridge.resolve_note_link(
+            self.workspace_id,
+            "nested/child.md",
+            "missing%20note.md#section%20two",
+        )
+        self.assertEqual(
+            missing_target,
+            {
+                "path": "nested/missing note.md",
+                "fragment": "section two",
+                "is_file": False,
+            },
+        )
+        self.assertFalse((nested / "missing note.md").exists())
+        missing_parent_target = self.bridge.resolve_note_link(
+            self.workspace_id,
+            "nested/child.md",
+            "missing%20folder/missing.md",
+        )
+        self.assertEqual(
+            missing_parent_target["path"], "nested/missing folder/missing.md"
+        )
+        self.assertFalse(missing_parent_target["is_file"])
+        missing_text_target = self.bridge.resolve_note_link(
+            self.workspace_id, "nested/child.md", "missing.txt"
+        )
+        self.assertEqual(missing_text_target["path"], "nested/missing.txt")
+        self.assertFalse(missing_text_target["is_file"])
+        directory_target = self.bridge.resolve_note_link(
+            self.workspace_id, "nested/child.md", "../nested"
+        )
+        self.assertEqual(directory_target["path"], "nested")
+        self.assertFalse(directory_target["is_file"])
         with self.assertRaises(ValueError):
             self.bridge.resolve_note_link(
                 self.workspace_id, "nested/child.md", "../../outside.md"

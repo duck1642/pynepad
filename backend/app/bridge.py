@@ -1293,12 +1293,17 @@ class Bridge:
 
     def resolve_note_link(
         self, workspace_id: str, note: str, href: str
-    ) -> dict[str, str]:
+    ) -> dict[str, str | bool]:
         """Resolve a Markdown note link without opening it or discarding edits."""
         with self._lock:
             root = self._require_tree(workspace_id).root
             path, fragment = resolve_note_link(root, note, href)
-            return {"path": path, "fragment": fragment}
+            target = root / path
+            try:
+                is_file = stat.S_ISREG(target.stat().st_mode)
+            except (FileNotFoundError, NotADirectoryError):
+                is_file = False
+            return {"path": path, "fragment": fragment, "is_file": is_file}
 
     def _workspace_file(
         self, workspace_id: str, path: str, *, allow_directory: bool = False

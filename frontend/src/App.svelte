@@ -2499,6 +2499,14 @@
               </button>
             </PopupMenu>
           </details>
+          <button
+            type="button"
+            class="icon-button sidebar-add-workspace-btn"
+            disabled={addWorkspaceDisabled}
+            onclick={addWorkspace}
+            aria-label="Add workspace"
+            title="Add workspace..."
+          ><Icon name="plus" size={16} /></button>
         </footer>
       {/snippet}
     </FileTreePanel>

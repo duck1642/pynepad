@@ -18,9 +18,12 @@
   transition: background-color var(--dur-slow) var(--ease-standard), border-color var(--dur-slow) var(--ease-standard);
 }
 
-.sidebar-footer { position: relative; flex: 0 0 auto; margin-top: auto; padding-top: 1px; }
+.sidebar-footer { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 4px; margin-top: auto; padding-top: 1px; }
 .sidebar-footer::before { position: absolute; top: 0; right: -6px; left: -6px; border-top: 1px solid var(--border); content: ''; }
-.workspace-picker { position: relative; }
+.workspace-picker { position: relative; flex: 1 1 auto; min-width: 0; }
+.sidebar-add-workspace-btn { flex: 0 0 28px; width: 28px; height: 28px; border-radius: var(--radius-row); color: var(--ink-muted); }
+.sidebar-add-workspace-btn:hover:not(:disabled) { color: var(--ink); }
+.sidebar-add-workspace-btn:disabled { opacity: 0.45; cursor: default; }
 .workspace-picker > summary { min-width: 0; min-height: 31px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 3px; color: var(--ink-muted); list-style: none; font-size: 1rem; }
 .workspace-picker > summary::-webkit-details-marker { display: none; }
 .workspace-picker > summary span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

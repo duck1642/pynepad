@@ -25,6 +25,7 @@
 
   type TreeRow =
     | { kind: 'item'; path: string; item: FileTreeItem; depth: number }
+    | { kind: 'create'; parent: string; entryKind: 'note' | 'folder'; depth: number }
     | { kind: 'status'; path: string; message: string; depth: number; error: boolean }
 
   const sortGroups: { mode: SortMode; label: string }[][] = [
@@ -54,6 +55,7 @@
     watcherError,
     creating,
     moving,
+    inlineCreate = null,
     fileIconFor,
     normalizePathKey,
     onResize,
@@ -62,6 +64,8 @@
     onChangeSort,
     onRefresh,
     onCreateEntry,
+    onSubmitInlineCreate,
+    onCancelInlineCreate,
     onDeleteEntry,
     onDropMove,
     onContextMenu,
@@ -78,6 +82,7 @@
     watcherError: string | null
     creating: boolean
     moving: boolean
+    inlineCreate?: { kind: 'note' | 'folder'; parent: string } | null
     fileIconFor: (name: string) => FileIconId
     normalizePathKey: (path: string) => string
     onResize: (width: number) => void
@@ -86,6 +91,8 @@
     onChangeSort: (mode: SortMode) => void | Promise<void>
     onRefresh: (path: string | null) => void | Promise<void>
     onCreateEntry: (kind: 'note' | 'folder') => void | Promise<void>
+    onSubmitInlineCreate?: (kind: 'note' | 'folder', parent: string, name: string) => void | Promise<void>
+    onCancelInlineCreate?: () => void
     onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
     onDropMove?: (source: string, targetDir: string, isDirectory: boolean) => void | Promise<void>
     onContextMenu: (target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) => void
@@ -102,6 +109,9 @@
   let scrollTop = $state(0)
   let viewportHeight = $state(0)
   let viewport: HTMLDivElement | undefined = $state()
+  let inlineInputEl: HTMLInputElement | undefined = $state()
+  let inlineName = $state('')
+  let inlineSettled = false
   let showWorkspaceLoading = $state(false)
   let delayedRefreshes = $state<string[]>([])
   let dragSource = $state<{ path: string; isDirectory: boolean } | null>(null)
@@ -327,15 +337,83 @@
     }
   })
 
+  $effect(() => {
+    const active = inlineCreate
+    if (!active) {
+      inlineName = ''
+      inlineSettled = false
+      return
+    }
+    untrack(() => {
+      inlineName = ''
+      inlineSettled = false
+      void (async () => {
+        await tick()
+        const createIndex = visibleTree.findIndex((row) => row.kind === 'create')
+        if (createIndex >= 0 && viewport) {
+          const top = createIndex * rowHeight
+          if (top < viewport.scrollTop || top + rowHeight > viewport.scrollTop + viewport.clientHeight) {
+            viewport.scrollTop = Math.max(0, top - Math.floor(viewport.clientHeight / 3))
+            scrollTop = viewport.scrollTop
+          }
+          await tick()
+        }
+        inlineInputEl?.focus()
+        inlineInputEl?.select()
+      })()
+    })
+  })
+
+  function cancelInlineCreate() {
+    if (inlineSettled || creating) return
+    inlineSettled = true
+    inlineName = ''
+    onCancelInlineCreate?.()
+  }
+
+  function submitInlineCreate() {
+    if (!inlineCreate || inlineSettled || creating) return
+    const trimmed = inlineName.trim()
+    if (!trimmed) {
+      cancelInlineCreate()
+      return
+    }
+    inlineSettled = true
+    const current = inlineCreate
+    void Promise.resolve(onSubmitInlineCreate?.(current.kind, current.parent, trimmed)).finally(() => {
+      inlineSettled = false
+      if (inlineCreate === current) {
+        void tick().then(() => inlineInputEl?.focus())
+      }
+    })
+  }
+
+  function handleInlineKeydown(event: KeyboardEvent) {
+    event.stopPropagation()
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      submitInlineCreate()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelInlineCreate()
+    }
+  }
+
   function buildVisibleTree(): TreeRow[] {
     const rows: TreeRow[] = []
     function addChildren(parent: string, depth: number) {
+      if (inlineCreate && inlineCreate.parent === parent) {
+        rows.push({ kind: 'create', parent, entryKind: inlineCreate.kind, depth })
+      }
       for (const item of directories[parent]?.items ?? []) {
         const path = parent ? `${parent}/${item.name}` : item.name
         rows.push({ kind: 'item', path, item, depth })
         if (!item.is_directory || !expandedSet.has(path)) continue
         const dir = directories[path]
         if (dir?.items) addChildren(path, depth + 1)
+        else if (inlineCreate && inlineCreate.parent === path) {
+          rows.push({ kind: 'create', parent: path, entryKind: inlineCreate.kind, depth: depth + 1 })
+        }
         if (dir?.error) rows.push({ kind: 'status', path, message: `Refresh failed: ${dir.error}`, depth: depth + 1, error: true })
         else if ((!dir || dir.loading || dir.stale) && (!dir?.items || delayedRefreshes.includes(path))) rows.push({ kind: 'status', path, message: dir?.items ? 'Refreshing...' : 'Loading...', depth: depth + 1, error: false })
       }
@@ -479,12 +557,29 @@
       >
         <ul class="tree-list">
           <li aria-hidden="true" style={`height: ${startRow * rowHeight}px`}></li>
-          {#each renderedRows as row, index (row.kind === 'item' ? `item:${row.path}` : `status:${row.path}`)}
+          {#each renderedRows as row, index (row.kind === 'item' ? `item:${row.path}` : row.kind === 'create' ? `create:${row.parent}:${row.entryKind}` : `status:${row.path}`)}
             <li class="tree-entry" data-row-index={startRow + index}>
               {#each Array(row.depth) as _, level}
                 <span class="tree-indent-guide" aria-hidden="true" style={`left: ${11 + level * 20}px`}></span>
               {/each}
-              {#if row.kind === 'item'}
+              {#if row.kind === 'create'}
+                <div class="tree-row tree-create-row" style={`padding-left: ${row.depth * 20}px`}>
+                  <span class="tree-create-icon" aria-hidden="true">
+                    <Icon name={row.entryKind === 'note' ? 'file-text' : 'folder'} size={15} />
+                  </span>
+                  <input
+                    bind:this={inlineInputEl}
+                    bind:value={inlineName}
+                    type="text"
+                    class="tree-inline-input"
+                    aria-label={row.entryKind === 'note' ? 'New note name' : 'New folder name'}
+                    placeholder={row.entryKind === 'note' ? 'Note name' : 'Folder name'}
+                    disabled={creating}
+                    onkeydown={handleInlineKeydown}
+                    onblur={() => cancelInlineCreate()}
+                  />
+                </div>
+              {:else if row.kind === 'item'}
                 <div class="tree-row" style={`padding-left: ${row.depth * 20}px`}>
                   {#if row.item.is_directory}
                     <button

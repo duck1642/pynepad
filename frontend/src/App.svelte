@@ -452,6 +452,7 @@
   let deletePrompt = $state<{ path: string; isDirectory: boolean; mode: SupportedDeletionMode; dirtyPaths: string[]; busy: boolean } | null>(null)
   let deletePromptChoice: ((choice: 'confirm' | 'cancel') => void) | undefined
   let creating = $state(false)
+  let inlineCreate = $state<{ kind: 'note' | 'folder'; parent: string } | null>(null)
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let inputPromptResolve: ((value: string | null) => void) | undefined
   let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templates.picker))
@@ -1652,6 +1653,7 @@
       latestRevision = -1
       directories = {}
       expandedFolders = []
+      inlineCreate = null
       wsSettings.reset()
       templates.reset()
       sortMode = 'alphabetic'
@@ -1916,28 +1918,51 @@
     inputPrompt = null
     resolve?.(value)
   }
+  async function ensureFolderExpanded(id: string, targetFolder: string) {
+    const api = window.pywebview?.api
+    if (!api || !targetFolder) return
+    const parts = targetFolder.replace(/\\/g, '/').split('/').filter(Boolean)
+    let prefix = ''
+    for (const part of parts) {
+      prefix = prefix ? `${prefix}/${part}` : part
+      if (!expandedFolders.includes(prefix)) {
+        expandedFolders = [...expandedFolders, prefix]
+        try {
+          applySnapshot(await api.set_directory_visible(id, prefix, true))
+        } catch (error) {
+          console.error(error)
+        }
+      }
+    }
+  }
   async function createEntry(kind: 'note' | 'folder', targetFolder = wsSettings.creationFolder) {
     const api = window.pywebview?.api
     const id = workspaceId
     if (!api || !id || creating) return
-    const name = await askInputPrompt({
-      title: kind === 'note' ? 'New note' : 'New folder',
-      placeholder: kind === 'note' ? 'e.g. Meeting notes' : 'e.g. projects',
-      hint: targetFolder ? `Location: ${targetFolder}/` : 'Location: workspace root',
-      confirmLabel: 'Create',
-      selectMode: 'end',
-    })
-    if (name === null) return
+    const normalized = targetFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    filePanelOpen = true
+    clearWorkspaceMessage()
+    if (normalized) {
+      await ensureFolderExpanded(id, normalized)
+    }
+    if (id !== workspaceId) return
+    inlineCreate = { kind, parent: normalized }
+  }
+  function cancelInlineCreate() {
+    inlineCreate = null
+  }
+  async function submitInlineCreate(kind: 'note' | 'folder', targetFolder: string, name: string) {
+    const api = window.pywebview?.api
+    const id = workspaceId
+    if (!api || !id || creating) return
     creating = true
     clearWorkspaceMessage()
     try {
       if (kind === 'note') await api.create_note(id, targetFolder, name)
       else await api.create_directory(id, targetFolder, name)
       if (id === workspaceId) {
-        if (targetFolder && !expandedFolders.includes(targetFolder)) {
-          expandedFolders = [...expandedFolders, targetFolder]
-          applySnapshot(await api.set_directory_visible(id, targetFolder, true))
-        }
+        inlineCreate = null
+        if (targetFolder) await ensureFolderExpanded(id, targetFolder)
         await syncTree()
       }
     } catch (error) {
@@ -2471,6 +2496,7 @@
       {watcherError}
       {creating}
       {moving}
+      {inlineCreate}
       {fileIconFor}
       normalizePathKey={notePathKey}
       onResize={(width) => resizePanel('left', width)}
@@ -2479,6 +2505,8 @@
       onChangeSort={changeSortMode}
       onRefresh={refreshTree}
       onCreateEntry={(kind) => createEntry(kind)}
+      onSubmitInlineCreate={submitInlineCreate}
+      onCancelInlineCreate={cancelInlineCreate}
       onDeleteEntry={(path, isDirectory) => deleteEntry(path, isDirectory)}
       onDropMove={dropMoveEntry}
       onContextMenu={handleTreeContextMenu}

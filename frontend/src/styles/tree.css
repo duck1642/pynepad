@@ -111,6 +111,39 @@
 .tree-status { display: flex; height: 28px; align-items: center; gap: 6px; color: var(--ink-muted); font-size: 0.9231rem; }
 .tree-status span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.tree-create-row {
+  gap: 6px;
+  padding-right: 4px;
+}
+.tree-create-icon {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+.tree-inline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 23px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg-paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  outline: none;
+}
+.tree-inline-input::placeholder {
+  color: var(--ink-faint);
+}
+.tree-inline-input:disabled {
+  opacity: 0.6;
+}
+
 @media (max-width: 720px) {
   .file-tree { grid-column: 2; grid-row: 1; min-height: 0; padding: 8px 8px 5px; }
   .sidebar-footer::before { right: -8px; left: -8px; }

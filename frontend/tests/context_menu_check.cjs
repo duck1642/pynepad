@@ -174,15 +174,15 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
       await menu.locator('[role="menuitem"]').allInnerTexts(),
       ['New note', 'New folder', 'Reveal in Explorer', 'Rename', 'Move', 'Delete'],
     );
-    const submitInputPrompt = async (value) => {
-      const dialog = page.locator('.input-prompt-dialog[role="dialog"]');
-      await dialog.waitFor();
-      await dialog.locator('.input-prompt-field').fill(value);
-      await dialog.locator('.input-prompt-field').press('Enter');
-      await dialog.waitFor({ state: 'detached' });
+    const submitInlineCreate = async (value) => {
+      const input = page.locator('.tree-inline-input');
+      await input.waitFor();
+      await input.fill(value);
+      await input.press('Enter');
+      await input.waitFor({ state: 'detached' });
     };
     await menu.getByRole('menuitem', { name: 'New note', exact: true }).click();
-    await submitInputPrompt('Inside');
+    await submitInlineCreate('Inside');
     await page.waitForFunction(() => window.createdNotes.some((n) => n.dir === 'docs' && n.full === 'docs/Inside.md'));
     await page.getByRole('button', { name: 'Inside.md', exact: true }).waitFor();
 
@@ -198,7 +198,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
       ['New note', 'New folder', 'Refresh'],
     );
     await menu.getByRole('menuitem', { name: 'New folder', exact: true }).click();
-    await submitInputPrompt('RootFolder');
+    await submitInlineCreate('RootFolder');
     await page.waitForFunction(() => window.createdDirs.some((d) => d.dir === '' && d.full === 'RootFolder'));
     await page.locator('.tree-viewport').click({ button: 'right', position: { x: 40, y: 420 } });
     await menu.getByRole('menuitem', { name: 'Refresh', exact: true }).click();

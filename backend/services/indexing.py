@@ -1217,6 +1217,15 @@ class WorkspaceIndex:
                 if not stat.S_ISREG(info.st_mode):
                     self._delete_note(connection, path_key)
                     return
+            if existing_notes is not None:
+                existing_tuple = existing_notes.get(path_key)
+                if (
+                    existing_tuple is not None
+                    and existing_tuple[0] == relative
+                    and existing_tuple[2] == info.st_size
+                    and existing_tuple[3] == info.st_mtime_ns
+                ):
+                    return
             raw = path.read_bytes()
         except (OSError, ValueError) as error:
             if not isinstance(error, (FileNotFoundError, NotADirectoryError)):

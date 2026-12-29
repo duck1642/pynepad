@@ -87,6 +87,50 @@ class WorkspaceIndexTests(unittest.TestCase):
         self.assertTrue(self.index.wait_until_ready())
         self.assertEqual(len(self.index.backlinks("target.md")), 2)
 
+    def test_warm_reconcile_skips_unchanged_reads_and_rebuild_rehashes(self) -> None:
+        note = self.root / "note.md"
+        original = b"# Note\n[Old](old.md)\n"
+        note.write_bytes(original)
+        self._start()
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["old.md"])
+
+        orig_read = Path.read_bytes
+        reads: list[str] = []
+
+        def spy_read(path: Path) -> bytes:
+            if path == note:
+                reads.append(path.name)
+            return orig_read(path)
+
+        with patch.object(Path, "read_bytes", spy_read):
+            self.index.reconcile(rebuild=False)
+            self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual(reads, [])
+
+        # Same byte length and preserved mtime_ns: warm reconcile skips, rebuild detects.
+        st = note.stat()
+        replaced = b"# Note\n[New](new.md)\n"
+        self.assertEqual(len(replaced), len(original))
+        note.write_bytes(replaced)
+        os.utime(note, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        self.index.reconcile(rebuild=False)
+        self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["old.md"])
+
+        self.index.reconcile(rebuild=True)
+        self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["new.md"])
+
+        # Same byte length with bumped mtime_ns: warm reconcile reindexes.
+        replaced2 = b"# Note\n[Two](two.md)\n"
+        self.assertEqual(len(replaced2), len(replaced))
+        note.write_bytes(replaced2)
+        os.utime(note, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        self.index.reconcile(rebuild=False)
+        self.assertTrue(self.index.wait_until_ready())
+        self.assertEqual([item["target"] for item in self.index.outgoing("note.md")], ["two.md"])
+
     def test_extracts_note_links_with_ranges_and_resolves_once(self) -> None:
         (self.root / "Team Plan.md").write_text("Target", encoding="utf-8")
         (self.root / "legacy&amp;name.md").write_text("Target", encoding="utf-8")

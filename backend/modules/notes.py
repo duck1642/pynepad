@@ -248,6 +248,44 @@ def resolve_note_link(root: Path, note: str, href: str) -> tuple[str, str]:
     return relative.as_posix(), unquote(parts.fragment)
 
 
+def _is_link_or_junction_path(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    is_junction = getattr(path, "is_junction", lambda: False)()
+    return stat.S_ISLNK(mode) or bool(is_junction)
+
+
+def _safe_cleanup_temp(
+    temporary: str | None,
+    temp_identity: tuple[int, int] | None,
+    *,
+    make_writable: bool = False,
+) -> None:
+    if temporary is None:
+        return
+    temp_path = Path(temporary)
+    try:
+        info = os.lstat(temporary)
+    except OSError:
+        return
+    is_junction = getattr(temp_path, "is_junction", lambda: False)()
+    if stat.S_ISLNK(info.st_mode) or bool(is_junction):
+        return
+    if temp_identity is not None and (info.st_dev, info.st_ino) != temp_identity:
+        return
+    if make_writable:
+        try:
+            os.chmod(temporary, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+
+
 def workspace_file_path(root: Path, relative: str) -> Path:
     """Resolve a workspace-relative file path inside the active workspace."""
     if not isinstance(relative, str) or not relative:
@@ -260,6 +298,11 @@ def workspace_file_path(root: Path, relative: str) -> Path:
     if any(ntpath.isreserved(part) for part in path.parts):
         raise ValueError("Reserved file name is not allowed")
     resolved_root = root.resolve()
+    cursor = resolved_root
+    for part in path.parts:
+        cursor = cursor / part
+        if _is_link_or_junction_path(cursor):
+            raise ValueError("File path cannot follow a link or junction")
     resolved = (resolved_root / path).resolve()
     if resolved == resolved_root:
         raise ValueError("File path cannot refer to the workspace root")
@@ -296,6 +339,7 @@ def create_workspace_file_copy(
         raise FileExistsError(f"A file or folder already exists at {target_relative}")
 
     temporary: str | None = None
+    temp_identity: tuple[int, int] | None = None
     try:
         for _attempt in range(10):
             candidate = target.parent / f".pynepad-history-copy-{secrets.token_hex(8)}.tmp"
@@ -310,6 +354,8 @@ def create_workspace_file_copy(
             raise FileExistsError("Could not allocate a temporary copy file")
 
         with os.fdopen(descriptor, "wb") as staged:
+            staged_stat = os.fstat(staged.fileno())
+            temp_identity = (staged_stat.st_dev, staged_stat.st_ino)
             staged.write(data)
             staged.flush()
             os.fsync(staged.fileno())
@@ -365,11 +411,7 @@ def create_workspace_file_copy(
             "size_bytes": len(data),
         }
     finally:
-        if temporary is not None:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+        _safe_cleanup_temp(temporary, temp_identity, make_writable=False)
 
 
 def note_path(root: Path, relative: str) -> Path:
@@ -425,6 +467,7 @@ def _save_workspace_bytes(
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
     temporary: str | None = None
+    temp_identity: tuple[int, int] | None = None
     try:
         # On Windows, replacing a file with FILE_ATTRIBUTE_READONLY fails with
         # WinError 5. Detect that early after checking for external conflicts so
@@ -448,6 +491,8 @@ def _save_workspace_bytes(
                 dir=path.parent, prefix=".pynepad-", delete=False
             ) as file:
                 temporary = file.name
+                temp_stat = os.fstat(file.fileno())
+                temp_identity = (temp_stat.st_dev, temp_stat.st_ino)
                 file.write(data)
                 file.flush()
                 os.fsync(file.fileno())
@@ -538,16 +583,9 @@ def _save_workspace_bytes(
             except OSError:
                 pass
     finally:
-        if temporary is not None:
-            # Make read-only temporary files writable before unlinking on Windows.
-            try:
-                os.chmod(temporary, stat.S_IWRITE | stat.S_IREAD)
-            except OSError:
-                pass
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+        # Make read-only temporary files writable before unlinking on Windows,
+        # but only if the path still refers to the file we created.
+        _safe_cleanup_temp(temporary, temp_identity, make_writable=True)
     return hashlib.sha256(data).hexdigest()
 
 

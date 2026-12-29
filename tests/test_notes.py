@@ -526,6 +526,51 @@ class NoteTests(unittest.TestCase):
         with self.assertRaises(NoteConflictError):
             save_note(self.root, "readonly.md", "changed", "0" * 64, history=history)
 
+    def test_workspace_file_path_rejects_mocked_junction_component(self) -> None:
+        nested = self.root / "linked"
+        nested.mkdir()
+        target = nested / "note.md"
+        target.write_text("ok", encoding="utf-8")
+        real_is_junction = Path.is_junction
+        resolved_nested = nested.resolve()
+
+        def fake_is_junction(path: Path) -> bool:
+            if path.resolve(strict=False) == resolved_nested:
+                return True
+            return real_is_junction(path)
+
+        with patch.object(Path, "is_junction", fake_is_junction):
+            with self.assertRaisesRegex(ValueError, "link or junction"):
+                workspace_file_path(self.root, "linked/note.md")
+
+    def test_failed_save_cleanup_ignores_swapped_temporary_file(self) -> None:
+        target = self.root / "note.md"
+        target.write_bytes(b"original")
+        version = read_note(self.root, "note.md")["version"]
+        victim = self.root / "victim.md"
+        victim.write_bytes(b"preserve me")
+        swapped_holder: dict[str, Path] = {}
+
+        real_replace = os.replace
+
+        def swap_and_fail(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+            if Path(dst) == target:
+                temp_path = Path(src)
+                backup = self.root / "orig-temp.bin"
+                real_replace(temp_path, backup)
+                real_replace(victim, temp_path)
+                swapped_holder["path"] = temp_path
+                raise OSError("injected replace failure after swap")
+            real_replace(src, dst)
+
+        with patch("backend.modules.notes.os.replace", side_effect=swap_and_fail):
+            with self.assertRaises(OSError):
+                save_note(self.root, "note.md", "updated", version)
+
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertTrue(swapped_holder["path"].exists())
+        self.assertEqual(swapped_holder["path"].read_bytes(), b"preserve me")
+
     def test_save_conflict_streams_large_disk_file_without_overwriting(self) -> None:
         target = self.root / "grown.txt"
         target.write_bytes(b"small")

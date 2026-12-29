@@ -178,28 +178,30 @@ export function inspectLiveFrontmatter(doc: Text): LiveFrontmatterInfo {
   const scalars: LiveFrontmatterScalar[] = []
   const multilineScalarLines = new Set<number>()
 
-  const visitNode = (node: unknown) => {
+  const visitNode = (node: unknown, parentKey = '') => {
     if (isMap(node)) {
       for (const pair of node.items) {
         if (!isPair(pair)) continue
-        const keyNode = pair.key as { range?: [number, number, number] | null } | null
+        const keyNode = pair.key as { range?: [number, number, number] | null; value?: unknown } | null
+        let keyName = ''
         if (keyNode?.range) {
           const [ka, kb] = keyNode.range
           if (kb > ka) {
             marks.push({ from: bounds.openEnd + ka, to: bounds.openEnd + kb, cls: 'cm-lp-fm-key' })
           }
+          keyName = typeof keyNode.value === 'string' ? keyNode.value.trim().toLowerCase() : ''
           const colon = findColonOnSameLine(src, kb)
           if (colon >= 0) {
             marks.push({ from: bounds.openEnd + colon, to: bounds.openEnd + colon + 1, cls: 'cm-lp-fm-punct' })
           }
         }
-        visitNode(pair.value)
+        visitNode(pair.value, keyName)
       }
       return
     }
     if (isSeq(node)) {
       for (const item of node.items) {
-        visitNode(item)
+        visitNode(item, parentKey)
       }
       return
     }
@@ -215,6 +217,16 @@ export function inspectLiveFrontmatter(doc: Text): LiveFrontmatterInfo {
         return
       }
       if (!raw) return
+
+      if (typeof node.value === 'boolean') {
+        marks.push({ from, to, cls: 'cm-lp-fm-bool' })
+      } else if (typeof node.value === 'number') {
+        marks.push({ from, to, cls: 'cm-lp-fm-number' })
+      } else if (node.value === null) {
+        marks.push({ from, to, cls: 'cm-lp-fm-punct' })
+      } else if ((parentKey === 'tags' || parentKey === 'tag') && typeof node.value === 'string') {
+        marks.push({ from, to, cls: 'cm-lp-fm-tag' })
+      }
 
       const quoted = (
         (node.type === 'QUOTE_DOUBLE' && raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)

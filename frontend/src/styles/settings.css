@@ -587,48 +587,53 @@
 }
 .shortcuts-table-wrap {
   width: 100%;
+  padding: 6px 18px 4px;
   overflow-x: auto;
 }
 .shortcuts-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-sheet);
 }
+.shortcuts-table thead tr:first-child th:first-child { border-top-left-radius: 7px; }
+.shortcuts-table thead tr:first-child th:last-child { border-top-right-radius: 7px; }
+.shortcuts-table tbody tr:last-child td:first-child { border-bottom-left-radius: 7px; }
+.shortcuts-table tbody tr:last-child td:last-child { border-bottom-right-radius: 7px; }
 .shortcuts-table thead th {
-  padding: 9px 14px;
+  padding: 9px 12px;
+  border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  color: var(--ink-muted);
-  font-size: 0.8462rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--ink);
+  font-size: 0.9231rem;
+  font-weight: 650;
   text-align: left;
-  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  background: color-mix(in srgb, var(--ink) 7%, var(--bg-paper));
 }
-.shortcuts-table thead th:first-child { padding-left: 18px; }
-.shortcuts-table thead th:last-child { padding-right: 18px; }
 .shortcuts-table tbody td {
-  padding: 10px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  padding: 9px 12px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   vertical-align: middle;
+  text-align: left;
 }
-.shortcuts-table tbody td:first-child { padding-left: 18px; position: relative; }
-.shortcuts-table tbody td:last-child { padding-right: 18px; }
+.shortcuts-table tr > :last-child {
+  border-right: 0;
+}
+.shortcuts-table tbody tr:last-child td {
+  border-bottom: 0;
+}
 .shortcuts-row {
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .shortcuts-row:hover {
   background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
 }
-.shortcuts-row.is-modified td:first-child::before {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  content: '';
+.shortcuts-row.is-modified td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .shortcuts-col-action {
   width: auto;
@@ -643,16 +648,19 @@
 }
 .shortcuts-col-binding {
   width: 158px;
-  text-align: right;
+  text-align: left;
   white-space: nowrap;
 }
 .shortcuts-table thead th.shortcuts-col-binding {
-  text-align: right;
+  text-align: left;
 }
 .shortcuts-col-reset {
-  width: 68px;
+  width: 72px;
   text-align: right;
   white-space: nowrap;
+}
+.shortcuts-table thead th.shortcuts-col-reset {
+  text-align: right;
 }
 .shortcuts-table .sr-only {
   position: absolute;

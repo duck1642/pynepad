@@ -32,6 +32,7 @@ _INTERNAL_MODULES = {
     "backend.modules.notes",
     "backend.app.local_history",
     "backend.app.workspace",
+    "backend.services.workspace_ignore",
 }
 
 

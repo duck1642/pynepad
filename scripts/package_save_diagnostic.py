@@ -1,7 +1,8 @@
-"""Build a separate opt-in Windows save-diagnostic ZIP under tmp/dec29-save-diagnostic."""
+"""Build a separate opt-in Windows save-diagnostic ZIP under tmp/."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -14,11 +15,11 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "tmp" / "dec29-save-diagnostic-v2"
+DEFAULT_OUTPUT = ROOT / "tmp" / "dec29-save-diagnostic-v3"
 APP_NAME = "Pynepad-Save-Diagnostic"
 APP_VERSION = "0.1.0"
 RG_VERSION = "16.0.0"
-BUILD_LABEL = "local-save-diagnostic-2026-12-29-v2"
+DEFAULT_BUILD_LABEL = "local-save-diagnostic-2026-12-29-v3"
 PACKAGED_RUST_EXTENSION_SHA256 = (
     "5a57ad841b58da5b90b1da17e6c9cd87e3fad3f73892e56efe081dd27ebcf231"
 )
@@ -49,15 +50,17 @@ This diagnostic build does not change Windows trust settings. If Windows or the
 WebView runtime blocks startup, stop and report the exact displayed error; do not
 disable Windows security settings.
 
-Build identification is printed below. The base git revision identifies the
-checkout before this uncommitted diagnostic patch; the source fingerprint
-identifies the exact diagnostic source used for this ZIP.
+Build identification is printed below. The git revision identifies the checkout
+used to build this ZIP; the source fingerprint identifies the exact tracked
+diagnostic source files used for this ZIP.
 """
 
 SOURCE_FILES = (
     "backend/app/bridge.py",
+    "backend/app/local_history.py",
     "backend/app/save_diagnostics.py",
     "backend/modules/notes.py",
+    "backend/services/workspace_ignore.py",
     "frontend/src/app/bridgeTypes.ts",
     "frontend/src/app/fileSession.svelte.ts",
     "frontend/src/editor/NoteEditor.svelte",
@@ -131,23 +134,42 @@ def source_fingerprint() -> str:
     return digest.hexdigest()
 
 
-def write_readme(path: Path, revision: str, fingerprint: str) -> None:
+def write_readme(path: Path, revision: str, build_label: str, fingerprint: str) -> None:
     build_info = (
-        f"\nBase git revision: {revision}\n"
-        f"Build label: {BUILD_LABEL}\n"
+        f"\nGit revision: {revision}\n"
+        f"Build label: {build_label}\n"
         f"Source fingerprint (SHA-256): {fingerprint}\n"
     )
     path.write_text(README + build_info, encoding="utf-8", newline="\n")
 
 
 def main() -> None:
-    if OUTPUT.exists():
+    parser = argparse.ArgumentParser(
+        description="Build an isolated opt-in Windows save-diagnostic ZIP."
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="Output directory (must not already exist).",
+    )
+    parser.add_argument(
+        "--build-label",
+        default=DEFAULT_BUILD_LABEL,
+        help="Build label recorded in save-diagnostic-build.json and README.",
+    )
+    cli_args = parser.parse_args()
+    output = cli_args.output.resolve()
+    build_label = cli_args.build_label.strip()
+    if not build_label:
+        raise ValueError("Build label must be non-empty.")
+    if output.exists():
         raise FileExistsError(
-            f"Refusing to reuse existing diagnostic output: {OUTPUT}"
+            f"Refusing to reuse existing diagnostic output: {output}"
         )
     rg, extension, license_root, revision = verify_inputs()
     fingerprint = source_fingerprint()
-    staging = OUTPUT / "staging"
+    staging = output / "staging"
     frontend_dist = staging / "frontend"
     frontend_dist.mkdir(parents=True)
     node = shutil.which("node.exe") or shutil.which("node")
@@ -168,15 +190,15 @@ def main() -> None:
             {
                 "app_version": APP_VERSION,
                 "revision": revision,
-                "build_label": BUILD_LABEL,
+                "build_label": build_label,
                 "source_fingerprint": fingerprint,
             }
         ),
         encoding="utf-8",
     )
-    dist = OUTPUT / "dist"
-    build = OUTPUT / "build"
-    spec_dir = OUTPUT / "spec"
+    dist = output / "dist"
+    build = output / "build"
+    spec_dir = output / "spec"
     for directory in (dist, build, spec_dir):
         directory.mkdir(parents=True)
 
@@ -235,16 +257,16 @@ def main() -> None:
     if (app_dir / f"{APP_NAME}.exe.config").exists():
         raise RuntimeError("Unexpected runtime config found in diagnostic package.")
 
-    launch = OUTPUT / "run-save-diagnostics.bat"
+    launch = output / "run-save-diagnostics.bat"
     launch.write_text(
         "@echo off\r\n"
         "setlocal\r\n"
         f'start "" "%~dp0{APP_NAME}\\{APP_NAME}.exe" --save-diagnostics\r\n',
         encoding="ascii",
     )
-    readme = OUTPUT / "README-save-diagnostics.txt"
-    write_readme(readme, revision, fingerprint)
-    zip_path = OUTPUT / "Pynepad-Save-Diagnostic-Windows-x64.zip"
+    readme = output / "README-save-diagnostics.txt"
+    write_readme(readme, revision, build_label, fingerprint)
+    zip_path = output / "Pynepad-Save-Diagnostic-Windows-x64.zip"
     with ZipFile(zip_path, "w", ZIP_DEFLATED, compresslevel=6) as archive:
         archive.write(readme, readme.name)
         archive.write(launch, launch.name)
@@ -257,11 +279,11 @@ def main() -> None:
             raise RuntimeError(f"ZIP integrity check failed at {bad_member}.")
 
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-    (OUTPUT / f"{zip_path.name}.sha256").write_text(
+    (output / f"{zip_path.name}.sha256").write_text(
         f"{digest}  {zip_path.name}\n", encoding="ascii"
     )
     print(f"revision={revision}")
-    print(f"build_label={BUILD_LABEL}")
+    print(f"build_label={build_label}")
     print(f"source_fingerprint={fingerprint}")
     print(f"ripgrep={RG_VERSION}")
     print(f"rust_extension_sha256={hashlib.sha256(extension.read_bytes()).hexdigest()}")

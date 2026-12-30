@@ -81,6 +81,7 @@
     onNavigateForward,
     onRename,
     onOpenFile,
+    onFindMissingFile,
     onStatusChange,
     onDocumentInfo,
     onOutlineChange,
@@ -112,6 +113,7 @@
     onNavigateForward?: () => void
     onRename?: () => void
     onOpenFile: (path: string, fragment?: string, options?: { newTab?: boolean }) => void | Promise<void>
+    onFindMissingFile?: (query: string) => void
     onStatusChange: (key: string, status: EditorStatus) => void
     onDocumentInfo: (key: string, info: DocumentInfo) => void
     onOutlineChange?: (key: string, headings: FlatOutlineHeading[]) => void
@@ -536,18 +538,27 @@
     onOpenFile: (path: string) => onOpenFile(path),
   }
 
+  let missingLinkTarget = $state<{ path: string; fragment: string; canCreate: boolean; parentExists: boolean } | null>(null)
+  let creatingMissingFile = $state(false)
+
   async function openNoteOrExternalLink(href: string, newTab: boolean, baseNotePath: string | null = session.path) {
     if (!baseNotePath) return
     const api = window.pywebview?.api
     if (!api) return
     session.error = ''
+    missingLinkTarget = null
     try {
       if (/^https?:\/\//i.test(href)) await api.open_external_link(href)
       else {
         const target = await api.resolve_note_link(workspaceId, baseNotePath, href)
         if (session.isDisposed) return
         if (target.is_file === false) {
-          session.error = `Linked target is missing or is not a file: ${target.path}. Check the link target.`
+          missingLinkTarget = {
+            path: target.path,
+            fragment: target.fragment,
+            canCreate: Boolean(target.can_create),
+            parentExists: Boolean(target.parent_exists),
+          }
           return
         }
         if (!target.path.toLowerCase().endsWith('.md') && target.fragment) {
@@ -558,6 +569,36 @@
         else if (target.fragment) await navigateToFragment(target.fragment)
       }
     } catch (reason) { session.error = 'Could not open the link.'; console.error(reason) }
+  }
+
+  function findMissingFile() {
+    if (!missingLinkTarget) return
+    const leaf = missingLinkTarget.path.split('/').pop() ?? missingLinkTarget.path
+    const dot = leaf.lastIndexOf('.')
+    const query = dot > 0 ? leaf.slice(0, dot) : leaf
+    onFindMissingFile?.(query)
+  }
+
+  async function createMissingFile() {
+    const target = missingLinkTarget
+    const api = window.pywebview?.api
+    if (!target || !target.canCreate || creatingMissingFile || !api?.create_text_file) return
+    creatingMissingFile = true
+    session.error = ''
+    try {
+      const created = await api.create_text_file(workspaceId, target.path)
+      if (session.isDisposed) return
+      missingLinkTarget = null
+      await onOpenFile(created, target.fragment || undefined, { newTab: true })
+    } catch (reason) {
+      if (!session.isDisposed) {
+        const msg = reason instanceof Error ? reason.message : 'Could not create the file.'
+        session.error = msg
+        console.error(reason)
+      }
+    } finally {
+      creatingMissingFile = false
+    }
   }
 
   async function handleReadClick(event: MouseEvent) {
@@ -881,10 +922,20 @@
   {#if readSearchOpen && mode === 'read' && readSurfaceEl}
     <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
   {/if}
-  {#if session.message || session.error || session.historyFailure || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
+  {#if session.message || session.error || session.historyFailure || missingLinkTarget || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}
       {#if session.historyFailure && !session.conflict}<HistoryErrorNotice {session} {freezeEditors} />{/if}
+      {#if missingLinkTarget}
+        <div role="alert" class="note-conflict note-missing-link">
+          <span>Linked target is missing or is not a file: {missingLinkTarget.path}. Check the link target.</span>
+          <button type="button" disabled={freezeEditors || creatingMissingFile} onclick={findMissingFile}>Find file</button>
+          {#if missingLinkTarget.canCreate}
+            <button type="button" disabled={freezeEditors || creatingMissingFile} onclick={() => void createMissingFile()}>Create file</button>
+          {/if}
+          <button type="button" disabled={creatingMissingFile} onclick={() => { missingLinkTarget = null }}>Dismiss</button>
+        </div>
+      {/if}
       {#if session.error}<p role="alert" class="note-error">{session.error}</p>{/if}
       {#if session.draftError}<p role="alert" class="note-error">{session.draftError}</p>{/if}
       {#if session.otherDrafts.length}

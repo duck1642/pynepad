@@ -78,6 +78,7 @@ from backend.modules.notes import (
     workspace_file_path,
 )
 from backend.services.attachments import (
+    TEXT_ATTACHMENT_EXTENSIONS,
     save_image_attachment,
     save_workspace_attachment,
     validate_attachment_folder,
@@ -1217,6 +1218,23 @@ class Bridge:
             self._update_catalog_path(path, is_directory=True)
             return path
 
+    def create_text_file(self, workspace_id: str, relative_path: str) -> str:
+        """Create one missing recognized Markdown/text/code file without overwriting."""
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            target = workspace_file_path(tree.root, relative_path)
+            canonical = target.relative_to(tree.root.resolve(strict=True)).as_posix()
+            if target.suffix.lower() not in TEXT_ATTACHMENT_EXTENSIONS:
+                raise ValueError(
+                    "Automatic creation is only available for Markdown and recognized text or code files"
+                )
+            parent = Path(canonical).parent.as_posix()
+            parent_key = "" if parent in ("", ".") else parent
+            created = tree.create_entry(parent_key, target.name, False)
+            self._update_catalog_path(created)
+            self._recheck_index(created)
+            return created
+
     def plan_link_targets(
         self,
         workspace_id: str,
@@ -1316,11 +1334,34 @@ class Bridge:
             root = self._require_tree(workspace_id).root
             path, fragment = resolve_note_link(root, note, href)
             target = root / path
+            is_file = False
+            is_dir = False
             try:
-                is_file = stat.S_ISREG(target.stat().st_mode)
+                mode = target.stat().st_mode
+                is_file = stat.S_ISREG(mode)
+                is_dir = stat.S_ISDIR(mode)
             except (FileNotFoundError, NotADirectoryError):
-                is_file = False
-            return {"path": path, "fragment": fragment, "is_file": is_file}
+                pass
+            parent_exists = False
+            if not is_file and not is_dir:
+                try:
+                    checked = workspace_file_path(root, path)
+                    parent_exists = checked.parent.is_dir()
+                except (ValueError, OSError):
+                    parent_exists = False
+            can_create = (
+                not is_file
+                and not is_dir
+                and parent_exists
+                and target.suffix.lower() in TEXT_ATTACHMENT_EXTENSIONS
+            )
+            return {
+                "path": path,
+                "fragment": fragment,
+                "is_file": is_file,
+                "parent_exists": parent_exists,
+                "can_create": can_create,
+            }
 
     def _workspace_file(
         self, workspace_id: str, path: str, *, allow_directory: bool = False

@@ -200,7 +200,7 @@
 
   export async function openAndFocus(
     initialMode?: 'name' | 'file' | 'content' | 'metadata' | 'command' | 'heading' | 'line',
-    options?: { replace?: boolean },
+    options?: { replace?: boolean; query?: string },
   ) {
     if (moving) return
     if (document.activeElement instanceof HTMLElement && !rootEl?.contains(document.activeElement)) {
@@ -238,7 +238,9 @@
       return
     }
     if (initialMode === 'name' || initialMode === 'file') {
-      if (parsed.mode !== 'file') {
+      if (options?.query !== undefined) {
+        treeQuery = options.query
+      } else if (parsed.mode !== 'file') {
         treeQuery = ''
       }
       replace.open = false

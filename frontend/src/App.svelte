@@ -1702,7 +1702,7 @@
       menu.open = false
     }
   }
-  function handleOpenSearch(mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean }) {
+  function handleOpenSearch(mode?: 'name' | 'content' | 'metadata', options?: { replace?: boolean; query?: string }) {
     if (tabsLocked || moving || modalOpen) return
     closeOpenPopups()
     void commandSearch?.openAndFocus(mode, options)
@@ -2768,6 +2768,7 @@
                   onNavigateForward={navigateForward}
                   onRename={() => void renameEntry(tab.path, false)}
                   onOpenFile={openFile}
+                  onFindMissingFile={(query) => handleOpenSearch('name', { query })}
                   takeInitialSnapshot={() => takeInitialSnapshot(tab.key)}
                   onStatusChange={updateTabStatus}
                   onDocumentInfo={updateDocumentInfo}

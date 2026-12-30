@@ -633,3 +633,49 @@ class NoteTests(unittest.TestCase):
         self.assertNotEqual(workspace, second)
         with self.assertRaises(ValueError):
             bridge.read_text_file(workspace, "new.txt" if os.name == "nt" else "old.txt")
+
+    def test_resolve_note_link_can_create_and_create_text_file(self) -> None:
+        source = self.root / "source.md"
+        source.write_text("# Source\n", encoding="utf-8")
+        (self.root / "folder").mkdir()
+        app_data_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(app_data_directory.cleanup)
+        app_data = Path(app_data_directory.name)
+        bridge = Bridge(index_directory=app_data / "indexes", recovery_directory=app_data)
+        self.addCleanup(bridge._close)
+        workspace = bridge.open_workspace(str(self.root))["workspace_id"]
+
+        # Allowed editable targets when parent exists.
+        for href in ("missing.md", "missing.txt", "helper.py", "app.js", "style.css"):
+            info = bridge.resolve_note_link(workspace, "source.md", href)
+            self.assertFalse(info["is_file"])
+            self.assertTrue(info["parent_exists"])
+            self.assertTrue(info["can_create"], f"Expected can_create=True for {href}")
+
+        # Blocked binary / unknown / missing-parent / existing-dir targets.
+        for href in ("img.png", "doc.pdf", "clip.mp3", "vid.mp4", "arch.zip", "blob.unknownext", "noext", "no-parent/new.md", "folder"):
+            info = bridge.resolve_note_link(workspace, "source.md", href)
+            self.assertFalse(info["is_file"])
+            self.assertFalse(info["can_create"], f"Expected can_create=False for {href}")
+
+        # Exclusive creation succeeds for recognized text/code and Markdown.
+        self.assertEqual(bridge.create_text_file(workspace, "helper.py"), "helper.py")
+        self.assertEqual(bridge.create_text_file(workspace, "new.md"), "new.md")
+        self.assertEqual((self.root / "helper.py").read_text(encoding="utf-8"), "")
+        self.assertEqual((self.root / "new.md").read_text(encoding="utf-8"), "")
+
+        # Never overwrite an existing file.
+        (self.root / "helper.py").write_text("print('keep')\n", encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            bridge.create_text_file(workspace, "helper.py")
+        self.assertEqual((self.root / "helper.py").read_text(encoding="utf-8"), "print('keep')\n")
+
+        # Reject non-allowlisted extensions, missing parents, and traversal.
+        with self.assertRaises(ValueError):
+            bridge.create_text_file(workspace, "img.png")
+        with self.assertRaises(ValueError):
+            bridge.create_text_file(workspace, "blob.unknownext")
+        with self.assertRaises(ValueError):
+            bridge.create_text_file(workspace, "../outside.md")
+        with self.assertRaises(FileNotFoundError):
+            bridge.create_text_file(workspace, "no-parent/new.md")

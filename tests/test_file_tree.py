@@ -698,6 +698,28 @@ class FileTreeTests(unittest.TestCase):
         self.assertEqual(self.tree.snapshot()["watcher_error"], "events lost")
         wait_until(lambda: not directory(self.tree, "")["stale"])
 
+    def test_deleted_workspace_root_reports_clear_error(self) -> None:
+        import shutil
+        with tempfile.TemporaryDirectory() as parent:
+            disposable_root = Path(parent) / "vault"
+            disposable_root.mkdir()
+            (disposable_root / "a.md").write_text("hello", encoding="utf-8")
+            tree = FileTree(disposable_root, notify=lambda: None)
+            try:
+                tree.set_visible("", True)
+                wait_until(lambda: directory(tree, "")["items"] is not None)
+                shutil.rmtree(disposable_root)
+                wait_until(
+                    lambda: tree.snapshot()["watcher_error"] is not None,
+                    timeout=5.0,
+                )
+                error = tree.snapshot()["watcher_error"] or ""
+                self.assertIn("Workspace folder is missing or was deleted", error)
+                tree.refresh("")
+                wait_until(lambda: directory(tree, "")["error"] is not None)
+            finally:
+                tree.close()
+
     def test_missing_directory_reports_error_and_retries(self) -> None:
         self.tree.set_visible("missing", True)
         wait_until(lambda: directory(self.tree, "missing")["error"] is not None)

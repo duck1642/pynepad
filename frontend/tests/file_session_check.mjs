@@ -56,18 +56,24 @@ try {
     let disk = { path: 'failed.md', content: 'original', version: '1', has_bom: false }
     let revision = 0
     const drafts = new Map()
+    let pendingDraftWrite = Promise.resolve()
+    const queueDraftWrite = () => {
+      const next = pendingDraftWrite.then(() => writeFile(draftPath, JSON.stringify([...drafts.values()])))
+      pendingDraftWrite = next.catch(() => {})
+      return next
+    }
     const failed = new FileSession({
       initialPath: disk.path, initialSnapshot: { ...disk }, draftId: 'workspace',
       getDraft: async () => [],
       saveDraft: async (_id, _path, text, version) => {
         const rev = String(++revision)
         drafts.set(rev, { text, version })
-        await writeFile(draftPath, JSON.stringify([...drafts.values()]))
+        await queueDraftWrite()
         return rev
       },
       discardDraft: async (_id, _path, rev) => {
         drafts.delete(rev)
-        await writeFile(draftPath, JSON.stringify([...drafts.values()]))
+        await queueDraftWrite()
       },
       read: async () => ({ ok: true, file: { ...disk } }),
       save: async () => { throw new Error('injected save failure') },
@@ -90,7 +96,8 @@ try {
       assert.equal(disk.content, conflict ? 'external change' : 'original')
     } finally {
       failed.dispose()
-      await rm(dir, { recursive: true, force: true })
+      await pendingDraftWrite
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
     }
   }
   // A delayed recovery read must not discard a draft based on an obsolete opening snapshot.

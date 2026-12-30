@@ -34,6 +34,12 @@ const rendered = interpolateTemplate(
   { title: 'Daily note', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm', now },
 )
 assert.equal(rendered, '# Daily note\n2026-06-16 20:31\n20260616203141 20:31\n{{unknown}}')
+assert.equal(
+  interpolateTemplate('# {{title}}', {
+    title: '20261230-155230', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm', now,
+  }),
+  '# 20261230-155230',
+)
 
 let state = EditorState.create({ doc: 'before after', selection: { anchor: 7 }, extensions: [history()] })
 const insertion = createTemplateInsertion(state, 'template\ncontent')

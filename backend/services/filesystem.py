@@ -759,7 +759,13 @@ class FileTree:
                         )
                         and self._watcher_error is None
                     ):
-                        self._watcher_error = "File watcher stopped unexpectedly"
+                        if not self.root.is_dir():
+                            self._watcher_error = (
+                                "Workspace folder is missing or was deleted; "
+                                "reopen or refresh the workspace"
+                            )
+                        else:
+                            self._watcher_error = "File watcher stopped unexpectedly"
                         for d in self._directories.values():
                             d.stale = True
                             d.version += 1

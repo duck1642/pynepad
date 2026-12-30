@@ -402,7 +402,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
       return { fontWeight: style.fontWeight, fontSize: parseFloat(style.fontSize), color: style.color, expectedColor };
     });
     assert.equal(uniKeyStyle.fontWeight, '400', `Expected normal font weight (400) inside Live YAML, got ${uniKeyStyle.fontWeight}`);
-    assert.equal(uniKeyStyle.fontSize, 12, 'Live YAML should render at 12px monospace');
+    assert.equal(uniKeyStyle.fontSize, 14, 'Live YAML should render at editor mono size (14px default)');
     assert.equal(uniKeyStyle.color, uniKeyStyle.expectedColor, `Expected key inner color to match var(--ink-muted), got ${uniKeyStyle.color}`);
 
     const uniLinkColor = await uniPanel.locator('.cm-lp-fm-link', { hasText: 'Kümeler' }).first().evaluate((el) => {
@@ -424,7 +424,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
         : '.cm-yaml-line, .cm-yaml-line span');
       await yaml.first().waitFor();
       const sizes = await yaml.evaluateAll(nodes => [...new Set(nodes.map(n => getComputedStyle(n).fontSize))]);
-      assert.deepEqual(sizes, [mode === 'Source' ? '14px' : mode === 'Live' ? '12px' : '16px'], mode);
+      assert.deepEqual(sizes, [mode === 'Source' ? '14px' : mode === 'Live' ? '14px' : '16px'], mode);
     }
 
     // 12. Invalid YAML note shows Invalid YAML banner in Live & Read, excluded from Contents
@@ -496,36 +496,36 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     assert.equal(commentCheck.indentText.color, commentCheck.faintColor, 'Indented comment text must use --ink-faint');
     assert.equal(commentCheck.scalarHash.fontStyle, 'normal', 'Block scalar # must NOT be italic comment');
     assert.equal(commentCheck.scalarText.fontStyle, 'normal', 'Block scalar text must NOT be italic comment');
-    assert.equal(commentCheck.titleFontSize, '12px', 'Valid Live YAML must render at 12px monospace');
+    assert.equal(commentCheck.titleFontSize, '14px', 'Valid Live YAML must follow editor mono size (14px default)');
 
-    // Break YAML temporarily, verify Live font size stays 12px, then undo
+    // Break YAML temporarily, verify Live font size stays at editor mono size, then undo
     await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
     await page.keyboard.press('End');
     await page.keyboard.type(': broken: value');
     await page.waitForTimeout(100);
     const invalidCheck = await inspectCommentStyles();
     assert.equal(invalidCheck.bannerCount, 1, 'Expected Invalid YAML banner while broken');
-    assert.equal(invalidCheck.titleFontSize, '12px', 'Invalid Live YAML must stay at 12px monospace');
+    assert.equal(invalidCheck.titleFontSize, '14px', 'Invalid Live YAML must stay at editor mono size');
     await page.keyboard.press('Control+z');
     await page.waitForTimeout(100);
     const undoCheck = await inspectCommentStyles();
     assert.equal(undoCheck.bannerCount, 0, 'Expected Invalid YAML banner cleared after undo');
-    assert.equal(undoCheck.titleFontSize, '12px', 'Valid Live YAML after undo must stay at 12px monospace');
+    assert.equal(undoCheck.titleFontSize, '14px', 'Valid Live YAML after undo must stay at editor mono size');
 
-    // Verify custom body/mono sizes (body=18px, mono=13px) keep Live YAML consistently at 12px
+    // Verify custom body/mono sizes (body=18px, mono=13px) follow --font-size-mono in Live YAML
     await page.evaluate(() => {
       document.documentElement.style.setProperty('--font-size-body', '18px');
       document.documentElement.style.setProperty('--font-size-mono', '13px');
     });
     const customValid = await inspectCommentStyles();
-    assert.equal(customValid.titleFontSize, '12px', 'Valid Live YAML must remain 12px monospace');
+    assert.equal(customValid.titleFontSize, '13px', 'Valid Live YAML must follow --font-size-mono (13px)');
     await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
     await page.keyboard.press('End');
     await page.keyboard.type(': broken: value');
     await page.waitForTimeout(100);
     const customInvalid = await inspectCommentStyles();
     assert.equal(customInvalid.bannerCount, 1);
-    assert.equal(customInvalid.titleFontSize, '12px', 'Invalid Live YAML must remain 12px monospace');
+    assert.equal(customInvalid.titleFontSize, '13px', 'Invalid Live YAML must follow --font-size-mono (13px)');
     await page.keyboard.press('Control+z');
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);

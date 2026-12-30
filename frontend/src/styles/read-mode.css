@@ -58,7 +58,8 @@
 .note-read ol ul,
 .note-read ol ol {
   border-left: 1px solid var(--guide);
-  padding-left: 1.25em;
+  padding-left: 1.85em;
+  margin-left: 0.12em;
 }
 .note-read code { padding: 0.08em 0.34em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, var(--warn)); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); }
 .note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); line-height: 1.62; }
@@ -291,7 +292,7 @@
   border: 1px solid var(--border);
   border-radius: 7px;
   background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
-  font-family: var(--md-frontmatter-font, var(--font-ui));
+  font-family: var(--md-frontmatter-font, var(--font-mono));
   cursor: default;
 }
 .read-fm-label {

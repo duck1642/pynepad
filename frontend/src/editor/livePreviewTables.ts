@@ -143,6 +143,17 @@ export class TableBlockWidget extends WidgetType {
       return block
     }
 
+    const fit = document.createElement('div')
+    fit.className = 'cm-lp-table-fit'
+    // Clicking the empty gutter beside the table must not let the browser focus cm-content at a block boundary.
+    block.addEventListener('mousedown', (event) => {
+      if (event.target !== block) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && fit.contains(active)) active.blur()
+      event.preventDefault()
+      event.stopPropagation()
+    })
+
     const widgetState: TableWidgetState = {
       from: this.from,
       to: this.to,
@@ -510,7 +521,8 @@ export class TableBlockWidget extends WidgetType {
     })
     addRowZone.appendChild(addRowBtn)
 
-    block.append(rowWrap, addRowZone)
+    fit.append(rowWrap, addRowZone)
+    block.appendChild(fit)
     return block
   }
 

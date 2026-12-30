@@ -65,6 +65,54 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await panel.locator('.cm-line').last().click();
     await page.waitForTimeout(120);
 
+    // Clicking the empty gutter to the right of a short table must not jump the caret below the table.
+    await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      tile?.view.dispatch({ selection: { anchor: 0 } });
+      root.querySelector('.cm-lp-table-block').scrollIntoView({ block: 'center' });
+    });
+    await page.waitForTimeout(80);
+    const liveRightClick = await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      const fit = root.querySelector('.cm-lp-table-fit');
+      const cr = content.getBoundingClientRect();
+      const fr = fit.getBoundingClientRect();
+      return { x: Math.min(cr.right - 20, fr.right + 120), y: fr.top + 20 };
+    });
+    await page.mouse.click(liveRightClick.x, liveRightClick.y);
+    await page.waitForTimeout(80);
+    const liveAfterRightClick = await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      return {
+        head: view.state.selection.main.head,
+        lineNumber: view.state.doc.lineAt(view.state.selection.main.head).number,
+      };
+    });
+    assert.equal(liveAfterRightClick.head, 0, 'Clicking right of the table must not jump the caret below the table');
+    assert.equal(liveAfterRightClick.lineNumber, 1);
+
+    // Clicking directly below the table still places the caret after the table.
+    const liveBelowClick = await panel.evaluate((root) => {
+      const block = root.querySelector('.cm-lp-table-block');
+      const br = block.getBoundingClientRect();
+      return { x: br.left + 20, y: br.bottom + 14 };
+    });
+    await page.mouse.click(liveBelowClick.x, liveBelowClick.y);
+    await page.waitForTimeout(80);
+    const liveAfterBelowClick = await panel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      const view = tile?.view;
+      return view.state.doc.lineAt(view.state.selection.main.head).number;
+    });
+    assert.ok(liveAfterBelowClick > 1, 'Clicking below the table must still place the caret below the table');
+
     // Hover add-col zone to add columns until wide, then hover add-row zone
     const addColZone = panel.locator('.cm-lp-table-add-col-zone');
     for (let i = 0; i < 6; i++) {
@@ -249,6 +297,31 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await delPanel.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction(() => window.disk('table_delete.md')?.includes('| CaretC2 |'));
 
+
+    // On a table-only document, clicking the empty gutter to the right must not produce a giant block-height caret.
+    await page.waitForTimeout(80);
+    await delPanel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      tile?.view.dispatch({ selection: { anchor: 0 } });
+      content.blur();
+    });
+    const delRightClick = await delPanel.evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      const fit = root.querySelector('.cm-lp-table-fit');
+      const cr = content.getBoundingClientRect();
+      const fr = fit.getBoundingClientRect();
+      return { x: Math.min(cr.right - 20, fr.right + 120), y: fr.top + 30 };
+    });
+    await page.mouse.click(delRightClick.x, delRightClick.y);
+    await page.waitForTimeout(80);
+    const delCursorHeight = await delPanel.evaluate((root) => {
+      const cursor = root.querySelector('.cm-cursor-primary');
+      if (!cursor) return 0;
+      return cursor.getBoundingClientRect().height;
+    });
+    assert.ok(delCursorHeight <= 40, `Expected no giant block-height caret when clicking right of table, got ${delCursorHeight}px`);
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Live Preview tables Playwright checks passed');

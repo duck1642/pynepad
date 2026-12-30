@@ -3,6 +3,10 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
 
 async function loadAndWaitWidget(page, content) {
   await page.evaluate((text) => window.external(text), content);
+  await page.waitForTimeout(150);
+  // Move cursor to document start (prose line outside any code fence) so the fence renders as an inactive widget.
+  await page.locator('.cm-content').first().focus();
+  await page.keyboard.press('Control+Home');
   await page.locator('.cm-lp-codeblock-frame pre').first().waitFor({ state: 'visible' });
   await page.waitForTimeout(150);
 }

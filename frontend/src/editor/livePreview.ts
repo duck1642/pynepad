@@ -1,12 +1,13 @@
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import {
   EditorSelection,
+  EditorState,
   StateEffect,
   StateField,
+  Transaction,
   type Extension,
   type Range,
   type Text,
-  type Transaction,
 } from '@codemirror/state'
 import {
   Decoration,
@@ -41,6 +42,7 @@ import {
   MarkdownNoteEmbedWidget,
   TextEmbedWidget,
   TaskCheckboxWidget,
+  enterEmptyFenceEffect,
   toggleCodeWrapEffect,
 } from './livePreviewWidgets'
 import {
@@ -109,6 +111,95 @@ const wrappedCodeBlocksField = StateField.define<Set<number>>({
   },
 })
 
+type EmptyFenceInsertTarget = { openLineTo: number; closeLineFrom: number }
+
+const emptyFenceInsertField = StateField.define<EmptyFenceInsertTarget | null>({
+  create: () => null,
+  update(target, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(enterEmptyFenceEffect)) return effect.value
+    }
+    if (!target) return null
+    if (tr.docChanged) return null
+    if (tr.selection) {
+      const sel = tr.state.selection.main
+      if (!sel.empty || sel.anchor !== target.closeLineFrom) return null
+    }
+    return target
+  },
+})
+
+const emptyFenceTransactionFilter = EditorState.transactionFilter.of((tr) => {
+  const target = tr.startState.field(emptyFenceInsertField, false)
+  if (!target || !tr.docChanged) return tr
+  if (!tr.isUserEvent('input') || tr.isUserEvent('input.type.compose')) return tr
+  const sel = tr.startState.selection.main
+  if (!sel.empty || sel.anchor !== target.closeLineFrom) return tr
+  let count = 0
+  let fromA = -1
+  let toA = -1
+  let inserted = ''
+  tr.changes.iterChanges((changeFrom, changeTo, _fromB, _toB, text) => {
+    count++
+    fromA = changeFrom
+    toA = changeTo
+    inserted = text.toString()
+  })
+  if (count !== 1 || fromA !== target.closeLineFrom || toA !== target.closeLineFrom || !inserted) return tr
+  if (inserted === '\n') {
+    return {
+      changes: { from: target.closeLineFrom, to: target.closeLineFrom, insert: '\n' },
+      selection: EditorSelection.cursor(target.closeLineFrom),
+      effects: enterEmptyFenceEffect.of(null),
+      userEvent: tr.annotation(Transaction.userEvent),
+      scrollIntoView: true,
+    }
+  }
+  if (inserted.includes('\n')) return tr
+  return {
+    changes: { from: target.closeLineFrom, to: target.closeLineFrom, insert: `${inserted}\n` },
+    selection: EditorSelection.cursor(target.closeLineFrom + inserted.length),
+    effects: enterEmptyFenceEffect.of(null),
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: true,
+  }
+})
+
+function getFencedCodeInfo(
+  state: EditorView['state'],
+  node: SyntaxNode,
+  from: number,
+  to: number,
+) {
+  const openLine = state.doc.lineAt(from)
+  const closeLine = state.doc.lineAt(to)
+  const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
+  const hasClosingFence = closeMark !== undefined
+  const infoNode = node.getChild('CodeInfo')
+  const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
+  const bodyStart = openLine.to < to ? openLine.to + 1 : openLine.to
+  const bodyEnd = hasClosingFence ? (closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart) : to
+  const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
+  const hasBody = hasClosingFence
+    ? closeLine.number > openLine.number + 1
+    : openLine.to < to
+  const bodyLineFrom = hasBody ? openLine.number + 1 : openLine.number
+  const bodyLineCount = hasBody
+    ? Math.max(1, (hasClosingFence ? closeLine.number - 1 : closeLine.number) - bodyLineFrom + 1)
+    : 0
+  return {
+    openLine,
+    closeLine,
+    hasClosingFence,
+    lang,
+    bodyStart,
+    bodyEnd,
+    codeBody,
+    bodyLineFrom,
+    bodyLineCount,
+  }
+}
+
 const previewFrozenField = StateField.define<boolean>({
   create: () => false,
   update(frozen, tr) {
@@ -145,7 +236,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-text-embed, .cm-lp-note-embed, .cm-lp-link:not(.cm-lp-link-editing)')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-codeblock-frame, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-text-embed, .cm-lp-note-embed, .cm-lp-link:not(.cm-lp-link-editing)')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -432,10 +523,8 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
         }
 
         if (name === 'FencedCode') {
-          const openLine = state.doc.lineAt(from)
-          const closeLine = state.doc.lineAt(to)
-          const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
-          const hasClosingFence = closeMark !== undefined
+          const fence = getFencedCodeInfo(state, node, from, to)
+          const { openLine, closeLine, hasClosingFence } = fence
           const wrapped = state.field(wrappedCodeBlocksField, false)?.has(from) ?? false
           const firstVisible = Math.max(openLine.number, visibleFirstLine)
           const lastVisible = Math.min(closeLine.number, visibleLastLine)
@@ -456,14 +545,9 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           }
 
           if (!active) {
-            const infoNode = node.getChild('CodeInfo')
-            const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
-            const bodyStart = openLine.to < to ? openLine.to + 1 : openLine.to
-            const bodyEnd = hasClosingFence ? (closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart) : to
-            const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
             if (openLine.number >= visibleFirstLine && openLine.number <= visibleLastLine) {
               ranges.push(
-                Decoration.replace({ widget: new CodeHeaderWidget(lang, codeBody, from, wrapped) }).range(openLine.from, openLine.to),
+                Decoration.replace({ widget: new CodeHeaderWidget(fence.lang, fence.codeBody, from, wrapped) }).range(openLine.from, openLine.to),
               )
             }
             if (hasClosingFence && closeLine.number >= visibleFirstLine && closeLine.number <= visibleLastLine) {
@@ -780,28 +864,19 @@ function buildCodeBlocks(
       if (node.parent && node.parent.name !== 'Document') return false
       if (wrapped?.has(from)) return false
       if (isCursorInRange(state, from, to)) return false
-      const openLine = state.doc.lineAt(from)
-      const closeLine = state.doc.lineAt(to)
-      const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
-      const hasClosingFence = closeMark !== undefined
-      const infoNode = node.getChild('CodeInfo')
-      const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
-      const bodyStart = openLine.to < to ? openLine.to + 1 : openLine.to
-      const bodyEnd = hasClosingFence ? (closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart) : to
-      const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
-      const bodyLineFrom = openLine.to < to ? openLine.number + 1 : openLine.number
-      const bodyEndLine = hasClosingFence ? Math.max(bodyLineFrom, closeLine.number - 1) : closeLine.number
-      const bodyLineCount = Math.max(1, bodyEndLine - bodyLineFrom + 1)
+      const fence = getFencedCodeInfo(state, node, from, to)
       ranges.push(
         Decoration.replace({
           block: true,
           widget: new CodeBlockWidget(
-            lang,
-            codeBody,
+            fence.lang,
+            fence.codeBody,
             from,
-            bodyLineFrom,
-            bodyLineCount,
-            hasClosingFence,
+            fence.bodyStart,
+            fence.bodyEnd,
+            fence.bodyLineFrom,
+            fence.bodyLineCount,
+            fence.hasClosingFence,
             options.onHighlightCode,
           ),
         }).range(from, to),
@@ -952,6 +1027,8 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   return [
     previewFrozenField,
     wrappedCodeBlocksField,
+    emptyFenceInsertField,
+    emptyFenceTransactionFilter,
     freezeMousePlugin,
     treeProgressPlugin,
     liveFrontmatterField,

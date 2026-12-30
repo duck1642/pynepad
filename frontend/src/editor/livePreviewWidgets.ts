@@ -8,6 +8,7 @@ import type { TextEmbedViewData } from './textEmbedView'
 import { createTextEmbedView } from './textEmbedView'
 
 export const toggleCodeWrapEffect = StateEffect.define<number>()
+export const enterEmptyFenceEffect = StateEffect.define<{ openLineTo: number; closeLineFrom: number } | null>()
 
 export function makeIconSvg(name: keyof typeof icons, size = 13): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -159,11 +160,36 @@ export class CodeHeaderWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+function caretPointInCode(codeEl: HTMLElement, clientX: number, clientY: number): { node: Node; offset: number } | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+  }
+  let node: Node | null = null
+  let offset = 0
+  if (typeof doc.caretPositionFromPoint === 'function') {
+    const pos = doc.caretPositionFromPoint(clientX, clientY)
+    if (pos) {
+      node = pos.offsetNode
+      offset = pos.offset
+    }
+  } else if (typeof document.caretRangeFromPoint === 'function') {
+    const range = document.caretRangeFromPoint(clientX, clientY)
+    if (range) {
+      node = range.startContainer
+      offset = range.startOffset
+    }
+  }
+  if (!node || !codeEl.contains(node)) return null
+  return { node, offset }
+}
+
 export class CodeBlockWidget extends WidgetType {
   constructor(
     readonly lang: string,
     readonly code: string,
     readonly blockFrom: number,
+    readonly bodyStart: number,
+    readonly bodyEnd: number,
     readonly bodyLineFrom: number,
     readonly bodyLineCount: number,
     readonly hasClosingFence: boolean,
@@ -177,6 +203,8 @@ export class CodeBlockWidget extends WidgetType {
       other.lang === this.lang
       && other.code === this.code
       && other.blockFrom === this.blockFrom
+      && other.bodyStart === this.bodyStart
+      && other.bodyEnd === this.bodyEnd
       && other.bodyLineFrom === this.bodyLineFrom
       && other.bodyLineCount === this.bodyLineCount
       && other.hasClosingFence === this.hasClosingFence
@@ -261,19 +289,59 @@ export class CodeBlockWidget extends WidgetType {
         if (moved > 4) return
         const sel = window.getSelection()
         if (sel && sel.toString().length > 0) return
-        const rect = codeEl.getBoundingClientRect()
-        const computed = getComputedStyle(pre)
-        const lineHeight = parseFloat(computed.lineHeight) || 22
-        const relY = Math.max(0, upEvent.clientY - rect.top)
-        const lineOffset = Math.min(
-          Math.max(0, this.bodyLineCount - 1),
-          Math.floor(relY / lineHeight),
-        )
-        const targetLineNumber = Math.min(
-          view.state.doc.lines,
-          Math.max(1, this.bodyLineFrom + lineOffset),
-        )
-        const pos = view.state.doc.line(targetLineNumber).from
+        upEvent.preventDefault()
+        sel?.removeAllRanges()
+
+        if (this.bodyLineCount === 0) {
+          const openLine = view.state.doc.lineAt(this.blockFrom)
+          if (this.hasClosingFence && openLine.number < view.state.doc.lines) {
+            const closeLineFrom = view.state.doc.line(openLine.number + 1).from
+            view.dispatch({
+              selection: { anchor: closeLineFrom },
+              effects: enterEmptyFenceEffect.of({ openLineTo: openLine.to, closeLineFrom }),
+              scrollIntoView: false,
+            })
+          } else {
+            view.dispatch({ selection: { anchor: openLine.to }, scrollIntoView: false })
+          }
+          view.focus()
+          return
+        }
+
+        const clampedStart = Math.max(0, Math.min(view.state.doc.length, this.bodyStart))
+        const clampedEnd = Math.max(clampedStart, Math.min(view.state.doc.length, this.bodyEnd))
+        let pos: number | null = null
+        const point = caretPointInCode(codeEl, upEvent.clientX, upEvent.clientY)
+        if (point) {
+          try {
+            const prefix = document.createRange()
+            prefix.setStart(codeEl, 0)
+            prefix.setEnd(point.node, point.offset)
+            const rawLen = prefix.toString().length
+            if (rawLen >= 0 && rawLen <= this.code.length) {
+              pos = Math.min(clampedEnd, Math.max(clampedStart, clampedStart + rawLen))
+            }
+          } catch {
+            pos = null
+          }
+        }
+        if (pos === null) {
+          const rect = codeEl.getBoundingClientRect()
+          const computed = getComputedStyle(pre)
+          const lineHeight = parseFloat(computed.lineHeight) || 22
+          const relY = Math.max(0, upEvent.clientY - rect.top)
+          const lineOffset = Math.min(
+            Math.max(0, this.bodyLineCount - 1),
+            Math.floor(relY / lineHeight),
+          )
+          const targetLineNumber = Math.min(
+            view.state.doc.lines,
+            Math.max(1, this.bodyLineFrom + lineOffset),
+          )
+          const line = view.state.doc.line(targetLineNumber)
+          const rawPos = upEvent.clientX > rect.right ? line.to : line.from
+          pos = Math.min(clampedEnd, Math.max(clampedStart, rawPos))
+        }
         view.dispatch({ selection: { anchor: pos }, scrollIntoView: false })
         view.focus()
       }

@@ -130,7 +130,43 @@
     closeAllMenus()
   }
 
+  function handleMenuBarKeydown(event: KeyboardEvent) {
+    if (compact || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    if (!menuContainer) return
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (!target || !menuContainer.contains(target)) return
+    const topMenus = Array.from(
+      menuContainer.querySelectorAll<HTMLDetailsElement>(':scope > details.app-menu, :scope > details.view-menu'),
+    )
+    if (topMenus.length < 2) return
+    const activeMenu = target.closest('details.app-menu, details.view-menu') as HTMLDetailsElement | null
+    if (!activeMenu) return
+    const currentIndex = topMenus.indexOf(activeMenu)
+    if (currentIndex === -1) return
+    const wasOpen = activeMenu.open
+    const delta = event.key === 'ArrowRight' ? 1 : -1
+    const nextMenu = topMenus[(currentIndex + delta + topMenus.length) % topMenus.length]
+    event.preventDefault()
+    event.stopPropagation()
+    if (wasOpen) {
+      activeMenu.open = false
+      nextMenu.open = true
+      requestAnimationFrame(() => {
+        const firstEnabled = Array.from(
+          nextMenu.querySelectorAll<HTMLButtonElement>('.popup-menu button:not(:disabled)'),
+        ).find((el) => el.getClientRects().length > 0)
+        firstEnabled?.focus()
+      })
+    } else {
+      nextMenu.querySelector<HTMLElement>(':scope > summary')?.focus()
+    }
+  }
+
   function handleWindowKeydown(event: KeyboardEvent) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      handleMenuBarKeydown(event)
+      return
+    }
     if (event.key !== 'Escape') return
     if (fileMenuOpen || editMenuOpen || viewMenuOpen || navigateMenuOpen || helpMenuOpen) {
       closeAllMenus()

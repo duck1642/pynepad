@@ -104,6 +104,28 @@ fs.mkdirSync(outDir, { recursive: true });
     await page.locator('.top-bar .app-menu-content[aria-label="Edit menu"]').waitFor({ state: 'visible' });
     assert.equal(await fileMenu.isVisible(), false);
 
+    // Keyboard navigation: ArrowDown enters menu, ArrowUp wraps, ArrowRight switches to View, Escape restores summary focus.
+    const editSummary = page.locator('.top-bar summary.menu-item', { hasText: 'Edit' });
+    await editSummary.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes('Find in file'));
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes('Search in files'));
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes('Insert current time'));
+    await page.keyboard.press('Home');
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes('Find in file'));
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes('Insert current time'));
+    await page.keyboard.press('ArrowRight');
+    const viewMenu = page.locator('.top-bar .view-menu-content[aria-label="View options"]');
+    await viewMenu.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.activeElement?.closest('.view-menu-content') !== null);
+    await page.keyboard.press('ArrowLeft');
+    await page.locator('.top-bar .app-menu-content[aria-label="Edit menu"]').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Edit');
+
     await page.locator('.top-bar summary.menu-item', { hasText: 'Navigate' }).click();
     await page.locator('.top-bar .app-menu-content[aria-label="Navigate menu"]').waitFor({ state: 'visible' });
     await page.locator('.top-bar summary.menu-item', { hasText: 'Help' }).click();

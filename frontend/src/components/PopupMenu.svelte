@@ -31,24 +31,84 @@
       surface.style.overflowY = 'auto'
       surface.style.overscrollBehavior = 'contain'
     }
+    function focusableItems(): HTMLElement[] {
+      const candidates = Array.from(
+        surface.querySelectorAll<HTMLElement>('button:not(:disabled), summary'),
+      )
+      return candidates.filter((element) => {
+        if (element.getAttribute('aria-disabled') === 'true') return false
+        if (element.tagName === 'SUMMARY') {
+          const parentDetails = element.parentElement
+          if (!parentDetails || parentDetails.closest('.popup-menu') !== surface) return false
+        } else if (element.closest('.popup-menu') !== surface) {
+          return false
+        }
+        return element.getClientRects().length > 0
+      })
+    }
+
+    function handleKeydown(event: KeyboardEvent) {
+      if (!details) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      if (target && target.matches('input, textarea, select, [contenteditable="true"]')) return
+      const summary = details.querySelector<HTMLElement>(':scope > summary')
+
+      if (!details.open) {
+        if (target !== summary || summary?.getAttribute('aria-disabled') === 'true') return
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          event.stopPropagation()
+          details.open = true
+          requestAnimationFrame(() => {
+            if (!details?.open) return
+            const items = focusableItems()
+            const targetItem = event.key === 'ArrowUp' ? items[items.length - 1] : items[0]
+            targetItem?.focus()
+          })
+        }
+        return
+      }
+
+      if (event.key === 'Escape') {
+        details.open = false
+        summary?.focus()
+        event.stopPropagation()
+        return
+      }
+
+      if (!details.contains(target)) return
+      if (target !== summary && target?.closest('.popup-menu') !== surface) return
+
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        const items = focusableItems()
+        if (!items.length) return
+        event.preventDefault()
+        event.stopPropagation()
+        const current = target ? items.indexOf(target) : -1
+        let nextIndex = 0
+        if (event.key === 'ArrowDown') {
+          nextIndex = current < 0 ? 0 : (current + 1) % items.length
+        } else if (event.key === 'ArrowUp') {
+          nextIndex = current <= 0 ? items.length - 1 : current - 1
+        } else if (event.key === 'End') {
+          nextIndex = items.length - 1
+        }
+        items[nextIndex]?.focus()
+      }
+    }
+
     details.addEventListener('toggle', placePopup)
     window.addEventListener('resize', placePopup)
     function closeOutside(event: PointerEvent) {
       if (details?.open && !details.contains(event.target as Node)) details.open = false
     }
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || !details?.open) return
-      details.open = false
-      details.querySelector('summary')?.focus()
-      event.stopPropagation()
-    }
     document.addEventListener('pointerdown', closeOutside)
-    document.addEventListener('keydown', closeOnEscape)
+    document.addEventListener('keydown', handleKeydown)
     return () => {
       details.removeEventListener('toggle', placePopup)
       window.removeEventListener('resize', placePopup)
       document.removeEventListener('pointerdown', closeOutside)
-      document.removeEventListener('keydown', closeOnEscape)
+      document.removeEventListener('keydown', handleKeydown)
     }
   })
 </script>

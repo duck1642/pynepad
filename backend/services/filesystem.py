@@ -678,7 +678,7 @@ class FileTree:
             self._signal()
 
     def snapshot(self) -> TreeSnapshot:
-        # Snapshots contain all loaded directories, sorted on each request. This keeps the cache independent of sort order, at the cost of repeated sorting and larger bridge payloads as the tree grows.
+        # Snapshots return all loaded directories, reusing each directory's cached sorted list until items or sort mode change.
         with self._condition:
             directories: list[DirectorySnapshot] = []
             for path, directory in self._directories.items():

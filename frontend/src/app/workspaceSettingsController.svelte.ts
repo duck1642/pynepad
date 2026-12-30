@@ -95,6 +95,7 @@ export class WorkspaceSettingsController {
     this.attachmentFolderSaving = false
     this.attachmentFolderMessage = ''
     this.defaultNoteMode = 'live'
+    this.defaultNoteModeSaving = false
     this.defaultNoteModeError = ''
     this.templatesFolder = null
     this.templateDateFormat = 'YYYY-MM-DD'
@@ -240,7 +241,7 @@ export class WorkspaceSettingsController {
       if (id === this.deps.getWorkspaceId()) this.defaultNoteModeError = 'Could not save the default Markdown note mode.'
       console.error(error)
     } finally {
-      this.defaultNoteModeSaving = false
+      if (id === this.deps.getWorkspaceId()) this.defaultNoteModeSaving = false
     }
   }
 

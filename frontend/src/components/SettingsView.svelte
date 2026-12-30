@@ -742,7 +742,7 @@
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
-      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
+      { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showSelectionToolbar ? 1 : 0) + (showHighlightColors ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'graph', label: 'Graph', scope: 'application', count: showGraphFps ? 1 : 0, visible: showGraphGroup, level: 0 },
       { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'application', count: visibleShortcuts.length, visible: showShortcutsGroup, level: 0 },
       { id: 'search-prefixes', label: 'Search prefixes', scope: 'application', count: visiblePrefixModes.length, visible: showSearchPrefixesGroup, level: 0 },

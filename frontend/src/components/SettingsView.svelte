@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { HighlightColor } from '../editor/highlightSyntax'
-  import { untrack } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import SettingsList from './SettingsList.svelte'
   import type { InterfaceFont } from '../sharedTypes'
   import Icon from './Icon.svelte'
@@ -392,7 +392,15 @@
   let scope = $state<Scope>('workspace')
   let activeGroupId = $state('appearance')
   let scrollEl = $state<HTMLDivElement | null>(null)
+  let searchInputEl = $state<HTMLInputElement | null>(null)
   let query = $state('')
+
+  onMount(() => {
+    if (!active) return
+    requestAnimationFrame(() => {
+      if (active && searchInputEl?.isConnected) searchInputEl.focus()
+    })
+  })
   let templateFolderDraft = $state(untrack(() => templatesFolder ?? ''))
   let templateDateFormatDraft = $state(untrack(() => templateDateFormat))
   let templateTimeFormatDraft = $state(untrack(() => templateTimeFormat))
@@ -843,6 +851,7 @@
     <div class="settings-search-wrap">
       <span class="settings-search-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
       <input
+        bind:this={searchInputEl}
         class="settings-search"
         type="search"
         aria-label="Filter settings"

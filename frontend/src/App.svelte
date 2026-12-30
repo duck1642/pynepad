@@ -267,6 +267,7 @@
     trigger: HTMLElement | null
   } | null>(null)
   let settingsOpen = $state(false)
+  let settingsReturnFocus: HTMLElement | null = null
   let filePanelOpen = $state(true)
   let outlineOpen = $state(true)
   let tabOutlines = $state<Record<string, FlatOutlineHeading[]>>({})
@@ -1356,13 +1357,34 @@
     })
   }
 
+  function resolveSettingsInvoker(): HTMLElement | null {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return null
+    if (active.closest('.popup-menu')) {
+      const owningMenu = active.closest('.compact-menu') ?? active.closest('.settings-menu, details')
+      return owningMenu?.querySelector<HTMLElement>(':scope > summary') ?? null
+    }
+    return active
+  }
+
   function openSettingsTab() {
+    if (!settingsTabOpen) {
+      settingsReturnFocus = resolveSettingsInvoker()
+    }
     settingsOpen = false
     settingsTabOpen = true
   }
 
   function closeSettingsTab() {
+    const target = settingsReturnFocus
+    settingsReturnFocus = null
     settingsTabOpen = false
+    if (!target) return
+    requestAnimationFrame(() => {
+      if (target.isConnected && target.getClientRects().length > 0) {
+        target.focus()
+      }
+    })
   }
   async function openTreeFile(path: string) {
     if (!workspaceId) return

@@ -181,6 +181,7 @@ async function maybeScreenshot(page, filename) {
           },
           get_unresolved_links: async (_id, p = null) => {
             window.unresolvedCallCount += 1;
+            if (p == null) window.unresolvedWorkspaceCallCount = (window.unresolvedWorkspaceCallCount || 0) + 1;
             if (failUnresolved) {
               throw new Error('unresolved RPC failed');
             }
@@ -325,13 +326,13 @@ async function maybeScreenshot(page, filename) {
     await page.locator('.note-panel[data-note-path="lonely.md"]:not(.inactive)').waitFor();
     await page.locator('.status-details').getByText('Ln 5, Col 8').waitFor();
 
-    // 5. Switching tabs does NOT re-call get_unresolved_links.
-    const unresolvedCallsBefore = await page.evaluate(() => window.unresolvedCallCount);
-    assert.ok(unresolvedCallsBefore >= 1, 'Expected at least one get_unresolved_links call');
+    // 5. Switching tabs does NOT re-call workspace-wide get_unresolved_links(id, null).
+    const unresolvedCallsBefore = await page.evaluate(() => window.unresolvedWorkspaceCallCount || 0);
+    assert.ok(unresolvedCallsBefore >= 1, 'Expected at least one workspace-wide get_unresolved_links call');
     await page.getByRole('button', { name: 'source.md', exact: true }).click();
     await page.locator('.note-panel[data-note-path="source.md"]:not(.inactive)').waitFor();
     await page.waitForTimeout(100);
-    assert.equal(await page.evaluate(() => window.unresolvedCallCount), unresolvedCallsBefore);
+    assert.equal(await page.evaluate(() => window.unresolvedWorkspaceCallCount || 0), unresolvedCallsBefore);
 
     // 6. Delayed get_backlinks on tab switch does NOT blank Unresolved section or hide its count.
     await page.evaluate(() => window.setBacklinkDelay(400));
@@ -343,7 +344,7 @@ async function maybeScreenshot(page, filename) {
     assert.equal(await unresolvedSection.locator('.backlink-item', { hasText: '-> ghost.md' }).count(), 1);
     await page.waitForTimeout(450);
     await page.evaluate(() => window.setBacklinkDelay(0));
-    assert.equal(await page.evaluate(() => window.unresolvedCallCount), unresolvedCallsBefore);
+    assert.equal(await page.evaluate(() => window.unresolvedWorkspaceCallCount || 0), unresolvedCallsBefore);
 
     // 7. Outgoing link with heading fragment opens target note and navigates to heading.
     const fragmentOutgoing = outgoingSection.locator('.backlink-item', { hasText: 'target.md#section-two' });

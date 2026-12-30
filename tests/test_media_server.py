@@ -214,7 +214,13 @@ class MediaServerTests(unittest.TestCase):
         )
         self.assertEqual(
             nested_target,
-            {"path": "nested/grand.md", "fragment": "", "is_file": True},
+            {
+                "path": "nested/grand.md",
+                "fragment": "",
+                "is_file": True,
+                "parent_exists": False,
+                "can_create": False,
+            },
         )
         self_target = self.bridge.resolve_note_link(
             self.workspace_id, "nested/child.md", "child.md"
@@ -237,6 +243,8 @@ class MediaServerTests(unittest.TestCase):
                 "path": "nested/missing note.md",
                 "fragment": "section two",
                 "is_file": False,
+                "parent_exists": True,
+                "can_create": True,
             },
         )
         self.assertFalse((nested / "missing note.md").exists())

@@ -338,9 +338,8 @@ class WorkspaceOpsTests(unittest.TestCase):
         (self.root / "pic.png").write_bytes(b"png")
 
         cases = (
-            ("note.md", "note.txt", None, [], "keep its .md extension"),
-            ("file.txt", "file.md", None, [], "cannot be renamed to .md"),
             ("file.txt", "file.png", None, [], "between text and external"),
+            ("note.md", "note.pdf", None, [], "between text and external"),
             (
                 "note.md",
                 "other.md",
@@ -369,6 +368,40 @@ class WorkspaceOpsTests(unittest.TestCase):
                     recheck_index=lambda _p, _d: None,
                     note_changed=lambda _p: None,
                 )
+
+        # Editable .md <-> plain-text renames are permitted (switching editor kind).
+        moved_to_txt = commit_workspace_move(
+            self.tree,
+            self.history,
+            "note.md",
+            "note.txt",
+            None,
+            [],
+            active_note=None,
+            open_notes=set(),
+            open_notes_registered=False,
+            validate_link_plan=lambda _s, _r: None,
+            on_paths_moved=lambda _a, _o: None,
+            recheck_index=lambda _p, _d: None,
+            note_changed=lambda _p: None,
+        )
+        self.assertEqual(moved_to_txt["destination"], "note.txt")
+        moved_to_md = commit_workspace_move(
+            self.tree,
+            self.history,
+            "file.txt",
+            "file.md",
+            None,
+            [],
+            active_note=None,
+            open_notes=set(),
+            open_notes_registered=False,
+            validate_link_plan=lambda _s, _r: None,
+            on_paths_moved=lambda _a, _o: None,
+            recheck_index=lambda _p, _d: None,
+            note_changed=lambda _p: None,
+        )
+        self.assertEqual(moved_to_md["destination"], "file.md")
 
     def test_editable_regular_files_under_move_filters_external_files(self) -> None:
         folder = self.root / "bundle"

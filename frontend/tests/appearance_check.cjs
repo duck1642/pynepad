@@ -24,7 +24,7 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
       Boolean(document.querySelector('.note-outline')) === right, [files, contents])
     await page.waitForFunction(() => {
       const search = document.querySelector('.top-bar-center').getBoundingClientRect()
-      const menu = (document.querySelector('.compact-menu') ?? [...document.querySelectorAll('button.menu-item')].at(-1)).getBoundingClientRect()
+      const menu = (document.querySelector('.compact-menu') ?? [...document.querySelectorAll('summary.menu-item, button.menu-item')].at(-1)).getBoundingClientRect()
       return search.top >= menu.bottom || search.left >= menu.right
     })
   }

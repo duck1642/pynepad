@@ -59,6 +59,7 @@ export type LivePreviewOptions = {
   onMarkdownNoteEmbedMounted: (node: HTMLElement) => void | (() => void)
   getMediaUrl?: () => string
   getHighlightColors?: () => HighlightColor[]
+  isLinkUnresolved?: (href: string) => boolean
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -78,6 +79,7 @@ const setFrozenEffect = StateEffect.define<boolean>()
 const treeGrowthEffect = StateEffect.define<null>()
 export const refreshImagesEffect = StateEffect.define<null>()
 export const refreshHighlightsEffect = StateEffect.define<null>()
+export const refreshLinksEffect = StateEffect.define<null>()
 
 function getFrontmatterBlockTo(state: EditorView['state']): number {
   const info = state.field(liveFrontmatterField, false)?.info
@@ -535,9 +537,16 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
             if (href) {
               attributes.title = active ? `${href} (Ctrl+Click to open)` : href
             }
+            const isLocal = Boolean(href) && !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href)
+            const unresolved = isLocal && Boolean(options.isLinkUnresolved?.(href))
+            const classes = [
+              'cm-lp-link',
+              active ? 'cm-lp-link-editing' : '',
+              unresolved ? 'cm-lp-link-unresolved' : '',
+            ].filter(Boolean).join(' ')
             ranges.push(
               Decoration.mark({
-                class: active ? 'cm-lp-link cm-lp-link-editing' : 'cm-lp-link',
+                class: classes,
                 attributes,
               }).range(labelFrom, labelTo),
             )
@@ -745,10 +754,11 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
         const imagesRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshImagesEffect)))
         const highlightsRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshHighlightsEffect)))
+        const linksRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLinksEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
         const unfroze =
           update.startState.field(previewFrozenField, false) && !update.state.field(previewFrozenField, false)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || wrapToggled || unfroze) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || linksRefreshed || wrapToggled || unfroze) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }

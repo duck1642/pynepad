@@ -13,7 +13,7 @@
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
-  import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect } from './livePreview'
+  import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect, refreshLinksEffect } from './livePreview'
   import { parseFrontmatter } from './frontmatter'
   import { extractOutlineFromMarkdown } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
@@ -540,6 +540,58 @@
 
   let missingLinkTarget = $state<{ path: string; fragment: string; canCreate: boolean; parentExists: boolean } | null>(null)
   let creatingMissingFile = $state(false)
+  let unresolvedDestinations = new Set<string>()
+  let unresolvedRefreshToken = 0
+
+  function normalizeLinkKey(raw: string): string {
+    const base = raw.split('#', 1)[0].trim().replace(/\\/g, '/')
+    try {
+      return decodeURIComponent(base).replace(/^\.\//, '').toLowerCase()
+    } catch {
+      return base.replace(/^\.\//, '').toLowerCase()
+    }
+  }
+
+  function isHrefUnresolved(href: string): boolean {
+    if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href)) return false
+    return unresolvedDestinations.has(normalizeLinkKey(href))
+  }
+
+  function applyReadUnresolvedLinks() {
+    if (mode !== 'read' || !panel) return
+    const links = panel.querySelectorAll<HTMLAnchorElement>('.note-read a[href]')
+    for (const anchor of links) {
+      const href = anchor.getAttribute('href') ?? ''
+      anchor.classList.toggle('read-link-unresolved', isHrefUnresolved(href))
+    }
+  }
+
+  function notifyUnresolvedLinksChanged() {
+    if (view && mode === 'live') {
+      view.dispatch({ effects: refreshLinksEffect.of(null) })
+    }
+    applyReadUnresolvedLinks()
+  }
+
+  async function refreshUnresolvedLinks() {
+    const api = window.pywebview?.api
+    const path = session.path
+    if (!api?.get_unresolved_links || !workspaceId || !path) return
+    const token = ++unresolvedRefreshToken
+    try {
+      const items = await api.get_unresolved_links(workspaceId, path)
+      if (session.isDisposed || token !== unresolvedRefreshToken || session.path !== path) return
+      const next = new Set<string>()
+      for (const item of items) {
+        if (item.destination) next.add(normalizeLinkKey(item.destination))
+        if (item.target) next.add(normalizeLinkKey(item.target))
+      }
+      unresolvedDestinations = next
+      notifyUnresolvedLinksChanged()
+    } catch {
+      // Unresolved styling is best-effort; click-time resolution remains authoritative.
+    }
+  }
 
   async function openNoteOrExternalLink(href: string, newTab: boolean, baseNotePath: string | null = session.path) {
     if (!baseNotePath) return
@@ -553,6 +605,9 @@
         const target = await api.resolve_note_link(workspaceId, baseNotePath, href)
         if (session.isDisposed) return
         if (target.is_file === false) {
+          unresolvedDestinations.add(normalizeLinkKey(href))
+          if (target.path) unresolvedDestinations.add(normalizeLinkKey(target.path))
+          notifyUnresolvedLinksChanged()
           missingLinkTarget = {
             path: target.path,
             fragment: target.fragment,
@@ -588,6 +643,8 @@
     try {
       const created = await api.create_text_file(workspaceId, target.path)
       if (session.isDisposed) return
+      unresolvedDestinations.delete(normalizeLinkKey(target.path))
+      notifyUnresolvedLinksChanged()
       missingLinkTarget = null
       await onOpenFile(created, target.fragment || undefined, { newTab: true })
     } catch (reason) {
@@ -648,6 +705,7 @@
     node.addEventListener('auxclick', handleReadClick)
     node.addEventListener('mousedown', linkMousedown)
     startReadMedia(node)
+    applyReadUnresolvedLinks()
     startReadTextEmbeds(node, readEmbedDeps)
     const embedCodeObservers: IntersectionObserver[] = []
     startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
@@ -657,6 +715,7 @@
         codeObserver?.disconnect()
         while (embedCodeObservers.length) embedCodeObservers.pop()?.disconnect()
         startReadMedia(node)
+        applyReadUnresolvedLinks()
         startReadTextEmbeds(node, readEmbedDeps)
         startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
         codeObserver = observeReadCodeBlocks(node)
@@ -697,6 +756,7 @@
       }
     }
     cursor = editorCursor(view.state)
+    void refreshUnresolvedLinks()
   }
 
   function livePreviewExtensions() {
@@ -704,6 +764,7 @@
       resolveImageSrc: (src) => resolveMediaSrc(src),
       getMediaUrl: () => effectiveMediaUrl,
       getHighlightColors: () => highlightColors,
+      isLinkUnresolved: (href) => isHrefUnresolved(href),
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
       loadTextEmbed: embedLoaders.loadTextEmbedInFlight,

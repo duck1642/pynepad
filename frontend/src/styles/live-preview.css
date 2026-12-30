@@ -101,6 +101,14 @@
   color: var(--accent);
   text-decoration-color: var(--accent);
 }
+.note-content.live-preview .cm-lp-link.cm-lp-link-unresolved {
+  color: var(--ink-muted);
+  text-decoration-color: color-mix(in srgb, var(--ink-muted) 42%, transparent);
+}
+.note-content.live-preview .cm-lp-link.cm-lp-link-unresolved:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
 .note-content.live-preview .cm-lp-link.cm-lp-link-editing {
   cursor: text;
 }

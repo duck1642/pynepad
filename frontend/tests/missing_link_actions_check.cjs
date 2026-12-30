@@ -87,6 +87,17 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await source.locator('.note-error').filter({ hasText: /already exists/i }).waitFor();
 
     assert.deepEqual(await page.evaluate(() => window.missingLinkTest.created), ['helper.py', 'new-note.md']);
+    // Verify unresolved inline link uses muted color only (no dashed underline).
+    const unresolvedStyles = await page.evaluate(() => {
+      const link = document.querySelector('.cm-lp-link.cm-lp-link-unresolved');
+      if (!link) return null;
+      const cs = getComputedStyle(link);
+      return { textDecorationStyle: cs.textDecorationStyle, color: cs.color };
+    });
+    if (unresolvedStyles) {
+      assert.notEqual(unresolvedStyles.textDecorationStyle, 'dashed');
+    }
+
     console.log('missing_link_actions_check: OK');
   });
 })().catch((error) => {

@@ -197,6 +197,7 @@
             existing: new Uint8Array(0),
             paths: [],
             labels: [],
+            tags: [],
             nodeIds: new Uint32Array(0),
             adjOffsets: new Uint32Array(1),
             adjTargets: new Uint32Array(0),

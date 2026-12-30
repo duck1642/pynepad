@@ -124,9 +124,10 @@ PALETTE_PREFIX_MODES: tuple[str, ...] = (
     "heading",
     "line",
 )
+# Provisional default: content search uses '%' pending user review after testing.
 DEFAULT_PALETTE_PREFIXES: dict[str, str] = {
     "command": ">",
-    "content": "?",
+    "content": "%",
     "metadata": "@",
     "heading": "#",
     "line": ":",

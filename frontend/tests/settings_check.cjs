@@ -646,7 +646,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     const savePrefixesBtn = prefixGroup.getByRole('button', { name: 'Save prefixes', exact: true });
     const resetAllPrefixesBtn = prefixGroup.getByRole('button', { name: 'Reset all prefixes', exact: true });
     assert.equal(await commandPrefixInput.inputValue(), '>');
-    assert.equal(await contentPrefixInput.inputValue(), '?');
+    assert.equal(await contentPrefixInput.inputValue(), '%');
     assert.equal(await savePrefixesBtn.isDisabled(), true);
 
     // Reject alphanumeric, space, backslash, and duplicate characters.
@@ -666,7 +666,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
     await closeSettingsByEscape();
 
-    // Ctrl+Shift+F and Ctrl+Shift+H should open with '!', '?' should fall back to file mode.
+    // Ctrl+Shift+F and Ctrl+Shift+H should open with '!', '%' should fall back to file mode.
     await page.keyboard.press('Control+Shift+f');
     const cmdInput = page.locator('.cmd-search-input');
     await cmdInput.waitFor();
@@ -680,7 +680,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.keyboard.press('Escape');
 
     await page.keyboard.press('Control+p');
-    await cmdInput.fill('?note');
+    await cmdInput.fill('%note');
     assert.equal(await page.locator('.cmd-mode-label').textContent(), 'Files');
     await cmdInput.fill('\\!note');
     assert.equal(await page.locator('.cmd-mode-label').textContent(), 'Files (literal)');
@@ -716,7 +716,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.waitForFunction(() => window.palettePrefixSaveCalls.length === 4);
     assert.deepEqual(await page.evaluate(() => window.palettePrefixSaveCalls[3]), {});
     assert.equal(await commandPrefixInput.inputValue(), '>');
-    assert.equal(await contentPrefixInput.inputValue(), '?');
+    assert.equal(await contentPrefixInput.inputValue(), '%');
 
     // Tab size setting (default 4, change to 2) + nested list indent guide check
     const tabSizeGroup = page.getByRole('group', { name: 'Tab size' });

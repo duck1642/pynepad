@@ -209,16 +209,16 @@ async function maybeScreenshot(page, filename) {
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nUNSAVED_ONLY line');
 
-    // Open CommandSearch via Ctrl+Shift+F (Content prefix '?') from inside the editor.
+    // Open CommandSearch via Ctrl+Shift+F (Content prefix '%') from inside the editor.
     await page.keyboard.press('Control+Shift+f');
     await dropdown.waitFor();
     const contentInput = page.locator('.top-bar-center').getByLabel('Search file content');
-    assert.equal(await contentInput.inputValue(), '?');
+    assert.equal(await contentInput.inputValue(), '%');
 
-    // 3. Debounce + stale-result suppression: start ?slow_old, wait for its backend call to begin, then type ?fast_new.
-    await contentInput.fill('?slow_old');
+    // 3. Debounce + stale-result suppression: start %slow_old, wait for its backend call to begin, then type %fast_new.
+    await contentInput.fill('%slow_old');
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'slow_old'));
-    await contentInput.fill('?fast_new');
+    await contentInput.fill('%fast_new');
     await dropdown.locator('.search-content-result', { hasText: 'alpha.md' }).waitFor();
     await page.waitForTimeout(550);
     assert.equal(await dropdown.locator('.search-content-result', { hasText: 'STALE SLOW RESULT' }).count(), 0);
@@ -237,7 +237,7 @@ async function maybeScreenshot(page, filename) {
     assert.ok(afterCaretText.startsWith('target_marker'), `Expected caret before target_marker, got: ${afterCaretText}`);
 
     // 5. Only dirty tab (beta.md) is sent in snapshots, NOT clean alpha.md!
-    await contentInput.fill('?UNSAVED_ONLY');
+    await contentInput.fill('%UNSAVED_ONLY');
     await dropdown.locator('.search-content-result', { hasText: 'beta.md' }).waitFor();
     const snapshotCall = await page.evaluate(() => window.contentSearchCalls.find((c) => c.query === 'UNSAVED_ONLY'));
     assert.ok(snapshotCall);
@@ -245,7 +245,7 @@ async function maybeScreenshot(page, filename) {
     assert.equal(snapshotCall.snapshots[0].path, 'beta.md');
 
     // 6. Case sensitivity toggle updates results and passes case_mode.
-    await contentInput.fill('?camelcasevalue');
+    await contentInput.fill('%camelcasevalue');
     await dropdown.locator('.search-content-result', { hasText: 'helper.py' }).waitFor();
     await maybeScreenshot(page, 'content_search.png');
     await dropdown.getByRole('button', { name: 'Match case', exact: true }).click();
@@ -254,11 +254,11 @@ async function maybeScreenshot(page, filename) {
     assert.deepEqual(caseCalls, ['ignore_case', 'match_case']);
 
     // 7. Leading and trailing whitespace is preserved verbatim in Content mode.
-    await contentInput.fill('?  CamelCaseValue ');
+    await contentInput.fill('%  CamelCaseValue ');
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === '  CamelCaseValue '));
 
     // 8. Regex toggle and path/extension filter inputs forward parameters to backend.
-    await contentInput.fill('?foo.*bar');
+    await contentInput.fill('%foo.*bar');
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'foo.*bar' && c.regex === false));
     await dropdown.getByRole('button', { name: 'Use regular expression', exact: true }).click();
     await page.waitForFunction(() => window.contentSearchCalls.some((c) => c.query === 'foo.*bar' && c.regex === true));

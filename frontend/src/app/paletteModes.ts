@@ -9,9 +9,10 @@ export const PALETTE_PREFIX_MODES: readonly PalettePrefixMode[] = [
   'line',
 ]
 
+// Provisional default: content search uses '%' pending user review after testing.
 export const DEFAULT_PALETTE_PREFIXES: Record<PalettePrefixMode, string> = {
   command: '>',
-  content: '?',
+  content: '%',
   metadata: '@',
   heading: '#',
   line: ':',
@@ -27,7 +28,7 @@ export type PaletteModeDefinition = {
 
 export const PALETTE_MODE_DEFINITIONS: readonly PaletteModeDefinition[] = [
   { id: 'command', label: 'Commands', description: 'Run application commands', defaultPrefix: '>', example: '>toggle read' },
-  { id: 'content', label: 'Content', description: 'Search text inside workspace files', defaultPrefix: '?', example: '?TODO' },
+  { id: 'content', label: 'Content', description: 'Search text inside workspace files (headings and frontmatter included)', defaultPrefix: '%', example: '%TODO' },
   { id: 'metadata', label: 'Metadata', description: 'Filter notes by properties and tags', defaultPrefix: '@', example: '@status=pending #work' },
   { id: 'heading', label: 'Headings', description: 'Jump to a heading in the active note', defaultPrefix: '#', example: '#Architecture' },
   { id: 'line', label: 'Go to line', description: 'Jump to a line number in the active editor', defaultPrefix: ':', example: ':42' },

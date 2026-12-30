@@ -1,14 +1,25 @@
 <script module lang="ts">
   const activeRanges = new Map<object, Range[]>()
-  function publishRanges(owner: object, ranges: Range[]) {
+  const currentRanges = new Map<object, Range>()
+  function hasCssHighlights(): boolean {
+    return typeof CSS !== 'undefined' && Boolean(CSS.highlights) && typeof Highlight !== 'undefined'
+  }
+  function publishRanges(owner: object, ranges: Range[], activeRange?: Range) {
     if (ranges.length) activeRanges.set(owner, ranges)
     else activeRanges.delete(owner)
-    if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return
+    if (activeRange) currentRanges.set(owner, activeRange)
+    else currentRanges.delete(owner)
+    if (!hasCssHighlights()) return
     if (activeRanges.size) {
       const highlight = new Highlight()
-      for (const ranges of activeRanges.values()) for (const range of ranges) highlight.add(range)
+      for (const ownerRanges of activeRanges.values()) for (const range of ownerRanges) highlight.add(range)
       CSS.highlights.set('pynepad-read-search', highlight)
     } else CSS.highlights.delete('pynepad-read-search')
+    if (currentRanges.size) {
+      const activeHighlight = new Highlight()
+      for (const range of currentRanges.values()) activeHighlight.add(range)
+      CSS.highlights.set('pynepad-read-search-active', activeHighlight)
+    } else CSS.highlights.delete('pynepad-read-search-active')
   }
 </script>
 <script lang="ts">
@@ -72,18 +83,21 @@
       }
     }
     count = ranges.length
-    if (count) navigate(0)
+    if (count) navigate(0, { fromTyping: true })
   }
 
-  function navigate(index: number) {
+  function navigate(index: number, { fromTyping = false } = {}) {
     if (!ranges.length) return
     current = (index + ranges.length) % ranges.length
     const range = ranges[current]
-    publishRanges(owner, ranges)
-    // Selection supplies a visible active match in engines without CSS highlights.
-    const selection = window.getSelection()
-    selection?.removeAllRanges()
-    selection?.addRange(range)
+    publishRanges(owner, ranges, range)
+    // Only fall back to DOM selection when CSS Custom Highlights are unavailable
+    // and never steal the selection from the search input while typing.
+    if (!hasCssHighlights() && !fromTyping && document.activeElement !== input) {
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+    }
     const scroll = surface.closest<HTMLElement>('.note-scroll')
     if (scroll) {
       const bounds = scroll.getBoundingClientRect(), match = range.getBoundingClientRect()

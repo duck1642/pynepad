@@ -292,7 +292,8 @@
 .read-search button svg { display: block; }
 .read-search-previous { transform: rotate(180deg); }
 .read-search [role="status"] { flex: 0 0 auto; min-width: 42px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-::highlight(pynepad-read-search) { background-color: #d3a63e88; color: inherit; }
+::highlight(pynepad-read-search) { background-color: #d3a63e66; color: inherit; }
+::highlight(pynepad-read-search-active) { background-color: color-mix(in srgb, var(--accent, #6ea87d) 55%, #d3a63e 45%); color: inherit; }
 .note-content .cm-editor { position: relative; }
 .cm-editor > .cm-panels-top:has(.pyne-find-panel) {
   position: absolute;

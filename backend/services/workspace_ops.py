@@ -245,11 +245,8 @@ def commit_workspace_move(
     if not is_directory:
         source_kind = file_open_kind(source_path.name)
         dest_kind = file_open_kind(destination_path.name)
-        if source_kind != dest_kind:
-            if source_kind == "markdown":
-                raise ValueError("A Markdown note must keep its .md extension")
-            if dest_kind == "markdown":
-                raise ValueError("A non-Markdown file cannot be renamed to .md")
+        editable_kinds = ("markdown", "text")
+        if (source_kind in editable_kinds) != (dest_kind in editable_kinds):
             raise ValueError("Cannot change between text and external file types")
     if snapshots is None:
         if rewrites != []:

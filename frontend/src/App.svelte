@@ -2052,12 +2052,9 @@
       if (!isDirectory) {
         const sourceKind = fileOpenKind(source)
         const destKind = fileOpenKind(destination)
-        if (sourceKind !== destKind) {
-          setWorkspaceMessage(sourceKind === 'markdown'
-            ? 'A Markdown note must keep its .md extension.'
-            : (destKind === 'markdown'
-              ? 'A non-Markdown file cannot be renamed to .md.'
-              : 'Cannot change between text and external file types.'))
+        const editable = (kind: string) => kind === 'markdown' || kind === 'text'
+        if (editable(sourceKind) !== editable(destKind)) {
+          setWorkspaceMessage('Cannot change between text and external file types.')
           return
         }
       }
@@ -2125,14 +2122,36 @@
         const rewrittenByKey = moveResult.rewrittenByKey
         const updatedKeys = moveResult.updatedKeys
 
-        noteTabs = noteTabs.map((tab) => {
-          if (!isPathUnderMove(tab.path, source)) return tab
+        const closedMovedKeys = new Set<string>()
+        const kindChangedKeys = new Set<string>()
+        noteTabs = noteTabs.flatMap((tab) => {
+          if (!isPathUnderMove(tab.path, source)) return [tab]
           const nextPath = rebaseMovedPath(tab.path, source, result.destination)
+          const nextKind = fileOpenKind(nextPath)
+          if (nextKind === 'external') {
+            closedMovedKeys.add(tab.key)
+            pendingInitialSnapshots.delete(tab.key)
+            mountedTabKeys.delete(tab.key)
+            delete documentInfo[tab.key]
+            delete tabStatuses[tab.key]
+            delete tabOutlines[tab.key]
+            return []
+          }
+          if (nextKind !== tab.kind) {
+            kindChangedKeys.add(tab.key)
+            pendingInitialSnapshots.delete(tab.key)
+            if (!isTabVisible(tab.key)) mountedTabKeys.delete(tab.key)
+            if (tab.kind === 'markdown') delete tabOutlines[tab.key]
+            return [{ ...tab, path: nextPath, kind: nextKind }]
+          }
           const editor = editors[tab.key]
           if (editor) editor.relocatePath(nextPath)
           else pendingInitialSnapshots.delete(tab.key)
-          return { ...tab, path: nextPath }
+          return [{ ...tab, path: nextPath }]
         })
+        if (closedMovedKeys.size > 0) {
+          splitLayout = removeTabs(splitLayout, closedMovedKeys)
+        }
         navHistory = navHistory.map((path) => rebaseMovedPath(path, source, result.destination))
 
         const prevExpanded = new Set(expandedFolders)
@@ -2165,7 +2184,7 @@
         await tick()
         for (const tab of noteTabs) {
           const key = notePathKey(tab.path)
-          if (updatedKeys.has(key)) {
+          if (updatedKeys.has(key) && !kindChangedKeys.has(tab.key)) {
             const editor = editors[tab.key]
             if (editor) await editor.reloadAfterMove(rewrittenByKey.get(key))
             else pendingInitialSnapshots.delete(tab.key)

@@ -199,21 +199,37 @@ class MoveCommitTests(unittest.TestCase):
         self.assertFalse(destination.exists())
         self.assertEqual(link.read_bytes(), b"[link](old.md)")
 
-    def test_rename_without_link_updates_keeps_markdown_extension(self) -> None:
+    def test_rename_allows_editable_extensions_and_blocks_external(self) -> None:
         (self.root / "old.md").write_bytes(b"old")
         (self.root / "plain.txt").write_bytes(b"plain")
         link = self.root / "link.md"
         link.write_bytes(b"[link](old.md?version=1)")
-        with self.assertRaisesRegex(ValueError, r"keep its \.md extension"):
-            self.bridge.commit_move(self.workspace, "old.md", "new.txt", None, [])
-        with self.assertRaisesRegex(ValueError, r"cannot be renamed to \.md"):
-            self.bridge.commit_move(self.workspace, "plain.txt", "plain.md", None, [])
         with self.assertRaisesRegex(ValueError, r"text and external file types"):
             self.bridge.commit_move(self.workspace, "plain.txt", "plain.pdf", None, [])
-        self.assertTrue((self.root / "old.md").exists())
-        self.assertTrue((self.root / "plain.txt").exists())
+        with self.assertRaisesRegex(ValueError, r"text and external file types"):
+            self.bridge.commit_move(self.workspace, "old.md", "old.pdf", None, [])
         self.assertEqual(
-            self.bridge.commit_move(self.workspace, "old.md", "New.MD", None, []),
+            self.bridge.commit_move(self.workspace, "old.md", "new.txt", None, []),
+            {
+                "destination": "new.txt",
+                "updated": [],
+                "failures": [],
+                "history_failures": [],
+            },
+        )
+        self.assertEqual((self.root / "new.txt").read_bytes(), b"old")
+        self.assertEqual(
+            self.bridge.commit_move(self.workspace, "plain.txt", "plain.md", None, []),
+            {
+                "destination": "plain.md",
+                "updated": [],
+                "failures": [],
+                "history_failures": [],
+            },
+        )
+        self.assertEqual((self.root / "plain.md").read_bytes(), b"plain")
+        self.assertEqual(
+            self.bridge.commit_move(self.workspace, "plain.md", "New.MD", None, []),
             {
                 "destination": "New.MD",
                 "updated": [],
@@ -221,7 +237,7 @@ class MoveCommitTests(unittest.TestCase):
                 "history_failures": [],
             },
         )
-        self.assertEqual((self.root / "New.MD").read_bytes(), b"old")
+        self.assertEqual((self.root / "New.MD").read_bytes(), b"plain")
         self.assertEqual(link.read_bytes(), b"[link](old.md?version=1)")
 
     def test_move_link_rewrite_preserves_note_bom(self) -> None:

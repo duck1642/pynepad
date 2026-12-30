@@ -331,16 +331,17 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').waitFor();
     await page.locator('.status-details').getByText('Python', { exact: true }).waitFor();
 
-    // Attempt .py -> .md and .py -> .pdf are both rejected cleanly without closing tab.
-    await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();
-    await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
-    await submitInputPrompt('notes.md');
-    await page.locator('.workspace-message').filter({ hasText: 'cannot be renamed to .md' }).waitFor();
+    // Attempt .py -> .pdf is rejected cleanly without closing tab; .py -> .md switches to Markdown editor.
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();
     await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
     await submitInputPrompt('notes.pdf');
     await page.locator('.workspace-message').filter({ hasText: 'text and external file types' }).waitFor();
     assert.equal(await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').count(), 1);
+    await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-menu > summary').click();
+    await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"] .note-more-content').getByRole('button', { name: 'Rename', exact: true }).click();
+    await submitInputPrompt('notes.md');
+    await page.locator('.note-panel[data-editor-kind="markdown"][data-note-path="archive/docs/notes.md"]').waitFor();
+    assert.equal(await page.locator('.text-editor-panel[data-note-path="archive/docs/notes.py"]').count(), 0);
 
     // 6. Rename via tab context menu rejects path separators, and works for a valid filename!
     await page.locator('.document-tab-select', { hasText: 'outside.md' }).click({ button: 'right' });

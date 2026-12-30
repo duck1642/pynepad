@@ -1,5 +1,6 @@
 import type { DocumentLoadReason } from '../editor/editorCore'
 import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from '../sharedTypes'
+import { parseHistoryError, type ParsedHistoryError } from './historyError'
 
 const draftDebounceMs = 600
 const draftFlushIntervalMs = 2000
@@ -15,10 +16,12 @@ export type FileReadOutcome =
 
 export type SaveSource = 'manual' | 'autosave'
 
+export type HistoryFailureState = ParsedHistoryError & { source: SaveSource }
+
 export type FileSessionOptions = {
   initialPath: string
   read: (path: string) => Promise<FileReadOutcome>
-  save: (path: string, content: string, expectedVersion: string, hasBom: boolean, source: SaveSource) => Promise<LoadedFileSnapshot>
+  save: (path: string, content: string, expectedVersion: string, hasBom: boolean, source: SaveSource, skipHistory?: boolean) => Promise<LoadedFileSnapshot>
   getPreferences: () => EditorPreferences
   getFreezeEditors: () => boolean
   onDocumentLoaded: (content: string, reason: DocumentLoadReason) => void
@@ -39,6 +42,8 @@ export class FileSession {
   hasBom = $state(false)
   message = $state('')
   error = $state('')
+  historyFailure = $state<HistoryFailureState | null>(null)
+  autosavePausedByHistory = $state(false)
   conflict = $state(false)
   missing = $state(false)
   diskVersion = $state('')
@@ -143,6 +148,7 @@ export class FileSession {
   syncAutosave() {
     const prefs = this.options.getPreferences()
     const canAutoSave = prefs.autosave
+      && !this.autosavePausedByHistory
       && !this.draftRecoveryPending
       && this.draftRecovery.status !== 'available'
       && !this.prompt
@@ -158,6 +164,7 @@ export class FileSession {
     clearTimeout(this.saveTimer)
     const prefs = this.options.getPreferences()
     const canSave = prefs.autosave
+      && !this.autosavePausedByHistory
       && !this.draftRecoveryPending
       && this.draftRecovery.status !== 'available'
       && !this.restoredWithoutEdit
@@ -168,7 +175,7 @@ export class FileSession {
       && !this.conflict
     if (canSave) {
       this.saveTimer = setTimeout(() => {
-        if (!this.prompt && !this.options.getFreezeEditors()) void this.save(this.version, 'autosave')
+        if (!this.prompt && !this.autosavePausedByHistory && !this.options.getFreezeEditors()) void this.save(this.version, 'autosave')
       }, 1000)
     }
   }
@@ -254,7 +261,7 @@ export class FileSession {
     }
   }
 
-  async save(expected = this.version, source: SaveSource = 'manual'): Promise<boolean> {
+  async save(expected = this.version, source: SaveSource = 'manual', options?: { skipHistory?: boolean }): Promise<boolean> {
     if (this.draftRecoveryPending || this.draftRecovery.status === 'available') return false
     if (this.savePromise) return this.savePromise
     if (!this.path || (this.conflict && expected === this.version)) return false
@@ -262,13 +269,14 @@ export class FileSession {
     const currentPath = this.path
     const content = this.text
     const bom = this.hasBom
+    const skipHistory = source === 'manual' && Boolean(options?.skipHistory)
     const token = this.operation
     clearTimeout(this.saveTimer)
     this.saving = true
     this.error = ''
     this.savePromise = (async () => {
       try {
-        const result = await this.options.save(currentPath, content, expected, bom, source)
+        const result = await this.options.save(currentPath, content, expected, bom, source, skipHistory)
         if (token !== this.operation) return false
         this.version = result.version
         this.savedText = content
@@ -276,6 +284,8 @@ export class FileSession {
         this.conflict = false
         this.missing = false
         this.message = ''
+        this.historyFailure = null
+        this.autosavePausedByHistory = false
         this.restoredWithoutEdit = false
         if (this.text === this.savedText) {
           if (await this.clearDraft(currentPath)) this.draftRecovery = { status: 'none' }
@@ -295,11 +305,21 @@ export class FileSession {
           this.clearDraftTimers()
           await this.queueDraftSave(currentPath, this.text, this.version)
         }
-        if (!this.conflict) {
-          const message = reason instanceof Error ? reason.message : String(reason ?? '')
-          this.error = /is read-only\b/i.test(message)
-            ? `Could not save the ${label}: the file is read-only.`
-            : `Could not save the ${label}.`
+        if (this.conflict) {
+          this.historyFailure = null
+        } else {
+          const parsedHistory = parseHistoryError(reason)
+          if (parsedHistory) {
+            this.historyFailure = { ...parsedHistory, source }
+            this.autosavePausedByHistory = true
+            this.error = ''
+          } else {
+            this.historyFailure = null
+            const message = reason instanceof Error ? reason.message : String(reason ?? '')
+            this.error = /is read-only\b/i.test(message)
+              ? `Could not save the ${label}: the file is read-only.`
+              : `Could not save the ${label}.`
+          }
         }
         return false
       } finally {
@@ -308,6 +328,23 @@ export class FileSession {
       }
     })()
     return this.savePromise
+  }
+
+  async retryHistorySave(): Promise<boolean> {
+    if (this.saving || this.prompt || this.options.getFreezeEditors()) return false
+    return this.save(this.version, 'manual', { skipHistory: false })
+  }
+
+  async saveWithoutHistory(): Promise<boolean> {
+    if (this.historyFailure?.source !== 'manual') return false
+    if (this.conflict || this.missing || this.saving || this.prompt || this.options.getFreezeEditors()) return false
+    return this.save(this.version, 'manual', { skipHistory: true })
+  }
+
+  cancelHistoryFailure(): void {
+    this.historyFailure = null
+    // Keep autosavePausedByHistory true so repeated edits keep writing drafts
+    // without retrying or bypassing history until an explicit manual save succeeds.
   }
 
   scheduleExternalCheck() {
@@ -491,6 +528,8 @@ export class FileSession {
     this.text = this.diskText
     this.options.onDocumentLoaded(this.diskText, 'reload')
     this.conflict = false
+    this.historyFailure = null
+    this.autosavePausedByHistory = false
     this.restoredWithoutEdit = false
     this.discardedCurrentContent = true
     if (recoveryBeforeReload.status !== 'available') this.draftRecovery = { status: 'none' }

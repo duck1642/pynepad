@@ -19,6 +19,7 @@
     type DocumentLoadReason,
   } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
+  import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { readTextFileFast } from '../app/fastFileRead'
   import { noteLineEndings, noteText } from './noteLineEndings'
@@ -109,10 +110,10 @@
       if (!api?.read_text_file) throw new Error('Backend unavailable')
       return await readTextFileFast(workspaceFileReadUrl, workspaceId, targetPath, () => api.read_text_file!(workspaceId, targetPath))
     },
-    save: async (targetPath, content, expectedVersion, hasBom, source: SaveSource) => {
+    save: async (targetPath, content, expectedVersion, hasBom, source: SaveSource, skipHistory = false) => {
       const api = window.pywebview?.api
       if (!api?.save_text_file) throw new Error('Backend unavailable')
-      return await api.save_text_file(workspaceId, targetPath, content, expectedVersion, hasBom, source)
+      return await api.save_text_file(workspaceId, targetPath, content, expectedVersion, hasBom, source, skipHistory)
     },
     getPreferences: () => editorPreferences,
     getFreezeEditors: () => freezeEditors,
@@ -337,9 +338,10 @@
   <div class="text-editor-body" onmousedown={handleHostMousedown}>
     <div class="text-editor-host" hidden={!session.path} bind:this={host}></div>
   </div>
-  {#if session.message || session.error || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
+  {#if session.message || session.error || session.historyFailure || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}
+      {#if session.historyFailure && !session.conflict}<HistoryErrorNotice {session} {freezeEditors} />{/if}
       {#if session.error}<p role="alert" class="note-error">{session.error}</p>{/if}
       {#if session.draftError}<p role="alert" class="note-error">{session.draftError}</p>{/if}
       {#if session.otherDrafts.length}

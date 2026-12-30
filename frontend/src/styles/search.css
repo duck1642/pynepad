@@ -35,6 +35,17 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+.cmd-search-hint {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 0.8462rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .top-bar .cmd-search-hint { display: none; }
+}
 
 .cmd-search-icon {
   flex: 0 0 14px;

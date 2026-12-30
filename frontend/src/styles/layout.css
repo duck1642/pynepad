@@ -31,7 +31,10 @@
 }
 
 .top-bar-left { min-width: 0; }
-.top-bar-center { min-width: 0; display: flex; align-items: center; justify-content: center; }
+.top-bar-center { min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.top-bar-nav-buttons { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.top-bar-nav-btn { width: 26px; height: 26px; }
+.top-bar-nav-btn:disabled { opacity: 0.35; }
 .top-bar-right { grid-row: 1; grid-column: -2; justify-content: flex-end; }
 
 .menu-items { flex: 0 1 auto; min-width: 0; gap: 2px; }
@@ -42,19 +45,42 @@
   background: transparent;
   color: var(--ink-muted);
   font-size: 1rem;
+  white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .menu-item:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
 .menu-item:disabled { opacity: 0.65; }
 .menu-item:hover:disabled { background: transparent; }
 .menu-probe { position: fixed; visibility: hidden; pointer-events: none; display: flex; gap: 2px; width: max-content; }
-.top-bar.compact { grid-template-columns: minmax(104px, 1fr) minmax(0, min(560px, 100% - 202px)) minmax(78px, 1fr); }
+.top-bar.compact { grid-template-columns: minmax(76px, 1fr) minmax(0, min(560px, 100% - 170px)) minmax(40px, 1fr); }
 .compact-menu { position: relative; }
 .compact-menu summary { list-style: none; cursor: pointer; }
-.compact-menu-content { left: 0; top: calc(100% + 6px); min-width: 224px; }
-.compact-menu-content .menu-item { display: block; width: 100%; text-align: left; }
-.compact-menu-content .view-menu-content,
-.compact-menu-content .app-menu-content { position: static; box-shadow: none; border: 0; }
+.menu-overflow-toggle { margin-right: 0; }
+.compact-menu-content { left: 0; top: calc(100% + 6px); min-width: 168px; }
+@media (min-width: 521px) {
+  .compact-menu-content { overflow: visible !important; }
+}
+.compact-menu-content .flyout-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+.compact-menu-content .flyout-menu { position: relative; }
+.compact-menu-content .flyout-panel {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 4px);
+  min-width: 224px;
+  z-index: 12;
+}
+@media (max-width: 520px) {
+  .compact-menu-content { min-width: 210px; }
+  .compact-menu-content .flyout-panel { position: static; box-shadow: none; border: 0; min-width: 0; padding-left: 10px; }
+}
 .view-menu,
 .app-menu { position: relative; }
 .view-menu > summary,

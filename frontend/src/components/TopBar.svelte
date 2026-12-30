@@ -175,17 +175,62 @@
   }
 
   let barWidth = $state(0)
-  let menuWidth = $state(0)
-  // Reserve the centered search field, both margins and the panel toggles.
-  let compact = $derived(barWidth < 560 + 2 * (menuWidth + 90))
+  let leftWidth = $state(0)
+  let catWidths = $state<number[]>([0, 0, 0, 0, 0])
+  const menuKeys: Array<'file' | 'edit' | 'view' | 'navigate' | 'help'> = ['file', 'edit', 'view', 'navigate', 'help']
+  const menuLabels: Record<'file' | 'edit' | 'view' | 'navigate' | 'help', string> = {
+    file: 'File',
+    edit: 'Edit',
+    view: 'View',
+    navigate: 'Navigate',
+    help: 'Help',
+  }
+
+  let visibleMenuCount = $derived.by(() => {
+    if (!leftWidth || catWidths.some((w) => !w)) return 5
+    const toggleReserve = 42
+    const overflowReserve = 32
+    const gap = 2
+    for (let count = 5; count >= 0; count--) {
+      let needed = toggleReserve + (count < 5 ? overflowReserve : 0)
+      for (let i = 0; i < count; i++) needed += catWidths[i] + (i > 0 ? gap : 0)
+      if (needed <= leftWidth) return count
+    }
+    return 0
+  })
+  let inlineMenus = $derived(menuKeys.slice(0, visibleMenuCount))
+  let overflowMenus = $derived(menuKeys.slice(visibleMenuCount))
+  let compact = $derived(visibleMenuCount === 0)
+
+  function handleFlyoutKeydown(key: 'file' | 'edit' | 'view' | 'navigate' | 'help', event: KeyboardEvent) {
+    const details = (event.currentTarget as HTMLElement).closest('details')
+    if (!details) return
+    const summary = details.querySelector<HTMLElement>(':scope > summary')
+    if (event.key === 'ArrowRight' && event.target === summary && !details.open) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeAllMenus(key)
+      details.open = true
+      requestAnimationFrame(() => {
+        details.querySelector<HTMLButtonElement>('.popup-menu button:not(:disabled)')?.focus()
+      })
+    } else if (event.key === 'ArrowLeft' && details.open) {
+      event.preventDefault()
+      event.stopPropagation()
+      details.open = false
+      summary?.focus()
+    }
+  }
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} onkeydown={handleWindowKeydown} />
 
-{#snippet menus()}
-    <details class="app-menu" bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)}>
-      <summary class="menu-item">File</summary>
-      <PopupMenu class="app-menu-content" label="File menu">
+{#snippet renderCategory(key: 'file' | 'edit' | 'view' | 'navigate' | 'help', isFlyout: boolean)}
+  {#if key === 'file'}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('file', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout}><span>File</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+      <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="File menu">
         <button
           class="popup-menu-item"
           disabled={!menuActions?.hasWorkspace || menuActions?.disabled || menuActions?.creating}
@@ -231,9 +276,11 @@
         ><span>Settings...</span>{#if menuActions?.shortcuts.openSettings}<span class="popup-menu-shortcut">{menuActions.shortcuts.openSettings}</span>{/if}</button>
       </PopupMenu>
     </details>
-    <details class="app-menu" bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)}>
-      <summary class="menu-item">Edit</summary>
-      <PopupMenu class="app-menu-content" label="Edit menu">
+  {:else if key === 'edit'}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('edit', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Edit</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+      <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Edit menu">
         <button
           class="popup-menu-item"
           disabled={!menuActions?.hasActiveTab || menuActions?.disabled}
@@ -267,9 +314,11 @@
         ><span>Insert current time</span>{#if menuActions?.shortcuts.insertTime}<span class="popup-menu-shortcut">{menuActions.shortcuts.insertTime}</span>{/if}</button>
       </PopupMenu>
     </details>
-    <details class="view-menu" bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)}>
-      <summary class="menu-item">View</summary>
-      <PopupMenu class="view-menu-content" label="View options">
+  {:else if key === 'view'}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="view-menu" class:flyout-menu={isFlyout} bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('view', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout}><span>View</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+      <PopupMenu class={isFlyout ? 'view-menu-content flyout-panel' : 'view-menu-content'} label="View options">
         <button
           class="popup-menu-item"
           disabled={!activeViewSettings}
@@ -326,9 +375,11 @@
         ><span>Reset zoom ({zoomPercent}%)</span><span class="popup-menu-shortcut">Ctrl+0</span></button>
       </PopupMenu>
     </details>
-    <details class="app-menu" bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)}>
-      <summary class="menu-item">Navigate</summary>
-      <PopupMenu class="app-menu-content" label="Navigate menu">
+  {:else if key === 'navigate'}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('navigate', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Navigate</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+      <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Navigate menu">
         <button
           class="popup-menu-item"
           disabled={!menuActions?.canGoBack || menuActions?.disabled}
@@ -352,9 +403,11 @@
         ><span>Command palette</span>{#if menuActions?.shortcuts.commandPalette}<span class="popup-menu-shortcut">{menuActions.shortcuts.commandPalette}</span>{/if}</button>
       </PopupMenu>
     </details>
-    <details class="app-menu" bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)}>
-      <summary class="menu-item">Help</summary>
-      <PopupMenu class="app-menu-content" label="Help menu">
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('help', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Help</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+      <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Help menu">
         <button
           class="popup-menu-item"
           disabled={!menuActions}
@@ -367,10 +420,11 @@
         ><span>Settings &amp; shortcuts</span>{#if menuActions?.shortcuts.openSettings}<span class="popup-menu-shortcut">{menuActions.shortcuts.openSettings}</span>{/if}</button>
       </PopupMenu>
     </details>
+  {/if}
 {/snippet}
 
 <header bind:clientWidth={barWidth} class="top-bar" class:compact aria-label="Application menu" {inert}>
-  <div class="top-bar-left menu-items" aria-label="Menus" bind:this={menuContainer}>
+  <div class="top-bar-left menu-items" aria-label="Menus" bind:this={menuContainer} bind:clientWidth={leftWidth}>
     <button
       class="menu-sidebar-toggle"
       onclick={onToggleFilePanel}
@@ -378,23 +432,48 @@
       aria-pressed={filePanelOpen}
       title="Toggle files panel"
     ><Icon name={filePanelOpen ? 'panel-left' : 'panel-left-closed'} /></button>
-    <div class="menu-probe" aria-hidden="true" bind:offsetWidth={menuWidth}>
-      {#each ['File', 'Edit', 'View', 'Navigate', 'Help'] as label}<span class="menu-item">{label}</span>{/each}
+    <div class="menu-probe" aria-hidden="true">
+      {#each menuKeys as key, idx (key)}<span class="menu-item" bind:offsetWidth={catWidths[idx]}>{menuLabels[key]}</span>{/each}
     </div>
-    {#if compact}
+    {#each inlineMenus as key (key)}
+      {@render renderCategory(key, false)}
+    {/each}
+    {#if overflowMenus.length > 0}
       <details bind:this={compactMenu} class="compact-menu">
-        <summary class="menu-sidebar-toggle" aria-label="Main menu">
-          <svg viewBox="0 0 18 18" aria-hidden="true"><path stroke="currentColor" d="M2 4h14M2 9h14M2 14h14" /></svg>
+        <summary class="menu-sidebar-toggle menu-overflow-toggle" aria-label="Main menu" title="More menus">
+          {#if visibleMenuCount === 0}
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path stroke="currentColor" d="M2 4h14M2 9h14M2 14h14" /></svg>
+          {:else}
+            <Icon name="ellipsis" size={16} />
+          {/if}
         </summary>
         <PopupMenu label="Main menu" class="compact-menu-content">
-          {@render menus()}
+          {#each overflowMenus as key (key)}
+            {@render renderCategory(key, true)}
+          {/each}
         </PopupMenu>
       </details>
-    {:else}
-      {@render menus()}
     {/if}
   </div>
   <div class="top-bar-center">
+    <div class="top-bar-nav-buttons" aria-label="Navigation history">
+      <button
+        type="button"
+        class="icon-button top-bar-nav-btn"
+        onclick={() => menuActions?.onNavigateBack()}
+        disabled={!menuActions?.canGoBack || menuActions?.disabled}
+        aria-label="Navigate back"
+        title="Navigate back"
+      ><Icon name="arrow-left" size={14} /></button>
+      <button
+        type="button"
+        class="icon-button top-bar-nav-btn"
+        onclick={() => menuActions?.onNavigateForward()}
+        disabled={!menuActions?.canGoForward || menuActions?.disabled}
+        aria-label="Navigate forward"
+        title="Navigate forward"
+      ><Icon name="arrow-right" size={14} /></button>
+    </div>
     {@render center?.()}
   </div>
   <div class="top-bar-right">

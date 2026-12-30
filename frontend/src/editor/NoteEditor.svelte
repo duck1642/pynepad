@@ -982,10 +982,6 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="note-panel" class:inactive={!active} aria-label="Markdown editor" aria-hidden={!active} inert={!active} bind:this={panel} data-note-path={notePath} data-editor-kind="markdown">
   <div class="note-toolbar">
-    <div class="note-nav-buttons">
-      <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
-      <button class="icon-button note-nav-btn" onclick={() => onNavigateForward?.()} disabled={!canGoForward || freezeEditors} aria-label="Navigate forward" title="Navigate forward"><Icon name="arrow-right" size={14} /></button>
-    </div>
     {#if session.path}
       <div class="note-toolbar-actions">
         <div class="note-mode-group" role="group" aria-label="Editor mode">

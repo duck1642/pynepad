@@ -184,9 +184,11 @@
   )
 
   let inputPlaceholder = $derived(
-    !workspaceId
-      ? `Type ${prefixes.command} for commands`
-      : `Search files or type ${prefixes.command} for commands`,
+    !dropdownOpen
+      ? 'Search'
+      : !workspaceId
+        ? `Type ${prefixes.command} for commands`
+        : `Search files or type ${prefixes.command} for commands`,
   )
 
   $effect(() => {
@@ -719,6 +721,8 @@
     />
     {#if dropdownOpen && !moving}
       <span class="cmd-mode-label" aria-live="polite">{modeLabel}</span>
+    {:else if searchShortcut && !treeQuery}
+      <span class="cmd-search-hint" aria-hidden="true">{searchShortcut}</span>
     {/if}
   </div>
 

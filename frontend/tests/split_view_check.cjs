@@ -130,16 +130,10 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.note-outline').getByText('Alpha Heading').waitFor();
     await page.locator('.status-bar').getByText('alpha.md', { exact: true }).waitFor();
     // Clicking Back after focusing Alpha editor should return to Beta (right pane), and Forward back to Alpha!
-    await page.locator('.pane-editor-slot[data-pane="left"] button[aria-label="Navigate back"]').click();
+    await page.locator('.top-bar button[aria-label="Navigate back"]').click();
     await page.locator('.note-outline').getByText('Beta Heading').waitFor();
     assert.equal(await page.locator('.document-tabs[data-pane="right"].pane-unfocused').count(), 0);
-    const rightForwardBtn = page.locator('.pane-editor-slot[data-pane="right"]:not(.inactive) button[aria-label="Navigate forward"]');
-    if (await rightForwardBtn.isVisible()) {
-      await rightForwardBtn.click();
-    } else {
-      await page.locator('.pane-editor-slot[data-pane="right"]:not(.inactive) .note-more-menu > summary').click();
-      await page.locator('.pane-editor-slot[data-pane="right"]:not(.inactive) .note-more-content button.note-more-compact-only', { hasText: 'Forward' }).click();
-    }
+    await page.locator('.top-bar button[aria-label="Navigate forward"]').click();
     await page.locator('.note-outline').getByText('Alpha Heading').waitFor();
     assert.equal(await page.locator('.document-tabs[data-pane="left"].pane-unfocused').count(), 0);
 

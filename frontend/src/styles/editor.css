@@ -14,8 +14,8 @@
   container-name: tab-bar;
   transition: background-color var(--dur-slow) var(--ease-standard), border-color var(--dur-slow) var(--ease-standard);
 }
-.document-tabs[data-active-kind='markdown'] > .document-tabs-list { margin-left: 58px; margin-right: 152px; }
-.document-tabs[data-active-kind='text'] > .document-tabs-list { margin-left: 58px; margin-right: 68px; }
+.document-tabs[data-active-kind='markdown'] > .document-tabs-list { margin-left: 6px; margin-right: 152px; }
+.document-tabs[data-active-kind='text'] > .document-tabs-list { margin-left: 6px; margin-right: 68px; }
 .document-tabs[data-active-kind='settings'] > .document-tabs-list { margin-left: 6px; margin-right: 6px; }
 .document-tabs.pane-left { grid-column: 1; }
 .document-tabs.pane-right { grid-column: 3; }
@@ -103,7 +103,7 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 0 6px 1px;
   pointer-events: none;
   background: transparent;

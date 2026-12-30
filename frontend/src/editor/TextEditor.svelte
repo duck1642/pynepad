@@ -355,10 +355,6 @@
 
 <section class="note-panel text-editor-panel" class:inactive={!active} aria-label="Text editor" aria-hidden={!active} inert={!active} data-note-path={filePath} data-editor-kind="text">
   <div class="note-toolbar">
-    <div class="note-nav-buttons">
-      <button class="icon-button note-nav-btn" onclick={() => onNavigateBack?.()} disabled={!canGoBack || freezeEditors} aria-label="Navigate back" title="Navigate back"><Icon name="arrow-left" size={14} /></button>
-      <button class="icon-button note-nav-btn" onclick={() => onNavigateForward?.()} disabled={!canGoForward || freezeEditors} aria-label="Navigate forward" title="Navigate forward"><Icon name="arrow-right" size={14} /></button>
-    </div>
     {#if session.path}
       <div class="note-toolbar-actions">
         <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>

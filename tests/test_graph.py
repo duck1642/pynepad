@@ -63,7 +63,16 @@ def _decode_graph_binary(payload: bytes) -> dict[str, object]:
     assert offset % 4 == 0
     assert offset + meta_len == len(payload)
 
-    paths = json.loads(payload[offset:].decode("utf-8"))
+    meta = json.loads(payload[offset:].decode("utf-8"))
+    if version == 2:
+        assert isinstance(meta, dict)
+        paths = meta["paths"]
+        tags = meta["tags"]
+        node_tags = meta["node_tags"]
+    else:
+        paths = meta
+        tags = []
+        node_tags = [[] for _ in paths]
     edge_pairs = [
         (edges_arr[i], edges_arr[i + 1]) for i in range(0, len(edges_arr), 2)
     ]
@@ -74,6 +83,8 @@ def _decode_graph_binary(payload: bytes) -> dict[str, object]:
         "degrees": list(degrees_arr),
         "existing": list(existing_bytes),
         "paths": paths,
+        "tags": tags,
+        "node_tags": node_tags,
     }
 
 
@@ -177,6 +188,40 @@ class GraphBinaryTests(unittest.TestCase):
         self.assertEqual(decoded["edges"], [])
         self.assertEqual(decoded["degrees"], [])
         self.assertEqual(decoded["existing"], [])
+        self.assertEqual(decoded["tags"], [])
+        self.assertEqual(decoded["node_tags"], [])
+
+    def test_build_graph_binary_encodes_note_tags_in_v2(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            create_schema(connection)
+            connection.executemany(
+                "INSERT INTO notes (path_key, path, version, size_bytes, modified_ns) VALUES (?, ?, 'v1', 1, 1)",
+                [
+                    (_path_key("Alpha.md"), "Alpha.md"),
+                    (_path_key("Beta.md"), "Beta.md"),
+                    (_path_key("Secret.md"), "Secret.md"),
+                ],
+            )
+            connection.executemany(
+                "INSERT INTO note_tags (source_key, source, tag, tag_lower) VALUES (?, ?, ?, ?)",
+                [
+                    (_path_key("Alpha.md"), "Alpha.md", "Work", "work"),
+                    (_path_key("Alpha.md"), "Alpha.md", "arch", "arch"),
+                    (_path_key("Beta.md"), "Beta.md", "work/urgent", "work/urgent"),
+                    (_path_key("Secret.md"), "Secret.md", "hidden", "hidden"),
+                ],
+            )
+            payload, node_count, _edge_count = build_graph_binary(
+                connection,
+                is_hidden=lambda p, _d: p == "Secret.md",
+                path_key=_path_key,
+            )
+        self.assertEqual(node_count, 2)
+        decoded = _decode_graph_binary(payload)
+        self.assertEqual(decoded["paths"], ["Alpha.md", "Beta.md"])
+        self.assertEqual(decoded["tags"], ["arch", "work", "work/urgent"])
+        self.assertEqual(decoded["node_tags"], [[0, 1], [2]])
 
     def test_layout_validation_and_atomic_persistence(self) -> None:
         valid = _encode_layout_binary([(1.5, -2.5), (0.0, 3.0)], ["a.md", "b.md"])

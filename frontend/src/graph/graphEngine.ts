@@ -524,9 +524,10 @@ export class GraphEngine {
         if (this.colorGroups.length > 0) {
           const path = subgraph.paths[i]
           const label = subgraph.labels[i]
+          const nodeTags = subgraph.tags[i]
           for (const group of this.colorGroups) {
             if (!group.query.trim()) continue
-            if (matchesGraphColorQuery(group.query, path, label, isExisting, deg)) {
+            if (matchesGraphColorQuery(group.query, path, label, isExisting, deg, nodeTags)) {
               matchedColor = parseCssColorToRgba(group.color, baseNode)
               break
             }

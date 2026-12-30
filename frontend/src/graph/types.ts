@@ -8,6 +8,7 @@ export interface GraphSnapshot {
   existing: Uint8Array
   paths: string[]
   labels: string[]
+  tags: string[][]
   pathToIndex: Map<string, number>
   adjOffsets: Uint32Array
   adjTargets: Uint32Array
@@ -21,6 +22,7 @@ export interface GraphSubgraph {
   existing: Uint8Array
   paths: string[]
   labels: string[]
+  tags: string[][]
   nodeIds: Uint32Array
   adjOffsets: Uint32Array
   adjTargets: Uint32Array

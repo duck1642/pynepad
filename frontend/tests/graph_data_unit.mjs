@@ -13,11 +13,14 @@ import {
   parseGraphQuery,
 } from '../src/graph/graphData.ts'
 
-function makePyngBuffer({ paths, edges, degrees, existing, version = 1, magic = 'PYNG' }) {
+function makePyngBuffer({ paths, edges, degrees, existing, version = 1, magic = 'PYNG', tags, node_tags }) {
   const N = paths.length
   const E = edges.length / 2
   const encoder = new TextEncoder()
-  const metaBytes = encoder.encode(JSON.stringify(paths))
+  const metaPayload = version === 2
+    ? { paths, tags: tags ?? [], node_tags: node_tags ?? paths.map(() => []) }
+    : paths
+  const metaBytes = encoder.encode(JSON.stringify(metaPayload))
   const edgesOffset = 20
   const degreesOffset = edgesOffset + E * 8
   const existingOffset = degreesOffset + N * 4
@@ -91,9 +94,56 @@ assert.throws(
   /magic/i,
 )
 assert.throws(
-  () => parseGraphBinary(makePyngBuffer({ paths, edges, degrees, existing, version: 2 })),
+  () => parseGraphBinary(makePyngBuffer({ paths, edges, degrees, existing, version: 3 })),
   /version/i,
 )
+
+// 3b. PYNG v2 tag dictionary + nested #tag / +#tag / -#tag / tag: filtering + color groups
+const pyngV2 = makePyngBuffer({
+  paths,
+  edges,
+  degrees,
+  existing,
+  version: 2,
+  tags: ['arch', 'work', 'work/urgent'],
+  node_tags: [
+    [0, 1], // hub.md -> arch, work
+    [2],    // a.md -> work/urgent
+    [1],    // b.md -> work
+    [],     // c.md
+    [],     // ghost.md (unresolved)
+    [0],    // orphan.md -> arch
+    [2],    // sub/deep.md -> work/urgent
+  ],
+})
+const snapV2 = parseGraphBinary(pyngV2)
+assert.deepEqual(snapV2.tags[0], ['arch', 'work'])
+assert.deepEqual(snapV2.tags[1], ['work/urgent'])
+assert.deepEqual(snapV2.tags[3], [])
+assert.deepEqual(snapshot.tags[0], []) // v1 fallback stays empty
+assert.throws(
+  () => parseGraphBinary(makePyngBuffer({
+    paths, edges, degrees, existing, version: 2, tags: ['only-one'], node_tags: [[9], [], [], [], [], [], []],
+  })),
+  /out of bounds/i,
+)
+const workSub = buildSubgraph(snapV2, {
+  scope: 'global',
+  activePath: null,
+  depth: 2,
+  filters: { showOrphans: true, showUnresolved: true, showArrows: false, query: '+#work -#arch' },
+})
+assert.deepEqual(workSub.paths, ['a.md', 'b.md', 'sub/deep.md'])
+const tagColorSub = buildSubgraph(snapV2, {
+  scope: 'global',
+  activePath: null,
+  depth: 2,
+  filters: { showOrphans: true, showUnresolved: true, showArrows: false, query: 'tag:#work' },
+})
+assert.deepEqual(tagColorSub.paths, ['hub.md', 'a.md', 'b.md', 'sub/deep.md'])
+assert.equal(matchesGraphColorQuery('#work -#arch', 'a.md', 'a', true, 2, ['work/urgent']), true)
+assert.equal(matchesGraphColorQuery('#work -#arch', 'hub.md', 'hub', true, 2, ['arch', 'work']), false)
+assert.equal(matchesGraphColorQuery('-#work', 'c.md', 'c', true, 2, []), true)
 assert.throws(
   () => parseGraphBinary(makePyngBuffer({ paths: ['a.md'], edges: [0, 5], degrees: [1], existing: [1] })),
   /out of bounds/i,

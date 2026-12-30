@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 GRAPH_MAGIC = b"PYNG"
-GRAPH_FORMAT_VERSION = 1
+GRAPH_FORMAT_VERSION = 2
 GRAPH_HEADER_SIZE = 20
 
 LAYOUT_MAGIC = b"PYNL"
@@ -29,14 +29,15 @@ def build_graph_binary(
     is_hidden: Callable[[str, bool], bool],
     path_key: Callable[[str], str],
 ) -> tuple[bytes, int, int]:
-    """Encode the visible workspace link graph as a little-endian PYNG binary.
+    """Encode the visible workspace link graph as a little-endian PYNG v2 binary.
 
-    Header layout (`<4sIIII`, 20 bytes): magic, version, node_count, edge_count,
+    Header layout (`<4sIIII`, 20 bytes): magic, version (2), node_count, edge_count,
     and meta_len. Body layout: uint32 edge pairs `[src, dst]`, uint32 undirected
     degrees (each emitted directed edge increments both endpoints), uint8
     existing flags (1 for visible existing notes, 0 for unresolved targets),
     0 to 3 zero padding bytes to align metadata to a 4-byte boundary, and a
-    UTF-8 JSON array of node paths ordered by dense node id.
+    UTF-8 JSON object `{"paths": [...], "tags": [...], "node_tags": [[...], ...]}`
+    ordered by dense node id.
     """
     hidden_cache: dict[str, bool] = {}
 
@@ -104,9 +105,41 @@ def build_graph_binary(
         edges.byteswap()
         degrees.byteswap()
 
-    meta_bytes = json.dumps(paths, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    tag_to_id: dict[str, int] = {}
+    tag_list: list[str] = []
+    tags_by_key: dict[str, list[int]] = {}
+    for row in connection.execute("SELECT source_key, tag_lower FROM note_tags"):
+        source_key = str(row["source_key"])
+        if source_key not in existing_keys:
+            continue
+        tag_lower = str(row["tag_lower"]).strip().lower()
+        if not tag_lower:
+            continue
+        tag_id = tag_to_id.get(tag_lower)
+        if tag_id is None:
+            tag_id = len(tag_list)
+            tag_to_id[tag_lower] = tag_id
+            tag_list.append(tag_lower)
+        tags_by_key.setdefault(source_key, []).append(tag_id)
+
+    # Sort tags deterministically and remap ids.
+    sorted_tags = sorted(tag_list)
+    remap_tag = {old_id: new_id for new_id, old_id in enumerate(
+        sorted(range(len(tag_list)), key=lambda i: tag_list[i])
+    )}
+    node_tags: list[list[int]] = [
+        sorted({remap_tag[tid] for tid in tags_by_key[key]}) if key in tags_by_key else []
+        for key, _, _ in nodes
+    ]
+
+    meta_payload = {
+        "paths": paths,
+        "tags": sorted_tags,
+        "node_tags": node_tags,
+    }
+    meta_bytes = json.dumps(
+        meta_payload, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
     header = struct.pack(
         "<4sIIII",
         GRAPH_MAGIC,

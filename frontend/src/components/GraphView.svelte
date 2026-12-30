@@ -743,8 +743,8 @@
                         class="graph-filter-input"
                         type="search"
                         aria-label="Filter graph nodes"
-                        placeholder="+path:docs/ -orphans..."
-                        title="Space-separated +/- rules: path:, name:, orphans, unresolved, or plain text"
+                        placeholder="+#tag path:docs/ -orphans..."
+                        title="Space-separated +/- rules: #tag, tag:, path:, name:, orphans, unresolved, or plain text"
                         bind:value={query}
                       />
                     </div>
@@ -787,7 +787,7 @@
                       <button type="button" class="graph-group-add-btn" onclick={addColorGroup}>+ New</button>
                     </div>
                     {#if sharedPrefs.colorGroups.length === 0}
-                      <p class="graph-groups-empty">Supports path:, name:, orphans, unresolved, +/-.</p>
+                      <p class="graph-groups-empty">Supports #tag, path:, name:, orphans, unresolved, +/-.</p>
                     {:else}
                       <div class="graph-groups-list">
                         {#each sharedPrefs.colorGroups as group (group.id)}

@@ -2,7 +2,9 @@ import type { GraphSnapshot, GraphSubgraph, SubgraphOptions } from './types'
 
 const PYNG_MAGIC = [0x50, 0x59, 0x4e, 0x47] as const // "PYNG"
 const PYNL_MAGIC = [0x50, 0x59, 0x4e, 0x4c] as const // "PYNL"
-const FORMAT_VERSION = 1
+const FORMAT_VERSION_V1 = 1
+const FORMAT_VERSION_V2 = 2
+const EMPTY_TAGS: string[] = []
 const MAX_ARRAY_BYTES = 256 * 1024 * 1024
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
 const DEFAULT_CENTER = 2048
@@ -129,7 +131,7 @@ export function parseGraphBinary(buffer: ArrayBuffer): GraphSnapshot {
 
   const view = new DataView(buffer)
   const version = view.getUint32(4, true)
-  if (version !== FORMAT_VERSION) {
+  if (version !== FORMAT_VERSION_V1 && version !== FORMAT_VERSION_V2) {
     throw new Error(`Unsupported graph payload version: ${version}.`)
   }
 
@@ -166,16 +168,59 @@ export function parseGraphBinary(buffer: ArrayBuffer): GraphSnapshot {
     throw new Error('Invalid graph payload: malformed metadata JSON.')
   }
 
-  if (!Array.isArray(parsedMeta) || parsedMeta.length !== nodeCount) {
-    throw new Error('Invalid graph payload: metadata length mismatch.')
+  let rawPaths: unknown
+  let nodeTags: string[][] = new Array<string[]>(nodeCount).fill(EMPTY_TAGS)
+
+  if (version === FORMAT_VERSION_V1) {
+    if (!Array.isArray(parsedMeta) || parsedMeta.length !== nodeCount) {
+      throw new Error('Invalid graph payload: metadata length mismatch.')
+    }
+    rawPaths = parsedMeta
+  } else {
+    if (!parsedMeta || typeof parsedMeta !== 'object' || Array.isArray(parsedMeta)) {
+      throw new Error('Invalid graph payload: v2 metadata must be an object.')
+    }
+    const metaObj = parsedMeta as { paths?: unknown; tags?: unknown; node_tags?: unknown }
+    if (!Array.isArray(metaObj.paths) || metaObj.paths.length !== nodeCount) {
+      throw new Error('Invalid graph payload: metadata length mismatch.')
+    }
+    if (!Array.isArray(metaObj.tags) || !metaObj.tags.every((t) => typeof t === 'string')) {
+      throw new Error('Invalid graph payload: v2 tags must be an array of strings.')
+    }
+    if (!Array.isArray(metaObj.node_tags) || metaObj.node_tags.length !== nodeCount) {
+      throw new Error('Invalid graph payload: v2 node_tags length mismatch.')
+    }
+    const tagDict = metaObj.tags.map((t) => t.toLowerCase())
+    nodeTags = new Array<string[]>(nodeCount)
+    for (let i = 0; i < nodeCount; i++) {
+      const ids = metaObj.node_tags[i]
+      if (!Array.isArray(ids)) {
+        throw new Error(`Invalid graph payload: node_tags[${i}] must be an array.`)
+      }
+      if (ids.length === 0) {
+        nodeTags[i] = EMPTY_TAGS
+        continue
+      }
+      const resolved = new Array<string>(ids.length)
+      for (let j = 0; j < ids.length; j++) {
+        const tagId = ids[j]
+        if (typeof tagId !== 'number' || !Number.isInteger(tagId) || tagId < 0 || tagId >= tagDict.length) {
+          throw new Error(`Invalid graph payload: tag index ${String(tagId)} out of bounds.`)
+        }
+        resolved[j] = tagDict[tagId]
+      }
+      nodeTags[i] = resolved
+    }
+    rawPaths = metaObj.paths
   }
 
+  const pathsList = rawPaths as unknown[]
   const paths = new Array<string>(nodeCount)
   const labels = new Array<string>(nodeCount)
   const pathToIndex = new Map<string, number>()
 
   for (let i = 0; i < nodeCount; i++) {
-    const entry = parsedMeta[i]
+    const entry = pathsList[i]
     if (typeof entry !== 'string') {
       throw new Error(`Invalid graph payload: path at index ${i} is not a string.`)
     }
@@ -202,6 +247,7 @@ export function parseGraphBinary(buffer: ArrayBuffer): GraphSnapshot {
     existing,
     paths,
     labels,
+    tags: nodeTags,
     pathToIndex,
     adjOffsets,
     adjTargets,
@@ -223,7 +269,7 @@ export function encodeLayoutBinary(paths: string[], positions: Float32Array): Ar
   for (let i = 0; i < PYNL_MAGIC.length; i++) {
     bytes[i] = PYNL_MAGIC[i]
   }
-  view.setUint32(4, FORMAT_VERSION, true)
+  view.setUint32(4, FORMAT_VERSION_V1, true)
   view.setUint32(8, count, true)
   view.setUint32(12, metaBytes.byteLength, true)
 
@@ -251,7 +297,7 @@ export function decodeLayoutBinary(buffer: ArrayBuffer): Map<string, [number, nu
 
   const view = new DataView(buffer)
   const version = view.getUint32(4, true)
-  if (version !== FORMAT_VERSION) return null
+  if (version !== FORMAT_VERSION_V1) return null
 
   const count = view.getUint32(8, true)
   const metaLen = view.getUint32(12, true)
@@ -293,6 +339,7 @@ function emptySubgraph(): GraphSubgraph {
     existing: new Uint8Array(0),
     paths: [],
     labels: [],
+    tags: [],
     nodeIds: new Uint32Array(0),
     adjOffsets: new Uint32Array(1),
     adjTargets: new Uint32Array(0),
@@ -305,7 +352,7 @@ function emptySubgraph(): GraphSubgraph {
 export interface ParsedGraphToken {
   sign: 'include' | 'exclude'
   raw: string
-  kind: 'text' | 'path' | 'name' | 'orphan' | 'unresolved'
+  kind: 'text' | 'path' | 'name' | 'tag' | 'orphan' | 'unresolved'
   value: string
 }
 
@@ -336,6 +383,12 @@ export function parseGraphQuery(raw: string): ParsedGraphToken[] {
     } else if (lower.startsWith('name:')) {
       const value = lower.slice(5)
       if (value) tokens.push({ sign, raw: part, kind: 'name', value })
+    } else if (lower.startsWith('tag:')) {
+      const value = lower.slice(4).replace(/^#+/, '')
+      if (value) tokens.push({ sign, raw: part, kind: 'tag', value })
+    } else if (lower.startsWith('#')) {
+      const value = lower.slice(1)
+      if (value) tokens.push({ sign, raw: part, kind: 'tag', value })
     } else {
       tokens.push({ sign, raw: part, kind: 'text', value: lower })
     }
@@ -349,6 +402,7 @@ export function matchesGraphToken(
   labelLower: string,
   isExisting: boolean,
   isOrphan: boolean,
+  nodeTags: readonly string[] = EMPTY_TAGS,
 ): boolean {
   switch (token.kind) {
     case 'orphan':
@@ -359,6 +413,8 @@ export function matchesGraphToken(
       return pathLower.includes(token.value)
     case 'name':
       return labelLower.includes(token.value)
+    case 'tag':
+      return nodeTags.some((tag) => tag === token.value || tag.startsWith(`${token.value}/`))
     default:
       return pathLower.includes(token.value) || labelLower.includes(token.value)
   }
@@ -370,6 +426,7 @@ export function matchesGraphColorQuery(
   label: string,
   isExisting: boolean,
   degree: number,
+  nodeTags: readonly string[] = EMPTY_TAGS,
 ): boolean {
   const tokens = parseGraphQuery(query)
   if (tokens.length === 0) return false
@@ -377,7 +434,7 @@ export function matchesGraphColorQuery(
   const labelLower = label.toLowerCase()
   const isOrphan = degree === 0
   for (const tok of tokens) {
-    const matched = matchesGraphToken(tok, pathLower, labelLower, isExisting, isOrphan)
+    const matched = matchesGraphToken(tok, pathLower, labelLower, isExisting, isOrphan, nodeTags)
     if (tok.sign === 'exclude' && matched) return false
     if (tok.sign === 'include' && !matched) return false
   }
@@ -445,11 +502,12 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
     if (staticIncludes.length > 0 || staticExcludes.length > 0) {
       const pathLower = snapshot.paths[i].toLowerCase()
       const labelLower = snapshot.labels[i].toLowerCase()
-      if (staticExcludes.some((tok) => matchesGraphToken(tok, pathLower, labelLower, isExisting, false))) {
+      const nodeTags = snapshot.tags[i] ?? EMPTY_TAGS
+      if (staticExcludes.some((tok) => matchesGraphToken(tok, pathLower, labelLower, isExisting, false, nodeTags))) {
         candidate[i] = 0
         continue
       }
-      if (staticIncludes.some((tok) => !matchesGraphToken(tok, pathLower, labelLower, isExisting, false))) {
+      if (staticIncludes.some((tok) => !matchesGraphToken(tok, pathLower, labelLower, isExisting, false, nodeTags))) {
         candidate[i] = 0
         continue
       }
@@ -482,6 +540,7 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
   remap.fill(-1)
   const paths: string[] = []
   const labels: string[] = []
+  const tags: string[][] = []
   const nodeIdsList: number[] = []
   for (let i = 0; i < N; i++) {
     if (!candidate[i]) continue
@@ -489,6 +548,7 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
     nodeIdsList.push(i)
     paths.push(snapshot.paths[i])
     labels.push(snapshot.labels[i])
+    tags.push(snapshot.tags[i] ?? EMPTY_TAGS)
   }
 
   const K = nodeIdsList.length
@@ -528,6 +588,7 @@ export function buildSubgraph(snapshot: GraphSnapshot, options: SubgraphOptions)
     existing,
     paths,
     labels,
+    tags,
     nodeIds,
     adjOffsets,
     adjTargets,

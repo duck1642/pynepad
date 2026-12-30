@@ -745,6 +745,7 @@ class WorkspaceIndex:
                 is_ready=self._ready,
                 is_hidden=self._is_hidden_callback,
                 note_exists=self._note_exists,
+                existing_note_sources=self._existing_note_sources,
             )
 
     def query_metadata(
@@ -1218,7 +1219,7 @@ class WorkspaceIndex:
                 if not stat.S_ISREG(info.st_mode):
                     self._delete_note(connection, path_key)
                     return
-            with open_shared_binary(path) as stream:
+            with open_shared_binary(path, pre_stat=info) as stream:
                 raw = stream.read()
         except (OSError, ValueError) as error:
             if not isinstance(error, (FileNotFoundError, NotADirectoryError)):

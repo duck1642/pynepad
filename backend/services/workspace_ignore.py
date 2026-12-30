@@ -102,10 +102,12 @@ def _is_regular_non_junction(info: os.stat_result) -> bool:
     return stat.S_ISREG(info.st_mode) and not _is_mount_point(info)
 
 
-def open_shared_binary(path: Path) -> BinaryIO:
+def open_shared_binary(
+    path: Path, *, pre_stat: os.stat_result | None = None
+) -> BinaryIO:
     """Open a regular non-link file for binary reading without blocking writers/deleters."""
     target = Path(path)
-    info = target.lstat()
+    info = pre_stat if pre_stat is not None else target.lstat()
     if stat.S_ISLNK(info.st_mode) or not _is_regular_non_junction(info):
         raise OSError(errno.EINVAL, "Expected a regular non-link file", str(target))
 

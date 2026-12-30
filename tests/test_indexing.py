@@ -70,10 +70,10 @@ class WorkspaceIndexTests(unittest.TestCase):
             (self.root / name).write_text("[Target](target.md)", encoding="utf-8")
         from backend.services.workspace_ignore import open_shared_binary as real_open
 
-        def read_note(path: Path):
+        def read_note(path: Path, *, pre_stat: object = None):
             if path.name == "busy.md":
                 raise PermissionError("File is busy")
-            return real_open(path)
+            return real_open(path, pre_stat=pre_stat)  # type: ignore[arg-type]
 
         with patch("backend.services.indexing.open_shared_binary", side_effect=read_note):
             self._start()
@@ -1420,6 +1420,31 @@ class IndexSchemaAndQueryTests(unittest.TestCase):
             ],
             ["missing.md"],
         )
+        batched_calls: list[set[str]] = []
+
+        def fail_per_note(_path: str) -> bool:
+            raise AssertionError("note_exists should not be called when batched lookup is provided")
+
+        def batched_exists(paths: set[str]) -> set[str]:
+            batched_calls.append(set(paths))
+            return {p for p in paths if note_exists(p)}
+
+        self.assertEqual(
+            [
+                item["target"]
+                for item in query_unresolved(
+                    connection,
+                    None,
+                    path_key=str.lower,
+                    is_ready=lambda: True,
+                    is_hidden=is_hidden,
+                    note_exists=fail_per_note,
+                    existing_note_sources=batched_exists,
+                )
+            ],
+            ["missing.md"],
+        )
+        self.assertEqual(len(batched_calls), 1)
         facets = query_metadata_facets(
             connection,
             is_ready=lambda: True,

@@ -111,6 +111,7 @@ def query_unresolved(
     is_ready: Callable[[], bool],
     is_hidden: Callable[[str, bool], bool],
     note_exists: Callable[[str], bool],
+    existing_note_sources: Callable[[set[str]], set[str]] | None = None,
 ) -> list[LinkResult]:
     """Return visible links whose Markdown note targets are currently missing."""
     if source_path is None:
@@ -137,12 +138,29 @@ def query_unresolved(
 
     unresolved_rows: list[LinkResult] = []
     visible_paths: dict[str, bool] = {}
-    existing_paths: dict[str, bool] = {}
 
     def is_visible(path: str) -> bool:
         if path not in visible_paths:
             visible_paths[path] = not is_hidden(path, False)
         return visible_paths[path]
+
+    if existing_note_sources is not None:
+        visible_rows: list[sqlite3.Row] = []
+        candidates: set[str] = set()
+        for row in rows:
+            row_source = row["source"]
+            row_target = row["target"]
+            if is_visible(row_source) and is_visible(row_target):
+                candidates.add(row_source)
+                candidates.add(row_target)
+                visible_rows.append(row)
+        existing_set = existing_note_sources(candidates)
+        for row in visible_rows:
+            if row["source"] in existing_set and row["target"] not in existing_set:
+                unresolved_rows.append(_result_from_row(row, resolved=False))
+        return unresolved_rows if is_ready() else []
+
+    existing_paths: dict[str, bool] = {}
 
     def exists(path: str) -> bool:
         if path not in existing_paths:

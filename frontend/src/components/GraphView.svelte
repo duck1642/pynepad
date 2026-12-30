@@ -59,8 +59,12 @@
   let query = $state('')
   let parsedTokens = $derived(parseGraphQuery(query))
   let settingsOpen = $state(false)
-  let groupsOpen = $state(false)
-  let groupsWrap = $state<HTMLDivElement | null>(null)
+  let sectionsOpen = $state({
+    filters: true,
+    groups: false,
+    display: true,
+    forces: false,
+  })
 
   let isLocal = $derived(mode === 'local')
 
@@ -449,12 +453,6 @@
       settingsOpen = false
       return
     }
-    if (groupsOpen) {
-      event.preventDefault()
-      event.stopPropagation()
-      groupsOpen = false
-      return
-    }
     event.preventDefault()
     event.stopPropagation()
     handleClose()
@@ -490,9 +488,6 @@
     if (!(event.target instanceof Node)) return
     if (settingsOpen && popoverWrap && !popoverWrap.contains(event.target)) {
       settingsOpen = false
-    }
-    if (groupsOpen && groupsWrap && !groupsWrap.contains(event.target)) {
-      groupsOpen = false
     }
   }
 
@@ -694,205 +689,237 @@
 </script>
 
 <section class="graph-view" class:is-local={isLocal} aria-label={isLocal ? 'Local graph' : 'Graph view'} bind:this={viewRoot}>
-  {#if !isLocal}
-    <header class="graph-toolbar">
-      <div class="graph-filter-wrap">
-        <span class="graph-filter-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
-        <input
-          class="graph-filter-input"
-          type="search"
-          aria-label="Filter graph nodes"
-          placeholder="Filter: +path:docs/ -orphans..."
-          title="Space-separated +/- rules: path:, name:, orphans, unresolved, or plain text"
-          bind:value={query}
-        />
-      </div>
-      {#if parsedTokens.length > 0}
-        <div class="graph-query-tokens" aria-label="Active graph filters">
-          {#each parsedTokens as tok, idx (`${idx}:${tok.raw}`)}
-            <span class="graph-query-token" class:is-exclude={tok.sign === 'exclude'}>{tok.sign === 'exclude' ? '-' : '+'}{tok.raw.replace(/^[+-]/, '')}</span>
-          {/each}
-        </div>
-      {/if}
-
-      <div class="graph-toolbar-spacer"></div>
-
-      <div class="graph-popover-anchor" bind:this={groupsWrap}>
-        <button
-          type="button"
-          class="graph-tool-button"
-          class:active={groupsOpen}
-          aria-label="Graph color groups"
-          aria-expanded={groupsOpen}
-          title="Color groups (inherited by Local graph)"
-          onclick={() => { groupsOpen = !groupsOpen; if (groupsOpen) settingsOpen = false }}
-        >
-          <span class="graph-group-btn-dot" style:background={sharedPrefs.colorGroups[0]?.color ?? 'var(--accent)'}></span>
-          <span>Groups{#if sharedPrefs.colorGroups.length > 0} ({sharedPrefs.colorGroups.length}){/if}</span>
-        </button>
-
-        {#if groupsOpen}
-          <div class="graph-popover graph-groups-popover" role="dialog" aria-label="Graph color groups">
-            <div class="graph-popover-section">
-              <div class="graph-groups-header">
-                <h3 class="graph-popover-title">Color groups</h3>
-                <button type="button" class="graph-group-add-btn" onclick={addColorGroup}>+ New</button>
-              </div>
-              {#if sharedPrefs.colorGroups.length === 0}
-                <p class="graph-groups-empty">First matching rule wins. Supports path:, name:, orphans, unresolved, +/-.</p>
-              {:else}
-                <div class="graph-groups-list">
-                  {#each sharedPrefs.colorGroups as group (group.id)}
-                    <div class="graph-group-row">
-                      <input
-                        type="color"
-                        class="graph-group-color"
-                        aria-label="Group color"
-                        value={group.color}
-                        oninput={(e) => updateColorGroup(group.id, { color: e.currentTarget.value })}
-                      />
-                      <input
-                        type="text"
-                        class="graph-group-query"
-                        aria-label="Group query"
-                        placeholder="e.g. path:daily/"
-                        value={group.query}
-                        oninput={(e) => updateColorGroup(group.id, { query: e.currentTarget.value })}
-                      />
-                      <button
-                        type="button"
-                        class="graph-group-remove"
-                        aria-label="Remove color group"
-                        title="Remove group"
-                        onclick={() => removeColorGroup(group.id)}
-                      >×</button>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      </div>
-
-      <button
-        type="button"
-        class="graph-tool-button"
-        title="Fit graph to view"
-        onclick={() => engine?.fitView(250)}
-      >Fit</button>
-
-      <div class="graph-popover-anchor" bind:this={popoverWrap}>
-        <button
-          type="button"
-          class="graph-tool-button graph-tool-icon"
-          class:active={settingsOpen}
-          aria-label="Graph display settings"
-          aria-expanded={settingsOpen}
-          title="Display and force settings"
-          onclick={() => { settingsOpen = !settingsOpen; if (settingsOpen) groupsOpen = false }}
-        >
-          <Icon name="settings" size={15} />
-        </button>
-
-        {#if settingsOpen}
-          <div
-            class="graph-popover"
-            role="dialog"
-            aria-label="Graph settings"
-            style:--graph-popover-max-h={popoverMaxHeight !== null ? `${popoverMaxHeight}px` : undefined}
-          >
-            <div class="graph-popover-section">
-              <h3 class="graph-popover-title">Filters</h3>
-              <label class="graph-toggle-row">
-                <span>Orphans</span>
-                <input type="checkbox" bind:checked={sharedPrefs.showOrphans} />
-              </label>
-              <label class="graph-toggle-row">
-                <span>Unresolved links</span>
-                <input type="checkbox" bind:checked={sharedPrefs.showUnresolved} />
-              </label>
-            </div>
-
-            <div class="graph-popover-section">
-              <h3 class="graph-popover-title">Display</h3>
-              <label class="graph-toggle-row">
-                <span>Arrows</span>
-                <input type="checkbox" bind:checked={sharedPrefs.showArrows} />
-              </label>
-              <label class="graph-slider-row">
-                <span class="graph-slider-label"><span>Text fade</span><strong>{sharedPrefs.textFadeThreshold > 0 ? `+${sharedPrefs.textFadeThreshold.toFixed(1)}` : sharedPrefs.textFadeThreshold.toFixed(1)}</strong></span>
-                <input
-                  type="range"
-                  aria-label="Text fade threshold"
-                  min="-3"
-                  max="3"
-                  step="0.1"
-                  bind:value={sharedPrefs.textFadeThreshold}
-                />
-              </label>
-            </div>
-
-            <div class="graph-popover-section">
-              <h3 class="graph-popover-title">Forces</h3>
-              <label class="graph-slider-row">
-                <span class="graph-slider-label"><span>Repel</span><strong>{sharedPrefs.forces.repulsion.toFixed(2)}</strong></span>
-                <input
-                  type="range"
-                  min="0.1"
-                  max="3.0"
-                  step="0.05"
-                  value={sharedPrefs.forces.repulsion}
-                  oninput={(e) => handleForceInput('repulsion', Number(e.currentTarget.value))}
-                />
-              </label>
-              <label class="graph-slider-row">
-                <span class="graph-slider-label"><span>Link distance</span><strong>{Math.round(sharedPrefs.forces.linkDistance)}</strong></span>
-                <input
-                  type="range"
-                  min="5"
-                  max="60"
-                  step="1"
-                  value={sharedPrefs.forces.linkDistance}
-                  oninput={(e) => handleForceInput('linkDistance', Number(e.currentTarget.value))}
-                />
-              </label>
-              <label class="graph-slider-row">
-                <span class="graph-slider-label"><span>Link force</span><strong>{sharedPrefs.forces.linkSpring.toFixed(2)}</strong></span>
-                <input
-                  type="range"
-                  min="0.1"
-                  max="2.5"
-                  step="0.05"
-                  value={sharedPrefs.forces.linkSpring}
-                  oninput={(e) => handleForceInput('linkSpring', Number(e.currentTarget.value))}
-                />
-              </label>
-              <label class="graph-slider-row">
-                <span class="graph-slider-label"><span>Center force</span><strong>{sharedPrefs.forces.gravity.toFixed(2)}</strong></span>
-                <input
-                  type="range"
-                  min="0"
-                  max="1.0"
-                  step="0.02"
-                  value={sharedPrefs.forces.gravity}
-                  oninput={(e) => handleForceInput('gravity', Number(e.currentTarget.value))}
-                />
-              </label>
-              <div class="graph-popover-actions">
-                <button type="button" class="graph-tool-button" onclick={resetForces}>Reset forces</button>
-              </div>
-            </div>
-          </div>
-        {/if}
-      </div>
-
-    </header>
-  {/if}
-
   <div class="graph-stage">
     <div class="graph-canvas-host" bind:this={canvasHost}></div>
     <canvas class="graph-label-layer" bind:this={labelCanvas} aria-hidden="true"></canvas>
+
+    {#if !isLocal}
+      <div class="graph-floating-controls">
+        <button
+          type="button"
+          class="graph-tool-button graph-float-btn"
+          title="Fit graph to view"
+          onclick={() => engine?.fitView(250)}
+        >Fit</button>
+
+        <div class="graph-popover-anchor" bind:this={popoverWrap}>
+          <button
+            type="button"
+            class="graph-tool-button graph-tool-icon graph-float-btn"
+            class:active={settingsOpen}
+            aria-label="Graph display settings"
+            aria-expanded={settingsOpen}
+            title="Graph settings"
+            onclick={() => { settingsOpen = !settingsOpen }}
+          >
+            <Icon name="settings" size={15} />
+          </button>
+
+          {#if settingsOpen}
+            <div
+              class="graph-popover"
+              role="dialog"
+              aria-label="Graph settings"
+              style:--graph-popover-max-h={popoverMaxHeight !== null ? `${popoverMaxHeight}px` : undefined}
+            >
+              <div class="graph-popover-section">
+                <button
+                  type="button"
+                  class="graph-section-toggle"
+                  aria-expanded={sectionsOpen.filters}
+                  onclick={() => { sectionsOpen.filters = !sectionsOpen.filters }}
+                >
+                  <span class="graph-section-chevron" aria-hidden="true">{sectionsOpen.filters ? '▾' : '▸'}</span>
+                  <span class="graph-popover-title">Filters</span>
+                  {#if parsedTokens.length > 0}
+                    <span class="graph-section-badge">{parsedTokens.length}</span>
+                  {/if}
+                </button>
+                {#if sectionsOpen.filters}
+                  <div class="graph-section-body">
+                    <div class="graph-filter-wrap">
+                      <span class="graph-filter-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
+                      <input
+                        class="graph-filter-input"
+                        type="search"
+                        aria-label="Filter graph nodes"
+                        placeholder="+path:docs/ -orphans..."
+                        title="Space-separated +/- rules: path:, name:, orphans, unresolved, or plain text"
+                        bind:value={query}
+                      />
+                    </div>
+                    {#if parsedTokens.length > 0}
+                      <div class="graph-query-tokens" aria-label="Active graph filters">
+                        {#each parsedTokens as tok, idx (`${idx}:${tok.raw}`)}
+                          <span class="graph-query-token" class:is-exclude={tok.sign === 'exclude'}>{tok.sign === 'exclude' ? '-' : '+'}{tok.raw.replace(/^[+-]/, '')}</span>
+                        {/each}
+                      </div>
+                    {/if}
+                    <label class="graph-toggle-row">
+                      <span>Orphans</span>
+                      <input type="checkbox" bind:checked={sharedPrefs.showOrphans} />
+                    </label>
+                    <label class="graph-toggle-row">
+                      <span>Unresolved links</span>
+                      <input type="checkbox" bind:checked={sharedPrefs.showUnresolved} />
+                    </label>
+                  </div>
+                {/if}
+              </div>
+
+              <div class="graph-popover-section">
+                <button
+                  type="button"
+                  class="graph-section-toggle"
+                  aria-expanded={sectionsOpen.groups}
+                  onclick={() => { sectionsOpen.groups = !sectionsOpen.groups }}
+                >
+                  <span class="graph-section-chevron" aria-hidden="true">{sectionsOpen.groups ? '▾' : '▸'}</span>
+                  <span class="graph-popover-title">Groups</span>
+                  {#if sharedPrefs.colorGroups.length > 0}
+                    <span class="graph-section-badge">{sharedPrefs.colorGroups.length}</span>
+                  {/if}
+                </button>
+                {#if sectionsOpen.groups}
+                  <div class="graph-section-body">
+                    <div class="graph-groups-header">
+                      <span class="graph-groups-hint">First matching rule wins</span>
+                      <button type="button" class="graph-group-add-btn" onclick={addColorGroup}>+ New</button>
+                    </div>
+                    {#if sharedPrefs.colorGroups.length === 0}
+                      <p class="graph-groups-empty">Supports path:, name:, orphans, unresolved, +/-.</p>
+                    {:else}
+                      <div class="graph-groups-list">
+                        {#each sharedPrefs.colorGroups as group (group.id)}
+                          <div class="graph-group-row">
+                            <input
+                              type="color"
+                              class="graph-group-color"
+                              aria-label="Group color"
+                              value={group.color}
+                              oninput={(e) => updateColorGroup(group.id, { color: e.currentTarget.value })}
+                            />
+                            <input
+                              type="text"
+                              class="graph-group-query"
+                              aria-label="Group query"
+                              placeholder="e.g. path:daily/"
+                              value={group.query}
+                              oninput={(e) => updateColorGroup(group.id, { query: e.currentTarget.value })}
+                            />
+                            <button
+                              type="button"
+                              class="graph-group-remove"
+                              aria-label="Remove color group"
+                              title="Remove group"
+                              onclick={() => removeColorGroup(group.id)}
+                            >×</button>
+                          </div>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+
+              <div class="graph-popover-section">
+                <button
+                  type="button"
+                  class="graph-section-toggle"
+                  aria-expanded={sectionsOpen.display}
+                  onclick={() => { sectionsOpen.display = !sectionsOpen.display }}
+                >
+                  <span class="graph-section-chevron" aria-hidden="true">{sectionsOpen.display ? '▾' : '▸'}</span>
+                  <span class="graph-popover-title">Display</span>
+                </button>
+                {#if sectionsOpen.display}
+                  <div class="graph-section-body">
+                    <label class="graph-toggle-row">
+                      <span>Arrows</span>
+                      <input type="checkbox" bind:checked={sharedPrefs.showArrows} />
+                    </label>
+                    <label class="graph-slider-row">
+                      <span class="graph-slider-label"><span>Text fade</span><strong>{sharedPrefs.textFadeThreshold > 0 ? `+${sharedPrefs.textFadeThreshold.toFixed(1)}` : sharedPrefs.textFadeThreshold.toFixed(1)}</strong></span>
+                      <input
+                        type="range"
+                        aria-label="Text fade threshold"
+                        min="-3"
+                        max="3"
+                        step="0.1"
+                        bind:value={sharedPrefs.textFadeThreshold}
+                      />
+                    </label>
+                  </div>
+                {/if}
+              </div>
+
+              <div class="graph-popover-section">
+                <button
+                  type="button"
+                  class="graph-section-toggle"
+                  aria-expanded={sectionsOpen.forces}
+                  onclick={() => { sectionsOpen.forces = !sectionsOpen.forces }}
+                >
+                  <span class="graph-section-chevron" aria-hidden="true">{sectionsOpen.forces ? '▾' : '▸'}</span>
+                  <span class="graph-popover-title">Forces</span>
+                </button>
+                {#if sectionsOpen.forces}
+                  <div class="graph-section-body">
+                    <label class="graph-slider-row">
+                      <span class="graph-slider-label"><span>Repel</span><strong>{sharedPrefs.forces.repulsion.toFixed(2)}</strong></span>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="3.0"
+                        step="0.05"
+                        value={sharedPrefs.forces.repulsion}
+                        oninput={(e) => handleForceInput('repulsion', Number(e.currentTarget.value))}
+                      />
+                    </label>
+                    <label class="graph-slider-row">
+                      <span class="graph-slider-label"><span>Link distance</span><strong>{Math.round(sharedPrefs.forces.linkDistance)}</strong></span>
+                      <input
+                        type="range"
+                        min="5"
+                        max="60"
+                        step="1"
+                        value={sharedPrefs.forces.linkDistance}
+                        oninput={(e) => handleForceInput('linkDistance', Number(e.currentTarget.value))}
+                      />
+                    </label>
+                    <label class="graph-slider-row">
+                      <span class="graph-slider-label"><span>Link force</span><strong>{sharedPrefs.forces.linkSpring.toFixed(2)}</strong></span>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="2.5"
+                        step="0.05"
+                        value={sharedPrefs.forces.linkSpring}
+                        oninput={(e) => handleForceInput('linkSpring', Number(e.currentTarget.value))}
+                      />
+                    </label>
+                    <label class="graph-slider-row">
+                      <span class="graph-slider-label"><span>Center force</span><strong>{sharedPrefs.forces.gravity.toFixed(2)}</strong></span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1.0"
+                        step="0.02"
+                        value={sharedPrefs.forces.gravity}
+                        oninput={(e) => handleForceInput('gravity', Number(e.currentTarget.value))}
+                      />
+                    </label>
+                    <div class="graph-popover-actions">
+                      <button type="button" class="graph-tool-button" onclick={resetForces}>Reset forces</button>
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+    {/if}
 
     {#if webglError}
       <div class="graph-overlay-message" role="alert">

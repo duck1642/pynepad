@@ -62,12 +62,66 @@ export const highlightMarkdown: MarkdownConfig = {
   }],
 }
 
+function findInlineLinkEnd(src: string, start: number): number {
+  let i = start + 1
+  let bracketDepth = 1
+  while (i < src.length) {
+    const ch = src[i]
+    if (ch === '\\') { i += 2; continue }
+    if (ch === '\n') return -1
+    if (ch === '`') {
+      let run = 0
+      while (i + run < src.length && src[i + run] === '`') run++
+      let j = i + run
+      let closed = -1
+      while (j < src.length) {
+        if (src[j] === '`') {
+          let closeRun = 0
+          while (j + closeRun < src.length && src[j + closeRun] === '`') closeRun++
+          if (closeRun === run) { closed = j + closeRun; break }
+          j += closeRun
+        } else j++
+      }
+      i = closed !== -1 ? closed : i + run
+      continue
+    }
+    if (ch === '[') bracketDepth++
+    else if (ch === ']') {
+      bracketDepth--
+      if (bracketDepth === 0) break
+    }
+    i++
+  }
+  if (bracketDepth !== 0 || src[i + 1] !== '(') return -1
+  let j = i + 2
+  let parenDepth = 1
+  while (j < src.length) {
+    const ch = src[j]
+    if (ch === '\\') { j += 2; continue }
+    if (ch === '\n') return -1
+    if (ch === '(') parenDepth++
+    else if (ch === ')') {
+      parenDepth--
+      if (parenDepth === 0) return j + 1
+    }
+    j++
+  }
+  return -1
+}
+
 function findHighlightClose(src: string): number {
   let i = 2
   while (i < src.length) {
     if (src[i] === '\\') {
       i += 2
       continue
+    }
+    if (src[i] === '[') {
+      const linkEnd = findInlineLinkEnd(src, i)
+      if (linkEnd !== -1) {
+        i = linkEnd
+        continue
+      }
     }
     if (src[i] === '`') {
       let run = 0

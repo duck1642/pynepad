@@ -7,6 +7,7 @@ import { findFrontmatterBounds } from './frontmatter'
 import {
   DEFAULT_HIGHLIGHT_COLORS,
   buildHighlightColorMap,
+  parseHighlightBody,
   type HighlightColor,
 } from './highlightSyntax'
 import { insertLink, wrapSelection } from './markdownEditor'
@@ -188,8 +189,11 @@ export function selectionToolbarExtension(
             to: replaceTo,
             enter: (node) => {
               if (node.name === 'PyneHighlight' && node.from < replaceTo && node.to > replaceFrom) {
-                overlapsHighlight = true
-                return false
+                const body = view.state.sliceDoc(node.from + 2, node.to - 2)
+                if (parseHighlightBody(body, colorMap)) {
+                  overlapsHighlight = true
+                  return false
+                }
               }
             },
           })

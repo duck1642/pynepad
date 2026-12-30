@@ -479,6 +479,15 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           const markName = name === 'PyneHighlight' ? 'PyneHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
           if (name === 'PyneHighlight') {
             const colorMap = buildHighlightColorMap(options.getHighlightColors?.() ?? DEFAULT_HIGHLIGHT_COLORS)
+            // Skip nested PyneHighlight nodes inside an already valid highlight so decorations don't double-apply.
+            let ancestor = node.parent
+            while (ancestor) {
+              if (ancestor.name === 'PyneHighlight') {
+                const ancestorBody = state.sliceDoc(ancestor.from + 2, ancestor.to - 2)
+                if (parseHighlightBody(ancestorBody, colorMap)) return
+              }
+              ancestor = ancestor.parent
+            }
             const body = state.sliceDoc(from + 2, to - 2)
             const parsed = parseHighlightBody(body, colorMap)
             if (!parsed) return

@@ -1734,7 +1734,7 @@
                         <Icon name="chevron-down" size={14} />
                       </summary>
                       <PopupMenu class="setting-select-menu" label="Selection toolbar mode">
-                        {#each [{ value: 'off', label: 'Off', disabled: false }, { value: 'auto', label: 'After selection', disabled: false }, { value: 'context', label: 'Right-click menu (not yet available)', disabled: true }] as option (option.value)}
+                        {#each [{ value: 'off', label: 'Off', disabled: false }, { value: 'auto', label: 'After selection', disabled: false }, { value: 'context', label: 'Right-click menu', disabled: false }] as option (option.value)}
                           {@const selected = selectionToolbar.mode === option.value}
                           <button type="button" class="popup-menu-item" aria-pressed={selected} disabled={selectionToolbarSaving || option.disabled} onclick={() => { selectionModeMenuOpen = false; void onSetSelectionToolbar?.({ ...selectionToolbar, mode: option.value as 'off' | 'auto' | 'context' }) }}>
                             {option.label}{#if selected}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}

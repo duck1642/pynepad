@@ -107,6 +107,97 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await setAndSelect('hello world', 0, 5);
     await page.keyboard.press('Control+,');
     await page.locator('.selection-format-toolbar').waitFor({state:'detached'});
+
+    // Right-click menu mode: configurable in Settings, preserves saved delay, disables auto-popup, supports mouse + keyboard
+    await page.locator('.settings-modal').waitFor({ state: 'visible' });
+    await page.getByRole('tab', { name: 'Application' }).click();
+    await page.locator('summary[aria-label="Selection toolbar mode"]').click();
+    await page.getByRole('button', { name: 'Right-click menu', exact: true }).click();
+    await page.waitForFunction(() => window.selectionToolbarState.mode === 'context' && window.selectionToolbarState.delay === 500);
+    assert.equal(await page.locator('summary[aria-label="Selection toolbar delay"]').getAttribute('aria-disabled'), 'true');
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+    await page.locator('.settings-modal').waitFor({ state: 'detached' });
+
+    await editorFor('note.md').focus();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('alpha `beta` gamma');
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+    await page.waitForTimeout(650);
+    assert.equal(await page.locator('.selection-format-toolbar').count(), 0, 'Auto-popup must stay disabled in context mode');
+
+    // Right-click selected text opens role="menu" toolbar and focuses the first button
+    const selPt = await editorFor('note.md').evaluate(() => {
+      const sel = window.getSelection();
+      const range = sel.getRangeAt(0);
+      const r = range.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.click(selPt.x, selPt.y, { button: 'right' });
+    const ctxMenu = page.locator('.selection-format-toolbar[role="menu"]');
+    await ctxMenu.waitFor({ state: 'visible' });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Italic');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Bold');
+    await page.keyboard.press('Escape');
+    await ctxMenu.waitFor({ state: 'detached' });
+    const afterEsc = await editorFor('note.md').evaluate((el) => ({
+      same: document.activeElement === el,
+      tag: document.activeElement?.tagName,
+      cls: document.activeElement?.className,
+    }));
+    assert.equal(afterEsc.same, true, `Escape returns focus to editor (got ${afterEsc.tag}.${afterEsc.cls})`);
+
+    // Keyboard ContextMenu trigger (Shift+F10) opens toolbar and Bold applies + undoes cleanly
+    await editorFor('note.md').focus();
+    await page.keyboard.press('Shift+F10');
+    await ctxMenu.waitFor({ state: 'visible' });
+    await page.keyboard.press('Enter');
+    assert.equal(await editorFor('note.md').innerText(), '**alpha** `beta` gamma');
+    await editorFor('note.md').press('Control+z');
+    assert.equal(await editorFor('note.md').innerText(), 'alpha `beta` gamma');
+
+    // Empty selection or inline code must not open the context formatting menu
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+F10');
+    await page.waitForTimeout(80);
+    assert.equal(await page.locator('.selection-format-toolbar').count(), 0);
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowRight');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Shift+F10');
+    await page.waitForTimeout(80);
+    assert.equal(await page.locator('.selection-format-toolbar').count(), 0);
+
+    // Capture screenshots of right-click selection toolbar in dark/light normal/narrow viewports
+    const { mkdirSync } = require('node:fs');
+    const { resolve } = require('node:path');
+    const outDir = resolve(__dirname, '..', '..', 'tmp', 'dec30-selection-menu');
+    mkdirSync(outDir, { recursive: true });
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+    for (const [label, w, h, light] of [
+      ['context-dark-1200', 1200, 720, false],
+      ['context-light-1200', 1200, 720, true],
+      ['context-dark-520', 520, 640, false],
+      ['context-light-520', 520, 640, true],
+    ]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.evaluate((useLight) => {
+        document.documentElement.dataset.theme = useLight ? 'warm-paper' : 'warm-charcoal';
+      }, light);
+      await page.waitForTimeout(80);
+      await editorFor('note.md').focus();
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+      await page.keyboard.press('Shift+F10');
+      await ctxMenu.waitFor({ state: 'visible' });
+      await page.screenshot({ path: resolve(outDir, `${label}.png`) });
+      await page.keyboard.press('Escape');
+      await ctxMenu.waitFor({ state: 'detached' });
+    }
     console.log('headless selection toolbar formatting, color, clear and undo passed');
   }, { selectionToolbar: true });
 })().catch((error) => { console.error(error); process.exit(1); });

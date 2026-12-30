@@ -99,7 +99,12 @@ async function withNoteCheckPage(fn, options = {}) {
       window.pywebview.api.discard_draft = async (_id, _path, revision) => { drafts.delete(revision); };
       if (window.testSelectionToolbar) {
         const getSettings = window.pywebview.api.get_settings;
-        window.pywebview.api.get_settings = async () => ({ ...await getSettings(), selection_toolbar: { mode: 'auto', delay: 500 } });
+        window.selectionToolbarState = { mode: 'auto', delay: 500 };
+        window.pywebview.api.get_settings = async () => ({ ...await getSettings(), selection_toolbar: { ...window.selectionToolbarState } });
+        window.pywebview.api.set_selection_toolbar = async (mode, delay) => {
+          window.selectionToolbarState = { mode, delay };
+          return { ...window.selectionToolbarState };
+        };
       }
       let holdAttachmentSave = false; let releaseAttachmentSave; let failNextAttachment = false;
       window.attachmentCalls = [];

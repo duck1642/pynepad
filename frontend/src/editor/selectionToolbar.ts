@@ -100,11 +100,12 @@ export function selectionToolbarExtension(
     private hide() {
       clearTimeout(this.timer)
       this.timer = undefined
-      this.toolbar?.remove()
+      const toolbar = this.toolbar
       this.toolbar = null
       this.colorsPopover = null
       this.highlightButton = null
       this.reposition = undefined
+      toolbar?.remove()
     }
     private handleEscape(): boolean {
       if (this.colorsPopover && !this.colorsPopover.hidden) {
@@ -120,7 +121,7 @@ export function selectionToolbarExtension(
       }
       return false
     }
-    private show(context: boolean) {
+    private show(context: boolean, anchor?: { x: number; y: number }) {
       if ((!context && options().mode !== 'auto') || !this.eligible() || !this.view.hasFocus) return
       this.hide()
       const selection = this.view.state.selection.main
@@ -230,10 +231,43 @@ export function selectionToolbarExtension(
       toolbar.setAttribute('aria-label', 'Selection formatting')
       toolbar.addEventListener('pointerdown', (event) => event.preventDefault())
       toolbar.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && this.handleEscape()) {
+        if (event.key === 'Escape') {
+          if (this.colorsPopover && !this.colorsPopover.hidden) {
+            event.preventDefault()
+            event.stopPropagation()
+            this.handleEscape()
+            return
+          }
           event.preventDefault()
           event.stopPropagation()
-          if (!this.toolbar) this.view.focus()
+          this.dismissed = true
+          this.view.contentDOM.focus({ preventScroll: true })
+          this.view.focus()
+          this.hide()
+          return
+        }
+        if (
+          event.key === 'ArrowRight'
+          || event.key === 'ArrowDown'
+          || event.key === 'ArrowLeft'
+          || event.key === 'ArrowUp'
+          || event.key === 'Home'
+          || event.key === 'End'
+        ) {
+          const buttons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')).filter((btn) => {
+            return !btn.closest('[hidden]')
+          })
+          if (!buttons.length) return
+          event.preventDefault()
+          event.stopPropagation()
+          const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+          if (event.key === 'Home') buttons[0].focus()
+          else if (event.key === 'End') buttons[buttons.length - 1].focus()
+          else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            buttons[current === -1 ? 0 : (current + 1) % buttons.length].focus()
+          } else {
+            buttons[current <= 0 ? buttons.length - 1 : current - 1].focus()
+          }
         }
       })
       toolbar.addEventListener('focusout', (event) => {
@@ -327,6 +361,14 @@ export function selectionToolbarExtension(
       const center = this.mouseSelection ? end.left : (from.left + to.right) / 2
       this.reposition = () => {
         const box = toolbar.getBoundingClientRect()
+        if (anchor) {
+          const preferredLeft = anchor.x
+          const preferredTop = anchor.y + 6
+          const top = preferredTop + box.height + 4 <= window.innerHeight ? preferredTop : anchor.y - box.height - 6
+          toolbar.style.left = `${Math.max(4, Math.min(window.innerWidth - box.width - 4, preferredLeft))}px`
+          toolbar.style.top = `${Math.max(4, Math.min(window.innerHeight - box.height - 4, top))}px`
+          return
+        }
         const above = from.top - box.height - 8
         const below = to.bottom + 8
         const top = above >= 4 || from.top > window.innerHeight - to.bottom ? above : below
@@ -334,6 +376,9 @@ export function selectionToolbarExtension(
         toolbar.style.top = `${Math.max(4, Math.min(window.innerHeight - box.height - 4, top))}px`
       }
       this.reposition()
+      if (context) {
+        toolbar.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+      }
     }
     destroy() {
       this.hide()
@@ -343,10 +388,25 @@ export function selectionToolbarExtension(
       window.removeEventListener('resize', this.closeOnScroll)
       this.view.contentDOM.removeEventListener('keydown', this.editorKeyDown, true)
     }
-    onContextMenu(_event: MouseEvent) {
+    onContextMenu(event: MouseEvent) {
+      if (options().mode !== 'context' || !this.eligible() || !this.view.hasFocus) return false
+      if (event.target instanceof Element && event.target.closest('.cm-lp-table-block, .cm-lp-text-embed, .cm-lp-note-embed')) {
+        return false
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      const anchor = event.clientX > 0 || event.clientY > 0 ? { x: event.clientX, y: event.clientY } : undefined
+      this.show(true, anchor)
+      return true
+    }
+    onMouseDown(event: MouseEvent) {
+      if (event.button === 0) {
+        this.mouseSelection = true
+        this.selecting = true
+      }
+      this.hide()
       return false
     }
-    onMouseDown() { this.mouseSelection = true; this.selecting = true; this.hide(); return false }
     onBlur(event: FocusEvent) {
       const next = event.relatedTarget as Node | null
       if (next && this.toolbar?.contains(next)) return false
@@ -355,7 +415,7 @@ export function selectionToolbarExtension(
     }
   }, { eventHandlers: {
     contextmenu(event) { return this.onContextMenu(event) },
-    mousedown() { return this.onMouseDown() },
+    mousedown(event) { return this.onMouseDown(event) },
     blur(event) { return this.onBlur(event) },
   } })
 }

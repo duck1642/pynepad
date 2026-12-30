@@ -5,6 +5,7 @@
     DeletePromptState,
     DocumentEditorHandle,
     DocumentTab,
+    EditorTransferState,
     MovePromptState,
     NoteSnapshot,
     TreeApi,
@@ -17,6 +18,7 @@
     DeletePromptState,
     DocumentEditorHandle,
     DocumentTab,
+    EditorTransferState,
     MovePromptState,
     NoteSnapshot,
     TreeApi,
@@ -304,6 +306,7 @@
   let editors: Record<string, DocumentEditorHandle | undefined> = {}
   let mountedTabKeys = $state<Set<string>>(new Set())
   const pendingInitialSnapshots = new Map<string, LoadedFileSnapshot>()
+  const pendingInitialTransfers = new Map<string, EditorTransferState>()
   function markTabMounted(key: string) {
     if (mountedTabKeys.has(key)) return
     const next = new Set(mountedTabKeys)
@@ -331,6 +334,11 @@
     const snapshot = pendingInitialSnapshots.get(key)
     pendingInitialSnapshots.delete(key)
     return snapshot
+  }
+  function takeInitialTransfer(key: string): EditorTransferState | undefined {
+    const transfer = pendingInitialTransfers.get(key)
+    pendingInitialTransfers.delete(key)
+    return transfer
   }
   let bulkClose = $state<{ paths: string[]; error: string; busy: boolean; cancelable: boolean } | null>(null)
   let bulkCloseChoice: ((choice: 'save' | 'discard' | 'cancel') => void) | undefined
@@ -2132,7 +2140,16 @@
           await Promise.all(inFlight.map((tab) => editors[tab.key]?.waitForSave()))
           await tick()
         }
+        const isExtensionSwapMove =
+          !isDirectory
+          && fileOpenKind(source) !== fileOpenKind(destination)
+          && fileOpenKind(source) !== 'external'
+          && fileOpenKind(destination) !== 'external'
+        const swapTab = isExtensionSwapMove
+          ? noteTabs.find((tab) => notePathKey(tab.path) === notePathKey(source))
+          : undefined
         const dirtyTabs = affectedTabs.filter((tab) => {
+          if (swapTab && tab.key === swapTab.key) return false
           const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
           return status?.dirty || status?.saving || status?.conflict
         })
@@ -2160,6 +2177,10 @@
           }
           movePrompt = null
         }
+
+        const capturedTransfer = swapTab
+          ? (editors[swapTab.key]?.captureTransferState?.() ?? null)
+          : null
 
         const moveResult = await executeWorkspaceMove(
           api,
@@ -2198,6 +2219,10 @@
           if (nextKind !== tab.kind) {
             kindChangedKeys.add(tab.key)
             pendingInitialSnapshots.delete(tab.key)
+            if (capturedTransfer && swapTab && tab.key === swapTab.key) {
+              editors[tab.key]?.markTransferredOut?.()
+              pendingInitialTransfers.set(tab.key, { ...capturedTransfer, path: nextPath })
+            }
             if (!isTabVisible(tab.key)) mountedTabKeys.delete(tab.key)
             if (tab.kind === 'markdown') delete tabOutlines[tab.key]
             return [{ ...tab, path: nextPath, kind: nextKind }]
@@ -2770,6 +2795,7 @@
                   onOpenFile={openFile}
                   onFindMissingFile={(query) => handleOpenSearch('name', { query })}
                   takeInitialSnapshot={() => takeInitialSnapshot(tab.key)}
+                  takeInitialTransfer={() => takeInitialTransfer(tab.key)}
                   onStatusChange={updateTabStatus}
                   onDocumentInfo={updateDocumentInfo}
                   onOutlineChange={updateTabOutline}
@@ -2780,6 +2806,7 @@
                   tabKey={tab.key}
                   filePath={tab.path}
                   takeInitialSnapshot={() => takeInitialSnapshot(tab.key)}
+                  takeInitialTransfer={() => takeInitialTransfer(tab.key)}
                   active={visible}
                   freezeEditors={tabsLocked}
                   workspaceId={workspaceId ?? ''}

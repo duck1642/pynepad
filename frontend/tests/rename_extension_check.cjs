@@ -11,7 +11,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
       const files = new Map([
         ['sample.md', { content: '# Heading\n\nBody text', version: 'v1', has_bom: false }],
       ]);
-      const calls = { saveNote: [], saveText: [], moves: [] };
+      const calls = { saveNote: [], saveText: [], moves: [], drafts: [] };
       const settings = {
         workspaces: ['test'],
         blocked_extensions: [],
@@ -64,8 +64,13 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
           save_session: async () => {},
           get_drafts: async () => [],
           list_draft_paths: async () => [],
-          save_draft: async () => 'd1',
-          discard_draft: async () => {},
+          save_draft: async (_id, path, text, version) => {
+            calls.drafts.push({ op: 'save', path, text, version });
+            return `d-${calls.drafts.length}`;
+          },
+          discard_draft: async (_id, path, revision) => {
+            calls.drafts.push({ op: 'discard', path, revision });
+          },
           read_note: async (_id, filePath) => {
             if (!filePath.toLowerCase().endsWith('.md')) throw new Error('Note must be markdown');
             const f = files.get(filePath);
@@ -94,6 +99,10 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
           read_plan_notes: async () => ({ notes: [], next_index: 0 }),
           plan_link_targets_batch: async () => [],
           commit_move: async (_id, source, destination) => {
+            if (window.failNextMove) {
+              window.failNextMove = false;
+              throw new Error('injected move failure');
+            }
             calls.moves.push({ source, destination });
             const data = files.get(source);
             files.delete(source);
@@ -168,6 +177,61 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction(() => window.extTest.calls.saveNote.length === 1);
     assert.equal(await page.evaluate(() => window.extTest.calls.saveNote[0].filePath), 'sample.md');
+
+    // Dirty .md -> .txt rename WITHOUT saving first: no movePrompt, buffer/draft/dirty/undo preserved!
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' UNSAVED_MD');
+    await page.waitForTimeout(80);
+    assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false);
+    const prevSaveNoteCount = await page.evaluate(() => window.extTest.calls.saveNote.length);
+
+    // Failed move keeps buffer, dirty state, and original tab untouched.
+    await page.evaluate(() => { window.failNextMove = true; });
+    await page.getByRole('button', { name: 'sample.md', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await submitRename('sample.txt');
+    await page.locator('.workspace-message[role="alert"]').waitFor();
+    await page.locator('.note-panel[data-editor-kind="markdown"][data-note-path="sample.md"]').waitFor();
+    assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'));
+
+    // Successful dirty .md -> .txt rename skips movePrompt and transfers buffer + draft + undo.
+    await page.getByRole('button', { name: 'sample.md', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await submitRename('sample.txt');
+    assert.equal(await page.locator('.move-prompt-dialog').count(), 0, 'Dirty extension rename must not force Save via movePrompt');
+    await page.locator('.note-panel[data-editor-kind="text"][data-note-path="sample.txt"]').waitFor();
+    assert.equal(await page.evaluate(() => window.extTest.calls.saveNote.length), prevSaveNoteCount, 'Must not save before rename');
+    assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'), 'Unsaved text must survive extension swap');
+    assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false, 'Dirty state must survive extension swap');
+    await page.waitForFunction(() => window.extTest.calls.drafts.some((d) => d.op === 'save' && d.path === 'sample.txt' && d.text.includes('UNSAVED_MD')));
+    // Undo works across the component swap!
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'), false, 'Undo history must transfer across swap');
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(80);
+    assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'), 'Redo history must transfer across swap');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => window.extTest.calls.saveText.some((c) => c.filePath === 'sample.txt' && c.content.includes('UNSAVED_MD')));
+
+    // Dirty .txt -> .md rename WITHOUT saving first preserves buffer & undo too.
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' UNSAVED_TXT');
+    const prevSaveTextCount = await page.evaluate(() => window.extTest.calls.saveText.length);
+    await page.getByRole('button', { name: 'sample.txt', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await submitRename('sample.md');
+    assert.equal(await page.locator('.move-prompt-dialog').count(), 0);
+    await page.locator('.note-panel[data-editor-kind="markdown"][data-note-path="sample.md"]').waitFor();
+    assert.equal(await page.evaluate(() => window.extTest.calls.saveText.length), prevSaveTextCount);
+    assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_TXT'));
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(80);
+    assert.equal((await page.locator('.cm-content').innerText()).includes('UNSAVED_TXT'), false);
 
     assert.deepEqual(pageErrors, []);
     console.log('rename_extension_check: OK');

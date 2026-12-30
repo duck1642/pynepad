@@ -6,6 +6,7 @@
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
   import {
+    captureEditorHistoryJson,
     createBaseEditorExtensions,
     foldGutterExtension,
     inNoteReplaceExtension,
@@ -14,6 +15,7 @@
     openFindInEditor,
     replaceEditorDocument,
     resolveLanguageByFilename,
+    restoreEditorTransferState,
     tabSizeExtension,
     wordWrapExtension,
     type DocumentLoadReason,
@@ -31,6 +33,7 @@
     LoadedFileSnapshot,
     SearchSnapshot,
   } from '../sharedTypes'
+  import type { EditorTransferState } from '../app/bridgeTypes'
 
   let {
     workspaceId,
@@ -39,6 +42,7 @@
     tabKey,
     filePath,
     takeInitialSnapshot,
+    takeInitialTransfer,
     active,
     freezeEditors = false,
     editorPreferences,
@@ -59,6 +63,7 @@
     tabKey: string
     filePath: string
     takeInitialSnapshot?: () => LoadedFileSnapshot | undefined
+    takeInitialTransfer?: () => EditorTransferState | undefined
     active: boolean
     freezeEditors?: boolean
     editorPreferences: EditorPreferences
@@ -97,6 +102,7 @@
   const languageDesc = $derived(resolveLanguageByFilename(filePath))
   let languageLabel = $derived(languageDesc?.name ?? 'Plain text')
 
+  let pendingTransfer = untrack(() => takeInitialTransfer?.())
   const session = new FileSession({
     entityLabel: 'file',
     draftId: untrack(() => workspaceId),
@@ -104,7 +110,8 @@
     saveDraft: (id, path, text, version) => window.pywebview?.api?.save_draft?.(id, path, text, version) ?? Promise.reject(new Error('Draft storage unavailable')),
     discardDraft: (id, path, revision) => window.pywebview?.api?.discard_draft?.(id, path, revision) ?? Promise.reject(new Error('Draft storage unavailable')),
     initialPath: untrack(() => filePath),
-    initialSnapshot: untrack(() => takeInitialSnapshot?.()),
+    initialSnapshot: pendingTransfer ? undefined : untrack(() => takeInitialSnapshot?.()),
+    initialTransfer: pendingTransfer,
     read: async (targetPath) => {
       const api = window.pywebview?.api
       if (!api?.read_text_file) throw new Error('Backend unavailable')
@@ -214,7 +221,30 @@
   })
 
   function setDocument(content: string, reason: DocumentLoadReason) {
-    replaceEditorDocument(view, content, extensions(content), reason)
+    const transfer = reason === 'initial' ? pendingTransfer : undefined
+    if (reason === 'initial') pendingTransfer = undefined
+    const restored = transfer?.historyJson !== undefined
+      ? restoreEditorTransferState(
+          view,
+          content,
+          extensions(transfer.savedText || content),
+          transfer.historyJson,
+          transfer.selection,
+          transfer.scrollTop,
+        )
+      : false
+    if (!restored) {
+      replaceEditorDocument(view, content, extensions(transfer?.savedText || content), reason)
+      if (transfer?.selection) {
+        const len = view.state.doc.length
+        view.dispatch({
+          selection: {
+            anchor: Math.max(0, Math.min(len, transfer.selection.anchor)),
+            head: Math.max(0, Math.min(len, transfer.selection.head)),
+          },
+        })
+      }
+    }
     if (view) cursor = editorCursor(view.state)
   }
 
@@ -291,6 +321,19 @@
   export function getDirtySnapshot(): SearchSnapshot | null {
     return session.dirty && session.path ? { path: session.path, content: session.text } : null
   }
+  export function captureTransferState(): EditorTransferState | null {
+    const base = session.captureTransfer()
+    if (!base) return null
+    if (!view) return base
+    const main = view.state.selection.main
+    return {
+      ...base,
+      historyJson: captureEditorHistoryJson(view),
+      selection: { anchor: main.anchor, head: main.head },
+      scrollTop: view.scrollDOM.scrollTop,
+    }
+  }
+  export function markTransferredOut() { session.markTransferredOut() }
   export function getCompareSnapshot() {
     return {
       path: session.path ?? '',

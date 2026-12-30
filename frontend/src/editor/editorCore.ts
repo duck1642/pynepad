@@ -1,5 +1,5 @@
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
   bracketMatching,
   foldGutter,
@@ -668,6 +668,45 @@ export function isClickOnScrollbar(event: MouseEvent, container: HTMLElement): b
 }
 
 export type DocumentLoadReason = 'initial' | 'reload'
+
+export function captureEditorHistoryJson(view: EditorView): unknown {
+  return view.state.toJSON({ history: historyField }).history
+}
+
+export function restoreEditorTransferState(
+  view: EditorView,
+  content: string,
+  extensions: Extension,
+  historyJson: unknown,
+  selection?: { anchor: number; head: number },
+  scrollTop?: number,
+): boolean {
+  const normalizedDoc = content.replace(/\r\n?/g, '\n')
+  const clampedSelection = selection
+    ? {
+        anchor: Math.max(0, Math.min(normalizedDoc.length, selection.anchor)),
+        head: Math.max(0, Math.min(normalizedDoc.length, selection.head)),
+      }
+    : { anchor: 0, head: 0 }
+  try {
+    const nextState = EditorState.fromJSON(
+      {
+        doc: normalizedDoc,
+        selection: { ranges: [clampedSelection], main: 0 },
+        history: historyJson,
+      },
+      { extensions },
+      { history: historyField },
+    )
+    view.setState(nextState)
+    if (typeof scrollTop === 'number' && Number.isFinite(scrollTop) && scrollTop >= 0) {
+      view.scrollDOM.scrollTop = scrollTop
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 export function replaceEditorDocument(
   view: EditorView,

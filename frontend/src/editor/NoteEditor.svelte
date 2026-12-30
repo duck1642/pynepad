@@ -9,7 +9,7 @@
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
   import ReadSearch from './ReadSearch.svelte'
-  import { inNoteReplaceExtension, isClickOnScrollbar, openFindInEditor, replaceEditorDocument, type DocumentLoadReason } from './editorCore'
+  import { captureEditorHistoryJson, inNoteReplaceExtension, isClickOnScrollbar, openFindInEditor, replaceEditorDocument, restoreEditorTransferState, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
@@ -50,6 +50,7 @@
     SearchSnapshot,
     SurfaceMode,
   } from '../sharedTypes'
+  import type { EditorTransferState } from '../app/bridgeTypes'
 
   const markdownParser = new Marked(createHighlightMarked(() => highlightColors))
 
@@ -61,6 +62,7 @@
     tabKey,
     notePath,
     takeInitialSnapshot,
+    takeInitialTransfer,
     active,
     freezeEditors = false,
     editorPreferences,
@@ -93,6 +95,7 @@
     tabKey: string
     notePath: string
     takeInitialSnapshot?: () => LoadedFileSnapshot | undefined
+    takeInitialTransfer?: () => EditorTransferState | undefined
     active: boolean
     freezeEditors?: boolean
     editorPreferences: EditorPreferences
@@ -159,6 +162,7 @@
   let prevMediaMode: NoteMode | undefined
   let prevMediaActive: boolean | undefined
 
+  let pendingTransfer = untrack(() => takeInitialTransfer?.())
   const session = new FileSession({
     entityLabel: 'note',
     draftId: untrack(() => workspaceId),
@@ -166,7 +170,8 @@
     saveDraft: (id, path, text, version) => window.pywebview?.api?.save_draft?.(id, path, text, version) ?? Promise.reject(new Error('Draft storage unavailable')),
     discardDraft: (id, path, revision) => window.pywebview?.api?.discard_draft?.(id, path, revision) ?? Promise.reject(new Error('Draft storage unavailable')),
     initialPath: untrack(() => notePath),
-    initialSnapshot: untrack(() => takeInitialSnapshot?.()),
+    initialSnapshot: pendingTransfer ? undefined : untrack(() => takeInitialSnapshot?.()),
+    initialTransfer: pendingTransfer,
     read: async (targetPath) => {
       const api = window.pywebview?.api
       if (!api) throw new Error('Backend unavailable')
@@ -747,12 +752,35 @@
 
   function setDocument(content: string, reason: DocumentLoadReason) {
     const outerScroller = panel?.querySelector<HTMLElement>('.note-scroll') ?? null
-    replaceEditorDocument(view, content, extensions(content), reason, outerScroller)
-    if (reason === 'initial' && mode === 'live') {
-      const prefix = extractFrontmatterPrefix(view.state.doc)
-      const fm = prefix ? parseFrontmatter(prefix) : null
-      if (fm && fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
-        view.dispatch({ selection: { anchor: fm.bodyStart } })
+    const transfer = reason === 'initial' ? pendingTransfer : undefined
+    if (reason === 'initial') pendingTransfer = undefined
+    const restored = transfer?.historyJson !== undefined
+      ? restoreEditorTransferState(
+          view,
+          content,
+          extensions(transfer.savedText || content),
+          transfer.historyJson,
+          transfer.selection,
+          transfer.scrollTop,
+        )
+      : false
+    if (!restored) {
+      replaceEditorDocument(view, content, extensions(transfer?.savedText || content), reason, outerScroller)
+      if (transfer?.selection) {
+        const len = view.state.doc.length
+        view.dispatch({
+          selection: {
+            anchor: Math.max(0, Math.min(len, transfer.selection.anchor)),
+            head: Math.max(0, Math.min(len, transfer.selection.head)),
+          },
+        })
+      }
+      if (reason === 'initial' && mode === 'live' && !transfer) {
+        const prefix = extractFrontmatterPrefix(view.state.doc)
+        const fm = prefix ? parseFrontmatter(prefix) : null
+        if (fm && fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
+          view.dispatch({ selection: { anchor: fm.bodyStart } })
+        }
       }
     }
     cursor = editorCursor(view.state)
@@ -852,6 +880,19 @@
   export function getDirtySnapshot(): SearchSnapshot | null {
     return session.dirty && session.path ? { path: session.path, content: session.text } : null
   }
+  export function captureTransferState(): EditorTransferState | null {
+    const base = session.captureTransfer()
+    if (!base) return null
+    if (!view) return base
+    const main = view.state.selection.main
+    return {
+      ...base,
+      historyJson: captureEditorHistoryJson(view),
+      selection: { anchor: main.anchor, head: main.head },
+      scrollTop: view.scrollDOM.scrollTop,
+    }
+  }
+  export function markTransferredOut() { session.markTransferredOut() }
   export function getCompareSnapshot() {
     return {
       path: session.path ?? '',

@@ -1,4 +1,5 @@
 import type { DocumentLoadReason } from '../editor/editorCore'
+import type { EditorTransferState } from './bridgeTypes'
 import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from '../sharedTypes'
 import { parseHistoryError, type ParsedHistoryError } from './historyError'
 
@@ -27,6 +28,7 @@ export type FileSessionOptions = {
   onDocumentLoaded: (content: string, reason: DocumentLoadReason) => void
   onInitialLoadFinished?: () => void
   initialSnapshot?: LoadedFileSnapshot
+  initialTransfer?: EditorTransferState
   entityLabel?: 'note' | 'file'
   draftId?: string
   getDraft?: (id: string, path: string) => Promise<RecoveryDraft[]>
@@ -73,6 +75,7 @@ export class FileSession {
   private draftRevision = 0
   private restoredWithoutEdit = false
   private discardedCurrentContent = false
+  private suppressDisposeDraft = false
   private externalCheckPromise: Promise<void> | undefined
   private externalCheckPending = false
 
@@ -85,6 +88,48 @@ export class FileSession {
   }
 
   start() {
+    const transfer = this.options.initialTransfer
+    this.options.initialTransfer = undefined
+    if (transfer) {
+      this.path = transfer.path
+      this.version = transfer.version
+      this.savedText = transfer.savedText
+      this.hasBom = transfer.hasBom
+      this.text = transfer.text
+      this.conflict = transfer.conflict
+      this.diskVersion = transfer.diskVersion
+      this.diskText = transfer.diskText
+      this.diskHasBom = transfer.diskHasBom
+      this.missing = false
+      this.message = ''
+      this.options.onDocumentLoaded(transfer.text, 'initial')
+      this.scheduleExternalCheck()
+      if (this.dirty && this.options.saveDraft && this.options.draftId) {
+        const oldRevs = transfer.oldDraftRevisions ?? []
+        const newPath = transfer.path
+        const newText = transfer.text
+        const newVersion = transfer.version
+        this.loadingPromise = this.queueDraftSave(newPath, newText, newVersion)
+          .then(async () => {
+            if (!this.options.discardDraft || !this.options.draftId) return
+            for (const entry of oldRevs) {
+              if (entry.path === newPath) continue
+              try {
+                await this.options.discardDraft(this.options.draftId, entry.path, entry.revision)
+              } catch {
+                // Keep old draft silently if removal fails; new draft is already persisted.
+              }
+            }
+          })
+          .finally(() => {
+            if (!this.disposed) this.options.onInitialLoadFinished?.()
+          })
+      } else {
+        this.options.onInitialLoadFinished?.()
+        this.loadingPromise = Promise.resolve()
+      }
+      return
+    }
     const initial = this.options.initialSnapshot
     this.options.initialSnapshot = undefined
     if (initial) {
@@ -111,13 +156,35 @@ export class FileSession {
     this.loadingPromise = this.load()
   }
 
+  captureTransfer(): EditorTransferState | null {
+    if (!this.path) return null
+    const oldDraftRevisions = Array.from(this.ownedDrafts.entries()).map(([path, revision]) => ({ path, revision }))
+    return {
+      path: this.path,
+      previousPath: this.path,
+      text: this.text,
+      savedText: this.savedText,
+      version: this.version,
+      hasBom: this.hasBom,
+      conflict: this.conflict,
+      diskVersion: this.diskVersion,
+      diskText: this.diskText,
+      diskHasBom: this.diskHasBom,
+      oldDraftRevisions,
+    }
+  }
+
+  markTransferredOut() {
+    this.suppressDisposeDraft = true
+  }
+
   dispose() {
     this.disposed = true
     this.operation += 1
     clearTimeout(this.saveTimer)
     this.clearDraftTimers()
     clearTimeout(this.externalTimer)
-    if (this.dirty && !this.restoredWithoutEdit && !this.discardedCurrentContent && this.path) {
+    if (!this.suppressDisposeDraft && this.dirty && !this.restoredWithoutEdit && !this.discardedCurrentContent && this.path) {
       void this.queueDraftSave(this.path, this.text, this.version)
     }
     const resolve = this.chooseClose

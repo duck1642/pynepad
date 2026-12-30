@@ -81,6 +81,23 @@ export type DocumentTab = {
   kind: DocumentKind
 }
 
+export type EditorTransferState = {
+  path: string
+  previousPath: string
+  text: string
+  savedText: string
+  version: string
+  hasBom: boolean
+  conflict: boolean
+  diskVersion: string
+  diskText: string
+  diskHasBom: boolean
+  historyJson?: unknown
+  selection?: { anchor: number; head: number }
+  scrollTop?: number
+  oldDraftRevisions?: Array<{ path: string; revision: string }>
+}
+
 export type DocumentEditorHandle = {
   save: (expected?: string) => Promise<boolean>
   prepareClose: () => Promise<boolean>
@@ -91,6 +108,8 @@ export type DocumentEditorHandle = {
   checkExternalNow: () => Promise<void>
   hasUnsavedWork: () => boolean
   getDirtySnapshot?: () => SearchSnapshot | null
+  captureTransferState?: () => EditorTransferState | null
+  markTransferredOut?: () => void
   getCompareSnapshot?: () => {
     path: string
     version?: string

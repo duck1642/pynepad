@@ -97,6 +97,7 @@ def sort_items(items: list[FileTreeItem], sort_mode: str) -> list[FileTreeItem]:
 
 OPEN_DELAY = 0.2
 CLOSED_DELAY = 5.0
+WATCHER_TIMEOUT = 0.2
 SCAN_WORKERS = 2
 
 
@@ -235,7 +236,7 @@ class FileTree:
         self._sort_mode = "alphabetic"
         self._closed = False
         self._watcher_error: str | None = None
-        self._observer = Observer()
+        self._observer = Observer(timeout=WATCHER_TIMEOUT)
         self._workers: list[threading.Thread] = []
         try:
             self._observer.schedule(ChangeHandler(self), str(self.root), recursive=True)

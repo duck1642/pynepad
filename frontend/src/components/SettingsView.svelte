@@ -789,8 +789,13 @@
 
   function scrollToGroup(groupId: string) {
     activeGroupId = groupId
-    const target = scrollEl?.querySelector<HTMLElement>(`[data-settings-group="${groupId}"]`)
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!scrollEl) return
+    const target = scrollEl.querySelector<HTMLElement>(`[data-settings-group="${groupId}"]`)
+    if (!target) return
+    const containerRect = scrollEl.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const top = scrollEl.scrollTop + (targetRect.top - containerRect.top)
+    scrollEl.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
 
   function switchScope(next: Scope) {

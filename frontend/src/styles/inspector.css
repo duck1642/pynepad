@@ -323,7 +323,7 @@
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .outline-header-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
-.outline-header-btn.active { background: var(--accent-soft); color: var(--accent-ink); }
+.outline-header-btn.active { background: var(--bg-hover); color: var(--ink); }
 .outline-header-btn:disabled { opacity: 0.35; }
 
 /* Toggleable filter input */
@@ -599,8 +599,8 @@
   .outline-seg-btn.dock-tab,
   .dock-title { font-size: 0.8462rem; }
   .outline-tab-count { display: none; }
-  .outline-header-actions { gap: 0; }
-  .outline-header-btn { width: 20px; height: 20px; flex: 0 0 20px; }
+  .outline-header-actions { gap: 2px; }
+  .outline-header-btn { width: 22px; height: 22px; flex: 0 0 22px; }
 }
 @container (max-width: 215px) {
   .outline-header:not(.is-solo) .inspector-inline-action { display: none; }

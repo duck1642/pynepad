@@ -1813,39 +1813,6 @@
     action: () => void
   }>>([
     {
-      id: 'search',
-      label: 'Search',
-      title: appSettings.effectiveShortcuts.search
-        ? `Search (${formatShortcutDisplay(appSettings.effectiveShortcuts.search)})`
-        : 'Search',
-      icon: 'search' as const,
-      size: 18,
-      disabled: false,
-      action: () => handleOpenSearch(),
-    },
-    {
-      id: 'commands',
-      label: 'Command palette',
-      title: appSettings.effectiveShortcuts.command_palette
-        ? `Command palette (${formatShortcutDisplay(appSettings.effectiveShortcuts.command_palette)})`
-        : 'Command palette',
-      icon: 'terminal' as const,
-      size: 18,
-      disabled: false,
-      action: () => handleOpenCommandPalette(),
-    },
-    {
-      id: 'new-note',
-      label: 'New note',
-      title: appSettings.effectiveShortcuts.new_note
-        ? `New note (${formatShortcutDisplay(appSettings.effectiveShortcuts.new_note)})`
-        : 'New note',
-      icon: 'file-plus' as const,
-      size: 18,
-      disabled: !workspaceId || creating,
-      action: () => void createEntry('note'),
-    },
-    {
       id: 'graph',
       label: 'Graph view',
       title: graphTabOpen && graphTabActive ? 'Close graph tab' : 'Open graph tab',
@@ -2633,14 +2600,6 @@
               </button>
             </PopupMenu>
           </details>
-          <button
-            type="button"
-            class="icon-button sidebar-add-workspace-btn"
-            disabled={addWorkspaceDisabled}
-            onclick={addWorkspace}
-            aria-label="Add workspace"
-            title="Add workspace..."
-          ><Icon name="plus" size={16} /></button>
         </footer>
       {/snippet}
     </FileTreePanel>
@@ -2835,7 +2794,8 @@
         <section class="empty-state"><h2>No note selected</h2><p>Choose a workspace to see its files.</p></section>
       {:else if !loadingWorkspace}
         <section class="empty-state" aria-live="polite">
-          <h2>Select a workspace</h2><p>Choose a workspace from the file panel.</p>
+          <h2>Select a workspace</h2><p>Choose a workspace from the file panel or add a folder to begin.</p>
+          <button type="button" class="text-button empty-add-workspace-btn" disabled={addWorkspaceDisabled} onclick={addWorkspace}>Add workspace...</button>
         </section>
       {/if}
       {#if workspaceId && !loadingWorkspace}

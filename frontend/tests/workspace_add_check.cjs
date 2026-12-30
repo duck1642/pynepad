@@ -53,8 +53,9 @@ withNoteCheckPage(async ({ page }) => {
   await page.locator('.cmd-search-dropdown').getByText('Add workspace...').click();
   await page.locator('.workspace-picker > summary[title="resolved/second"]').waitFor();
   await page.evaluate(() => window.choice = 'third');
-  await page.getByRole('button', { name: 'Add workspace', exact: true }).click();
+  assert.equal(await page.locator('.sidebar-add-workspace-btn').count(), 0, 'Separate sidebar + button should be removed');
+  await menu();
   await page.locator('.workspace-picker > summary[title="resolved/third"]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.opened), ['resolved/first', 'resolved/second', 'resolved/third']);
-  console.log('Workspace menu, footer shortcut, cancel and command palette passed');
+  console.log('Workspace menu, cancel and command palette passed');
 }).catch(error => { console.error(error); process.exitCode = 1; });

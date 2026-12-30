@@ -46,7 +46,7 @@
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
-  import TopBar from './components/TopBar.svelte'
+  import TopBar, { type TopBarMenuActions } from './components/TopBar.svelte'
   import {
     activateTab,
     activeKeyOfFocusedPane,
@@ -1894,6 +1894,64 @@
     navigateForward,
     openSettings: openSettingsTab,
   }))
+  let topBarMenuActions = $derived<TopBarMenuActions>({
+    hasWorkspace: Boolean(workspaceId),
+    hasActiveTab: Boolean(activeTabKey),
+    isMarkdown: activeTab?.kind === 'markdown',
+    canGoBack,
+    canGoForward,
+    canCompareWithDisk: Boolean(activeTabKey && tabStatuses[activeTabKey]?.conflict),
+    disabled: tabsLocked || moving,
+    creating,
+    shortcuts: {
+      newNote: appSettings.effectiveShortcuts.new_note ? formatShortcutDisplay(appSettings.effectiveShortcuts.new_note) : undefined,
+      save: appSettings.effectiveShortcuts.save ? formatShortcutDisplay(appSettings.effectiveShortcuts.save) : undefined,
+      closeTab: appSettings.effectiveShortcuts.close_tab ? formatShortcutDisplay(appSettings.effectiveShortcuts.close_tab) : undefined,
+      search: appSettings.effectiveShortcuts.search ? formatShortcutDisplay(appSettings.effectiveShortcuts.search) : undefined,
+      commandPalette: appSettings.effectiveShortcuts.command_palette ? formatShortcutDisplay(appSettings.effectiveShortcuts.command_palette) : undefined,
+      contentSearch: appSettings.effectiveShortcuts.content_search ? formatShortcutDisplay(appSettings.effectiveShortcuts.content_search) : undefined,
+      contentReplace: appSettings.effectiveShortcuts.content_replace ? formatShortcutDisplay(appSettings.effectiveShortcuts.content_replace) : undefined,
+      insertTemplate: appSettings.effectiveShortcuts.insert_template ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_template) : undefined,
+      insertDate: appSettings.effectiveShortcuts.insert_current_date ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_current_date) : undefined,
+      insertTime: appSettings.effectiveShortcuts.insert_current_time ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_current_time) : undefined,
+      toggleFilesPanel: appSettings.effectiveShortcuts.toggle_files_panel ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_files_panel) : undefined,
+      toggleOutlinePanel: appSettings.effectiveShortcuts.toggle_outline_panel ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_outline_panel) : undefined,
+      toggleReadMode: appSettings.effectiveShortcuts.toggle_read_mode ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_read_mode) : undefined,
+      toggleSourceLive: appSettings.effectiveShortcuts.toggle_source_live ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_source_live) : undefined,
+      navigateBack: appSettings.effectiveShortcuts.navigate_back ? formatShortcutDisplay(appSettings.effectiveShortcuts.navigate_back) : undefined,
+      navigateForward: appSettings.effectiveShortcuts.navigate_forward ? formatShortcutDisplay(appSettings.effectiveShortcuts.navigate_forward) : undefined,
+      openSettings: appSettings.effectiveShortcuts.open_settings ? formatShortcutDisplay(appSettings.effectiveShortcuts.open_settings) : undefined,
+    },
+    onNewNote: () => void createEntry('note'),
+    onAddWorkspace: () => void addWorkspace(),
+    onSave: () => {
+      const instance = activeTabKey ? editors[activeTabKey] : undefined
+      if (!instance) return
+      if (!instance.closeStatus().dirty) {
+        void instance.checkExternalNow()
+        return
+      }
+      void instance.save()
+    },
+    onCloseTab: () => { if (activeTabKey) void closeNoteTab(activeTabKey) },
+    onCompareSaved: () => openDiff('saved'),
+    onCompareDisk: () => openDiff('disk'),
+    onOpenLocalHistory: openLocalHistory,
+    onOpenSettings: openSettingsTab,
+    onFindInFile: () => { if (activeTabKey) editors[activeTabKey]?.openFind?.() },
+    onSearchContent: () => handleOpenSearch('content'),
+    onReplaceContent: () => handleOpenSearch('content', { replace: true }),
+    onInsertTemplate: () => { void templates.openPicker() },
+    onInsertDate: () => templates.insertCurrentValue('date'),
+    onInsertTime: () => templates.insertCurrentValue('time'),
+    onToggleReadMode: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
+    onToggleSourceLive: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
+    onToggleGraph: toggleGraphView,
+    onNavigateBack: navigateBack,
+    onNavigateForward: navigateForward,
+    onQuickSearch: () => handleOpenSearch('name'),
+    onCommandPalette: handleOpenCommandPalette,
+  })
   function fileIconFor(name: string) {
     return classifyFileIcon(name, wsSettings.appearance.file_icons.extensions)
   }
@@ -2443,6 +2501,7 @@
     bind:viewMenuOpen
     zoomPercent={appSettings.zoomPercent}
     inert={modalOpen}
+    menuActions={topBarMenuActions}
     onToggleFilePanel={toggleFilePanel}
     onToggleOutlinePanel={toggleOutlinePanel}
     onToggleEditorViewSetting={toggleEditorViewSetting}

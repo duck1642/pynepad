@@ -53,11 +53,16 @@
 .compact-menu summary { list-style: none; cursor: pointer; }
 .compact-menu-content { left: 0; top: calc(100% + 6px); min-width: 224px; }
 .compact-menu-content .menu-item { display: block; width: 100%; text-align: left; }
-.compact-menu-content .view-menu-content { position: static; box-shadow: none; border: 0; }
-.view-menu { position: relative; }
-.view-menu > summary { list-style: none; cursor: pointer; }
-.view-menu > summary::-webkit-details-marker { display: none; }
-.view-menu-content { top: calc(100% + 6px); left: 0; min-width: 210px; }
+.compact-menu-content .view-menu-content,
+.compact-menu-content .app-menu-content { position: static; box-shadow: none; border: 0; }
+.view-menu,
+.app-menu { position: relative; }
+.view-menu > summary,
+.app-menu > summary { list-style: none; cursor: pointer; }
+.view-menu > summary::-webkit-details-marker,
+.app-menu > summary::-webkit-details-marker { display: none; }
+.view-menu-content,
+.app-menu-content { top: calc(100% + 6px); left: 0; min-width: 232px; }
 .menu-sidebar-toggle {
   width: 28px;
   height: 28px;

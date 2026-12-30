@@ -202,6 +202,39 @@
   let overflowMenus = $derived(menuKeys.slice(visibleMenuCount))
   let compact = $derived(visibleMenuCount === 0)
 
+  let prevVisibleMenuCount: number | undefined
+  $effect(() => {
+    const next = visibleMenuCount
+    const prev = prevVisibleMenuCount
+    prevVisibleMenuCount = next
+    if (prev === undefined || prev === next) return
+    const openKey =
+      fileMenuOpen ? 'file'
+        : editMenuOpen ? 'edit'
+          : viewMenuOpen ? 'view'
+            : navigateMenuOpen ? 'navigate'
+              : helpMenuOpen ? 'help'
+                : null
+    if (!openKey) return
+    const idx = menuKeys.indexOf(openKey)
+    const wasInline = idx < prev
+    const isInline = idx < next
+    if (wasInline === isInline) return
+    closeAllMenus()
+    if (compactMenu) compactMenu.open = false
+    requestAnimationFrame(() => {
+      if (!menuContainer) return
+      if (isInline) {
+        const inlineSummaries = menuContainer.querySelectorAll<HTMLElement>(
+          ':scope > details.app-menu > summary, :scope > details.view-menu > summary',
+        )
+        inlineSummaries[idx]?.focus()
+      } else {
+        menuContainer.querySelector<HTMLElement>('.compact-menu > summary')?.focus()
+      }
+    })
+  })
+
   function handleFlyoutKeydown(key: 'file' | 'edit' | 'view' | 'navigate' | 'help', event: KeyboardEvent) {
     const details = (event.currentTarget as HTMLElement).closest('details')
     if (!details) return

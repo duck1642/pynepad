@@ -13,7 +13,12 @@
     const preservePlacement = details.matches('.workspace-picker') || surface.classList.contains('settings-content')
     function placePopup() {
       if (!details?.open || preservePlacement) return
-      if ((surface.classList.contains('view-menu-content') || surface.classList.contains('flyout-panel')) && getComputedStyle(surface).position === 'static') return
+      if ((surface.classList.contains('view-menu-content') || surface.classList.contains('flyout-panel')) && getComputedStyle(surface).position === 'static') {
+        surface.style.maxHeight = ''
+        surface.style.overflowY = ''
+        surface.style.overscrollBehavior = ''
+        return
+      }
       const anchor = details.getBoundingClientRect()
       if (settingsViewport) {
         const bounds = settingsViewport.getBoundingClientRect()

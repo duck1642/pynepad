@@ -493,13 +493,35 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
             const body = state.sliceDoc(from + 2, to - 2)
             const parsed = parseHighlightBody(body, colorMap)
             if (!parsed) return
+            const contentFrom = from + 2 + parsed.prefixLength
+            const contentTo = to - 2
+            if (active) {
+              // Keep active highlight delimiters and color prefix legible outside the tinted backing.
+              if (contentFrom > from) {
+                ranges.push(Decoration.mark({ class: 'cm-lp-syntax cm-lp-highlight-syntax' }).range(from, contentFrom))
+              }
+              if (contentFrom < contentTo) {
+                ranges.push(Decoration.mark({
+                  class: 'cm-lp-highlight',
+                  attributes: { style: `--hl-color: ${parsed.hex}` },
+                }).range(contentFrom, contentTo))
+              }
+              if (contentTo < to) {
+                ranges.push(Decoration.mark({ class: 'cm-lp-syntax cm-lp-highlight-syntax' }).range(contentTo, to))
+              }
+              return
+            }
             ranges.push(Decoration.mark({
               class: 'cm-lp-highlight',
               attributes: { style: `--hl-color: ${parsed.hex}` },
             }).range(from, to))
             if (parsed.prefixLength > 0) {
-              addHideOrSyntax(from + 2, from + 2 + parsed.prefixLength, active)
+              addHideOrSyntax(from + 2, from + 2 + parsed.prefixLength, false)
             }
+            for (const mark of node.getChildren(markName)) {
+              addHideOrSyntax(mark.from, mark.to, false)
+            }
+            return
           } else {
             const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
             ranges.push(Decoration.mark({ class: cls }).range(from, to))

@@ -463,6 +463,7 @@ def _save_workspace_bytes(
     workspace_root: Path | None = None,
     relative_path: str | None = None,
     history_reason: HistoryReason = "save",
+    skip_history: bool = False,
     phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> str:
     """Replace an unchanged workspace file atomically using a nearby temporary file."""
@@ -499,7 +500,7 @@ def _save_workspace_bytes(
         except FileNotFoundError as error:
             raise NoteConflictError(f"{label} was deleted or moved") from error
 
-        if history is not None:
+        if history is not None and not skip_history:
             if phase_callback is not None:
                 phase_callback("local_history")
             if workspace_root is None or relative_path is None:
@@ -571,6 +572,7 @@ def _save_workspace_bytes(
         temporary = None
         if (
             history is not None
+            and not skip_history
             and workspace_root is not None
             and relative_path is not None
         ):
@@ -611,6 +613,7 @@ def save_note(
     *,
     history: LocalHistoryStore | None = None,
     history_reason: HistoryReason = "save",
+    skip_history: bool = False,
     phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> NoteSnapshot:
     """Replace an unchanged note with UTF-8 content (with BOM when has_bom is True)."""
@@ -620,8 +623,9 @@ def save_note(
         not isinstance(content, str)
         or not isinstance(expected_version, str)
         or not isinstance(has_bom, bool)
+        or type(skip_history) is not bool
     ):
-        raise TypeError("Content, expected version, and BOM flag must have valid types")
+        raise TypeError("Content, expected version, BOM flag, and skip_history must have valid types")
     path = note_path(root, relative)
     data = _encode_utf8_with_bom(content, has_bom)
     version = _save_workspace_bytes(
@@ -633,6 +637,7 @@ def save_note(
         workspace_root=root,
         relative_path=relative,
         history_reason=history_reason,
+        skip_history=skip_history,
         phase_callback=phase_callback,
     )
     return {
@@ -731,6 +736,7 @@ def save_text_file(
     *,
     history: LocalHistoryStore | None = None,
     history_reason: HistoryReason = "save",
+    skip_history: bool = False,
     phase_callback: Callable[[SavePhase], None] | None = None,
 ) -> TextFileSnapshot:
     """Replace an unchanged workspace text file atomically (writing BOM if has_bom)."""
@@ -740,8 +746,9 @@ def save_text_file(
         not isinstance(content, str)
         or not isinstance(expected_version, str)
         or not isinstance(has_bom, bool)
+        or type(skip_history) is not bool
     ):
-        raise TypeError("Content, expected version, and BOM flag must have valid types")
+        raise TypeError("Content, expected version, BOM flag, and skip_history must have valid types")
     path = workspace_file_path(root, relative)
     data = _encode_utf8_with_bom(content, has_bom)
     if len(data) > TEXT_FILE_MAX_BYTES:
@@ -756,6 +763,7 @@ def save_text_file(
         workspace_root=root,
         relative_path=relative,
         history_reason=history_reason,
+        skip_history=skip_history,
         phase_callback=phase_callback,
     )
     return {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import hashlib
 import ntpath
 import os
@@ -13,6 +14,7 @@ import stat
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, TypedDict, cast
 
@@ -31,13 +33,159 @@ _CODE_TO_REASON: dict[str, HistoryReason] = {
     "t": "restore",
 }
 _WINDOWS_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.15, 0.25)
-_SNAPSHOT_NAME = re.compile(
+_MAX_PUBLISH_ATTEMPTS = 5
+_HEADER_MAGIC = b"PYNH1\n"
+_HEADER_MAX_BYTES = 256
+_HEADER_PATTERN = re.compile(
+    rb"^PYNH1\ncreated_ns:(\d+)\nsha256:([0-9a-f]{64})\n\n"
+)
+_V2_SNAPSHOT_NAME = re.compile(
+    r"^(\d{8})-(\d{6})-([srlt])-([0-9a-f]{8})\.snp$"
+)
+_LEGACY_SNAPSHOT_NAME = re.compile(
     r"^(\d{20})-(?:(save|replace|link-rewrite|restore|[srlt])-)?"
     r"([0-9a-f]{64})-([0-9a-f]{8})\.(?:snapshot|snp)$"
 )
 _BUCKET_NAME = re.compile(r"^(?:[0-9a-f]{32}|[0-9a-f]{64})$")
 _CHUNK_SIZE = 1024 * 1024
 HistoryReason = Literal["save", "replace", "link-rewrite", "restore"]
+HistoryErrorCategory = Literal[
+    "path_too_long",
+    "disk_full",
+    "permission_denied",
+    "file_locked",
+    "collision_exhausted",
+    "outside_workspace",
+    "symlink_rejected",
+    "damaged_snapshot",
+    "unknown",
+]
+
+
+def _classify_os_error(error: OSError) -> tuple[HistoryErrorCategory, str]:
+    winerror = getattr(error, "winerror", None)
+    errnum = getattr(error, "errno", None)
+    if winerror in (206, 123) or errnum == errno.ENAMETOOLONG:
+        code = f"winerror={winerror}" if winerror is not None else f"errno={errnum}"
+        return "path_too_long", code
+    if winerror in (112, 39) or errnum == errno.ENOSPC:
+        code = f"winerror={winerror}" if winerror is not None else f"errno={errnum}"
+        return "disk_full", code
+    if winerror in (32, 33) or errnum in (
+        errno.EBUSY,
+        getattr(errno, "ETXTBSY", errno.EBUSY),
+    ):
+        code = f"winerror={winerror}" if winerror is not None else f"errno={errnum}"
+        return "file_locked", code
+    if winerror == 5 or errnum in (errno.EACCES, errno.EPERM):
+        code = f"winerror={winerror}" if winerror is not None else f"errno={errnum}"
+        return "permission_denied", code
+    if winerror is not None:
+        return "unknown", f"winerror={winerror}"
+    if errnum is not None:
+        return "unknown", f"errno={errnum}"
+    return "unknown", type(error).__name__
+
+
+class LocalHistoryStorageError(OSError):
+    """Structured error raised when Local History storage cannot complete an operation."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        category: HistoryErrorCategory,
+        operation: str,
+        error_code: str,
+        path: str,
+        errno_value: int | None = None,
+        winerror_value: int | None = None,
+    ) -> None:
+        super().__init__(errno_value, message, path, winerror_value)
+        self.message = message
+        self.category = category
+        self.operation = operation
+        self.error_code = error_code
+        self.path = path
+
+    def __str__(self) -> str:
+        return self.message
+
+    def to_payload(self) -> dict[str, str]:
+        return {
+            "category": self.category,
+            "operation": self.operation,
+            "error_code": self.error_code,
+            "path": self.path,
+            "message": self.message,
+        }
+
+
+def _raise_storage_error(
+    relative_path: str,
+    operation: str,
+    error: OSError,
+    *,
+    target_path: Path | None = None,
+    fallback_category: HistoryErrorCategory | None = None,
+) -> LocalHistoryStorageError:
+    category, code = _classify_os_error(error)
+    if category == "unknown" and fallback_category is not None:
+        category = fallback_category
+    display_path = str(target_path) if target_path is not None else str(error.filename or relative_path)
+    summary_by_category: dict[HistoryErrorCategory, str] = {
+        "path_too_long": "the history path is too long",
+        "disk_full": "the disk is full",
+        "permission_denied": "access to history storage was denied",
+        "file_locked": "a history file is locked by another process",
+        "collision_exhausted": "could not generate a unique snapshot filename",
+        "outside_workspace": "history storage must stay outside the workspace",
+        "symlink_rejected": "history storage cannot follow a link or junction",
+        "damaged_snapshot": "a history snapshot is damaged",
+        "unknown": str(error) or "unexpected storage error",
+    }
+    detail = summary_by_category[category]
+    message = f"Could not save local history for {relative_path}: {detail} ({error})"
+    return LocalHistoryStorageError(
+        message,
+        category=category,
+        operation=operation,
+        error_code=code,
+        path=display_path,
+        errno_value=getattr(error, "errno", None),
+        winerror_value=getattr(error, "winerror", None),
+    )
+
+
+def _format_v2_header(created_ns: int, version: str) -> bytes:
+    return f"PYNH1\ncreated_ns:{created_ns}\nsha256:{version}\n\n".encode("ascii")
+
+
+def _parse_v2_header(prefix: bytes) -> tuple[int, str, int] | None:
+    """Return (created_ns, sha256_hex, payload_offset) or None if invalid."""
+    if not prefix.startswith(_HEADER_MAGIC):
+        return None
+    match = _HEADER_PATTERN.match(prefix)
+    if match is None:
+        return None
+    return int(match.group(1)), match.group(2).decode("ascii"), match.end()
+
+
+def _fallback_created_ns_from_v2_name(date_part: str, time_part: str) -> int:
+    try:
+        dt = datetime.strptime(f"{date_part}{time_part}", "%Y%m%d%H%M%S").replace(
+            tzinfo=UTC
+        )
+        return int(dt.timestamp()) * 1_000_000_000
+    except ValueError:
+        return 0
+
+
+def _is_snapshot_filename(name: str) -> bool:
+    return (
+        _V2_SNAPSHOT_NAME.fullmatch(name) is not None
+        or _LEGACY_SNAPSHOT_NAME.fullmatch(name) is not None
+    )
 
 
 def _short_hash(value: str) -> str:
@@ -45,20 +193,34 @@ def _short_hash(value: str) -> str:
     return hashlib.sha256(os.fsencode(value)).hexdigest()[:32]
 
 
-def _replace_with_windows_retry(source: str | Path, destination: str | Path) -> None:
-    """Retry transient Windows sharing violations (WinError 5/32) during atomic replace."""
-    for attempt in range(len(_WINDOWS_RETRY_DELAYS) + 1):
-        try:
-            os.replace(source, destination)
-            return
-        except PermissionError as error:
-            if (
-                os.name != "nt"
-                or getattr(error, "winerror", None) not in (5, 32)
-                or attempt == len(_WINDOWS_RETRY_DELAYS)
-            ):
+def _publish_file_without_replacement(source: str | Path, destination: str | Path) -> None:
+    """Publish a staged snapshot atomically without overwriting an existing file."""
+    if os.name == "nt":
+        for attempt in range(len(_WINDOWS_RETRY_DELAYS) + 1):
+            try:
+                # os.rename on Windows uses MoveFile semantics and refuses to overwrite.
+                os.rename(source, destination)
+                return
+            except FileExistsError:
                 raise
-            time.sleep(_WINDOWS_RETRY_DELAYS[attempt])
+            except PermissionError as error:
+                if (
+                    getattr(error, "winerror", None) not in (5, 32)
+                    or attempt == len(_WINDOWS_RETRY_DELAYS)
+                ):
+                    raise
+                # Windows can report WinError 5/32 transiently even if the target exists.
+                if Path(destination).exists() or Path(destination).is_symlink():
+                    raise FileExistsError(
+                        errno.EEXIST, "Snapshot destination already exists", str(destination)
+                    ) from error
+                time.sleep(_WINDOWS_RETRY_DELAYS[attempt])
+    else:
+        os.link(source, destination)
+        try:
+            os.unlink(source)
+        except OSError:
+            pass
 
 
 class HistoryVersionConflict(Exception):
@@ -123,7 +285,13 @@ class LocalHistoryStore:
         root = Path(workspace_root).resolve(strict=True)
         directory = self.data_directory.resolve(strict=False)
         if directory == root or directory.is_relative_to(root):
-            raise OSError("Local history storage must stay outside the workspace")
+            raise LocalHistoryStorageError(
+                "Local history storage must stay outside the workspace",
+                category="outside_workspace",
+                operation="resolve_directory",
+                error_code="OUTSIDE_WORKSPACE",
+                path=str(directory),
+            )
         workspace_key = _short_hash(_workspace_identity(root))
         path_key = _short_hash(_path_identity(relative_path))
         bucket = directory / workspace_key / path_key
@@ -134,10 +302,22 @@ class LocalHistoryStore:
                 continue
             is_junction = getattr(part, "is_junction", lambda: False)()
             if stat.S_ISLNK(mode) or is_junction:
-                raise OSError("Local history storage cannot follow a link or junction")
+                raise LocalHistoryStorageError(
+                    "Local history storage cannot follow a link or junction",
+                    category="symlink_rejected",
+                    operation="resolve_directory",
+                    error_code="SYMLINK_REJECTED",
+                    path=str(part),
+                )
         resolved_bucket = bucket.resolve(strict=False)
         if not resolved_bucket.is_relative_to(directory):
-            raise OSError("Local history entry resolves outside its data directory")
+            raise LocalHistoryStorageError(
+                "Local history entry resolves outside its data directory",
+                category="outside_workspace",
+                operation="resolve_directory",
+                error_code="OUTSIDE_WORKSPACE",
+                path=str(resolved_bucket),
+            )
         return resolved_bucket
 
     def plan_path_moves(
@@ -314,29 +494,55 @@ class LocalHistoryStore:
         return failures
 
     @staticmethod
-    def _entries(directory: Path) -> list[tuple[Path, int, str, str]]:
-        entries: list[tuple[Path, int, str, str]] = []
+    def _read_v2_header(path: Path) -> tuple[int, str, int] | None:
+        with open_shared_binary(path) as stream:
+            prefix = stream.read(_HEADER_MAX_BYTES)
+        return _parse_v2_header(prefix)
+
+    @classmethod
+    def _entries(cls, directory: Path) -> list[tuple[Path, int, str, str, bool]]:
+        """Return (path, created_ns, version, reason, is_v2) sorted oldest first."""
+        entries: list[tuple[Path, int, str, str, bool]] = []
         try:
             candidates = directory.iterdir()
         except FileNotFoundError:
             return entries
         for candidate in candidates:
-            match = _SNAPSHOT_NAME.fullmatch(candidate.name)
-            if match is None:
+            v2_match = _V2_SNAPSHOT_NAME.fullmatch(candidate.name)
+            legacy_match = None if v2_match is not None else _LEGACY_SNAPSHOT_NAME.fullmatch(candidate.name)
+            if v2_match is None and legacy_match is None:
                 continue
             try:
                 mode = candidate.lstat().st_mode
             except OSError:
                 continue
-            if stat.S_ISREG(mode):
-                raw_reason = match.group(2) or "save"
+            if not stat.S_ISREG(mode):
+                continue
+            if v2_match is not None:
+                reason = _CODE_TO_REASON[v2_match.group(3)]
+                try:
+                    parsed = cls._read_v2_header(candidate)
+                except OSError:
+                    parsed = None
+                if parsed is not None:
+                    created_ns, version, _offset = parsed
+                else:
+                    created_ns = _fallback_created_ns_from_v2_name(
+                        v2_match.group(1), v2_match.group(2)
+                    )
+                    version = ""
+                entries.append((candidate, created_ns, version, reason, True))
+            else:
+                assert legacy_match is not None
+                raw_reason = legacy_match.group(2) or "save"
                 reason = _CODE_TO_REASON.get(raw_reason, raw_reason)
                 entries.append(
                     (
                         candidate,
-                        int(match.group(1)),
-                        match.group(3),
+                        int(legacy_match.group(1)),
+                        legacy_match.group(3),
                         reason,
+                        False,
                     )
                 )
         entries.sort(key=lambda entry: (entry[1], entry[0].name))
@@ -349,6 +555,27 @@ class LocalHistoryStore:
             for chunk in iter(lambda: file.read(_CHUNK_SIZE), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+    @staticmethod
+    def _v2_payload_hash(path: Path) -> str | None:
+        with open_shared_binary(path) as file:
+            prefix = file.read(_HEADER_MAX_BYTES)
+            parsed = _parse_v2_header(prefix)
+            if parsed is None:
+                return None
+            _created_ns, expected_version, offset = parsed
+            digest = hashlib.sha256()
+            digest.update(prefix[offset:])
+            for chunk in iter(lambda: file.read(_CHUNK_SIZE), b""):
+                digest.update(chunk)
+            actual = digest.hexdigest()
+            return actual if actual == expected_version else None
+
+    @staticmethod
+    def _format_v2_snapshot_name(created_ns: int, reason_code: str) -> str:
+        dt = datetime.fromtimestamp(created_ns / 1_000_000_000, tz=UTC)
+        stamp = dt.strftime("%Y%m%d-%H%M%S")
+        return f"{stamp}-{reason_code}-{secrets.token_hex(4)}.snp"
 
     def record_current_file(
         self,
@@ -363,14 +590,24 @@ class LocalHistoryStore:
         """Persist current source bytes only if they match the expected version."""
         if reason not in ("save", "replace", "link-rewrite", "restore"):
             raise ValueError("Unsupported local history reason")
-        directory = self._entry_directory(workspace_root, relative_path)
-        directory.mkdir(parents=True, exist_ok=True)
+        operation = "resolve_directory"
+        directory: Path | None = None
         temporary: str | None = None
         try:
-            digest = hashlib.sha256()
+            directory = self._entry_directory(workspace_root, relative_path)
+            operation = "create_directory"
+            directory.mkdir(parents=True, exist_ok=True)
+
+            operation = "read_source"
             with open_shared_binary(source_path) as source:
                 if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                     raise ValueError("Local history can only snapshot regular files")
+                raw_digest = hashlib.sha256()
+                entries = self._entries(directory)
+                latest_created_ns = entries[-1][1] if entries else 0
+                created_ns = max(time.time_ns(), latest_created_ns + 1)
+
+                operation = "stage_snapshot"
                 with tempfile.NamedTemporaryFile(
                     dir=directory,
                     prefix=".pending-",
@@ -378,22 +615,29 @@ class LocalHistoryStore:
                     delete=False,
                 ) as staged:
                     temporary = staged.name
+                    placeholder_header = _format_v2_header(created_ns, "0" * 64)
+                    staged.write(placeholder_header)
                     for chunk in iter(lambda: source.read(_CHUNK_SIZE), b""):
-                        digest.update(chunk)
+                        raw_digest.update(chunk)
                         staged.write(chunk)
+                    version = raw_digest.hexdigest()
+                    if version != expected_version:
+                        raise HistoryVersionConflict(
+                            "File changed while local history was captured"
+                        )
+                    final_header = _format_v2_header(created_ns, version)
+                    staged.seek(0)
+                    staged.write(final_header)
                     staged.flush()
                     os.fsync(staged.fileno())
 
-            version = digest.hexdigest()
-            if version != expected_version:
-                raise HistoryVersionConflict(
-                    "File changed while local history was captured"
-                )
-
-            entries = self._entries(directory)
             if entries and entries[-1][2] == version:
                 try:
-                    is_duplicate = self._file_hash(entries[-1][0]) == version
+                    latest_path, _latest_ns, _latest_ver, _latest_reason, latest_is_v2 = entries[-1]
+                    if latest_is_v2:
+                        is_duplicate = self._v2_payload_hash(latest_path) == version
+                    else:
+                        is_duplicate = self._file_hash(latest_path) == version
                 except OSError:
                     # A damaged or unreadable latest snapshot must not suppress a
                     # fresh copy of the verified workspace bytes.
@@ -405,20 +649,41 @@ class LocalHistoryStore:
                         self._prune(entries)
                     return
 
-            latest_created_ns = entries[-1][1] if entries else 0
-            created_ns = max(time.time_ns(), latest_created_ns + 1)
             reason_code = _REASON_CODES[reason]
-            snapshot = directory / (
-                f"{created_ns:020d}-{reason_code}-{version}-"
-                f"{secrets.token_hex(4)}.snp"
-            )
-            _replace_with_windows_retry(temporary, snapshot)
-            temporary = None
+            operation = "publish_snapshot"
+            last_collision: FileExistsError | None = None
+            for _attempt in range(_MAX_PUBLISH_ATTEMPTS):
+                snapshot = directory / self._format_v2_snapshot_name(
+                    created_ns, reason_code
+                )
+                try:
+                    _publish_file_without_replacement(temporary, snapshot)
+                    temporary = None
+                    break
+                except FileExistsError as collision:
+                    last_collision = collision
+                    continue
+            else:
+                raise LocalHistoryStorageError(
+                    f"Could not save local history for {relative_path}: could not generate a unique snapshot filename after {_MAX_PUBLISH_ATTEMPTS} attempts",
+                    category="collision_exhausted",
+                    operation="publish_snapshot",
+                    error_code="COLLISION_EXHAUSTED",
+                    path=str(directory),
+                    errno_value=errno.EEXIST,
+                    winerror_value=getattr(last_collision, "winerror", None),
+                ) from last_collision
+
             if not defer_prune:
                 self._prune(self._entries(directory))
+        except (LocalHistoryStorageError, HistoryVersionConflict, ValueError):
+            raise
         except OSError as error:
-            raise OSError(
-                f"Could not save local history for {relative_path}: {error}"
+            raise _raise_storage_error(
+                relative_path,
+                operation,
+                error,
+                target_path=directory if directory is not None else self.data_directory,
             ) from error
         finally:
             if temporary is not None:
@@ -429,10 +694,10 @@ class LocalHistoryStore:
 
     def _prune(
         self,
-        entries: list[tuple[Path, int, str, str]],
+        entries: list[tuple[Path, int, str, str, bool]],
     ) -> None:
         retained = {path.name for path, *_rest in entries[-self.keep:]}
-        for path, _created_ns, _version, _reason in entries:
+        for path, _created_ns, _version, _reason, _is_v2 in entries:
             if path.name not in retained:
                 path.unlink()
 
@@ -495,7 +760,7 @@ class LocalHistoryStore:
 
                 with os.scandir(bucket_path) as snapshots:
                     for snapshot_entry in snapshots:
-                        if _SNAPSHOT_NAME.fullmatch(snapshot_entry.name) is None:
+                        if not _is_snapshot_filename(snapshot_entry.name):
                             continue
                         if snapshot_entry.is_symlink():
                             raise OSError("Local History usage cannot follow a link or junction")
@@ -543,7 +808,7 @@ class LocalHistoryStore:
 
     def _list_entries(self, directory: Path) -> list[HistoryEntry]:
         entries: list[HistoryEntry] = []
-        for path, created_ns, version, reason in self._entries(directory):
+        for path, created_ns, version, reason, _is_v2 in self._entries(directory):
             entries.append(
                 {
                     "id": path.name,
@@ -565,7 +830,7 @@ class LocalHistoryStore:
     def _read_snapshot(self, directory: Path, snapshot_id: str) -> HistorySnapshot:
         if (
             not isinstance(snapshot_id, str)
-            or _SNAPSHOT_NAME.fullmatch(snapshot_id) is None
+            or not _is_snapshot_filename(snapshot_id)
         ):
             raise ValueError("Invalid local history version id")
         entry = next(
@@ -574,11 +839,31 @@ class LocalHistoryStore:
         )
         if entry is None:
             raise FileNotFoundError("Local history version no longer exists")
-        path, created_ns, version, reason = entry
+        path, created_ns, version, reason, is_v2 = entry
         with open_shared_binary(path) as stream:
-            data = stream.read()
+            raw = stream.read()
+        if is_v2:
+            parsed = _parse_v2_header(raw[:_HEADER_MAX_BYTES])
+            if parsed is None:
+                raise LocalHistoryStorageError(
+                    f"Local history snapshot is damaged (invalid header): {path.name}",
+                    category="damaged_snapshot",
+                    operation="read_snapshot",
+                    error_code="INVALID_HEADER",
+                    path=str(path),
+                )
+            created_ns, version, offset = parsed
+            data = raw[offset:]
+        else:
+            data = raw
         if hashlib.sha256(data).hexdigest() != version:
-            raise OSError(f"Local history snapshot is damaged: {path.name}")
+            raise LocalHistoryStorageError(
+                f"Local history snapshot is damaged: {path.name}",
+                category="damaged_snapshot",
+                operation="read_snapshot",
+                error_code="CHECKSUM_MISMATCH",
+                path=str(path),
+            )
         return {
             "id": path.name,
             "created_ns": created_ns,

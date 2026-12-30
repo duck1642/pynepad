@@ -1,6 +1,7 @@
 """Translate PyWebView API calls into backend operations."""
 
 import hashlib
+import json
 import os
 import posixpath
 import sqlite3
@@ -19,6 +20,7 @@ from backend.app import recovery
 from backend.app.local_history import (
     HistoryEntry,
     HistoryUsage,
+    LocalHistoryStorageError,
     LocalHistoryStore,
 )
 from backend.app.save_diagnostics import (
@@ -1602,6 +1604,19 @@ class Bridge:
         """Compatibility alias for replacing the set of watched open tabs."""
         self.set_open_files(workspace_id, paths)
 
+    @staticmethod
+    def _format_history_error(error: LocalHistoryStorageError) -> LocalHistoryStorageError:
+        payload = json.dumps(error.to_payload(), ensure_ascii=False, separators=(",", ":"))
+        return LocalHistoryStorageError(
+            f"{error.message} [pynepad-history-error:{payload}]",
+            category=error.category,
+            operation=error.operation,
+            error_code=error.error_code,
+            path=error.path,
+            errno_value=getattr(error, "errno", None),
+            winerror_value=getattr(error, "winerror", None),
+        )
+
     def save_note(
         self,
         workspace_id: str,
@@ -1610,6 +1625,7 @@ class Bridge:
         version: str,
         has_bom: bool = False,
         diagnostic_source: object = "manual",
+        skip_history: bool = False,
     ) -> NoteSnapshot:
         diagnostics = self._save_diagnostics
         source = (
@@ -1634,6 +1650,7 @@ class Bridge:
                     version,
                     has_bom,
                     history=self._history,
+                    skip_history=skip_history,
                     phase_callback=set_phase if diagnostics is not None else None,
                 )
                 set_phase("post_save_refresh")
@@ -1641,6 +1658,10 @@ class Bridge:
                     self._recheck_index(path)
                 except Exception:
                     pass
+        except LocalHistoryStorageError as error:
+            if diagnostics is not None:
+                diagnostics.record(source, phase, error)
+            raise self._format_history_error(error) from error
         except Exception as error:
             if diagnostics is not None:
                 diagnostics.record(source, phase, error)
@@ -1657,6 +1678,7 @@ class Bridge:
         version: str,
         has_bom: bool = False,
         diagnostic_source: object = "manual",
+        skip_history: bool = False,
     ) -> TextFileSnapshot:
         diagnostics = self._save_diagnostics
         source = (
@@ -1681,6 +1703,7 @@ class Bridge:
                     version,
                     has_bom,
                     history=self._history,
+                    skip_history=skip_history,
                     phase_callback=set_phase if diagnostics is not None else None,
                 )
                 if tree.ignore.is_ignore_file(Path(path)):
@@ -1690,6 +1713,10 @@ class Bridge:
                         self._recheck_index(path)
                     except Exception:
                         pass
+        except LocalHistoryStorageError as error:
+            if diagnostics is not None:
+                diagnostics.record(source, phase, error)
+            raise self._format_history_error(error) from error
         except Exception as error:
             if diagnostics is not None:
                 diagnostics.record(source, phase, error)

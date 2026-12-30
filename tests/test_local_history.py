@@ -11,7 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.app.bridge import Bridge
-from backend.app.local_history import HistoryReason, LocalHistoryStore, _path_identity
+from backend.app.local_history import (
+    HistoryReason,
+    LocalHistoryStorageError,
+    LocalHistoryStore,
+    _path_identity,
+)
 from backend.services.workspace_ops import editable_regular_files_under_move
 from backend.modules.notes import (
     UTF8_BOM,
@@ -220,7 +225,7 @@ class LocalHistoryStoreTests(unittest.TestCase):
 
     def test_workspace_usage_counts_only_regular_snapshots_for_that_workspace(self) -> None:
         usage_store = LocalHistoryStore(self.data / "usage")
-        expected_sizes = []
+        expected_on_disk = 0
         for relative, payload in (("note.md", b"one"), ("src/tool.py", b"two-two")):
             source = self.root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
@@ -228,7 +233,8 @@ class LocalHistoryStoreTests(unittest.TestCase):
             usage_store.record_current_file(
                 self.root, relative, source, hashlib.sha256(payload).hexdigest()
             )
-            expected_sizes.append(len(payload))
+            bucket = usage_store._entry_directory(self.root, relative)
+            expected_on_disk += sum(p.stat().st_size for p in bucket.iterdir() if p.is_file())
 
         first_bucket = usage_store._entry_directory(self.root, "note.md")
         (first_bucket / ".pending-test.tmp").write_bytes(b"ignored temporary data")
@@ -247,7 +253,7 @@ class LocalHistoryStoreTests(unittest.TestCase):
 
         self.assertEqual(
             usage_store.workspace_usage(self.root),
-            {"snapshot_count": 2, "size_bytes": sum(expected_sizes)},
+            {"snapshot_count": 2, "size_bytes": expected_on_disk},
         )
 
     def test_workspace_usage_of_missing_store_is_zero_without_creating_it(self) -> None:
@@ -714,9 +720,12 @@ class BridgeLocalHistoryTests(unittest.TestCase):
             snapshot["version"],
         )
 
+        bucket = self.bridge._history._entry_directory(self.root, "note.md")
+        actual_size = sum(p.stat().st_size for p in bucket.iterdir() if p.is_file())
+        self.assertGreater(actual_size, len(previous))
         self.assertEqual(
             self.bridge.get_local_history_usage(self.workspace),
-            {"snapshot_count": 1, "size_bytes": len(previous)},
+            {"snapshot_count": 1, "size_bytes": actual_size},
         )
 
     @unittest.skipUnless(os.name == "nt", "Windows rename semantics")
@@ -1665,6 +1674,242 @@ class BridgeLocalHistoryTests(unittest.TestCase):
                 self.assertNotIn(str(inside_recovery), " ".join(warnings))
             finally:
                 bridge._close()
+
+    def test_v2_filename_header_and_same_second_ordering(self) -> None:
+        import re
+
+        note = self.root / "note.md"
+        base_ns = 1_767_096_000_000_000_000  # fixed UTC second
+        contents = [b"first\r\n", UTF8_BOM + b"second\r\n", b"third\x00bytes\n"]
+        with patch("backend.app.local_history.time.time_ns", return_value=base_ns):
+            for idx, payload in enumerate(contents):
+                note.write_bytes(payload)
+                self.bridge._history.record_current_file(
+                    self.root,
+                    "note.md",
+                    note,
+                    hashlib.sha256(payload).hexdigest(),
+                    reason=("save", "replace", "link-rewrite")[idx],  # type: ignore[arg-type]
+                )
+        entries = self.bridge._history.list_entries(self.root, "note.md")
+        self.assertEqual(len(entries), 3)
+        for entry, expected_reason, offset in zip(
+            entries, ("save", "replace", "link-rewrite"), (0, 1, 2)
+        ):
+            self.assertEqual(len(entry["id"]), 30)
+            self.assertRegex(entry["id"], r"^\d{8}-\d{6}-[srlt]-[0-9a-f]{8}\.snp$")
+            self.assertEqual(entry["reason"], expected_reason)
+            self.assertEqual(entry["created_ns"], base_ns + offset)
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "note.md")],
+            contents,
+        )
+        # Verify raw on-disk header fields.
+        bucket = self.bridge._history._entry_directory(self.root, "note.md")
+        raw = (bucket / entries[0]["id"]).read_bytes()
+        self.assertTrue(raw.startswith(b"PYNH1\n"))
+        self.assertIn(f"created_ns:{base_ns}\n".encode("ascii"), raw)
+        self.assertIn(
+            f"sha256:{hashlib.sha256(contents[0]).hexdigest()}\n\n".encode("ascii"),
+            raw,
+        )
+        self.assertTrue(raw.endswith(contents[0]))
+        # Check long Windows profile path stays well under MAX_PATH (260).
+        projected = (
+            len("C:\\Users\\")
+            + 100
+            + len("\\pynepad\\history\\")
+            + len(bucket.parent.name)
+            + 1
+            + len(bucket.name)
+            + 1
+            + len(entries[0]["id"])
+        )
+        self.assertLess(projected, 260)
+
+    def test_v2_collision_retries_and_exhaustion(self) -> None:
+        note = self.root / "collide.md"
+        note.write_bytes(b"payload")
+        version = hashlib.sha256(b"payload").hexdigest()
+        store = self.bridge._history
+        bucket = store._entry_directory(self.root, "collide.md")
+        bucket.mkdir(parents=True, exist_ok=True)
+        attempts = 0
+        from backend.app import local_history as lh_mod
+
+        real_publish = lh_mod._publish_file_without_replacement
+
+        def collide_four_times(src: object, dst: object) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts <= 4:
+                raise FileExistsError(errno.EEXIST, "forced collision", str(dst))
+            real_publish(src, dst)
+
+        with patch("backend.app.local_history._publish_file_without_replacement", side_effect=collide_four_times):
+            store.record_current_file(self.root, "collide.md", note, version)
+        self.assertEqual(attempts, 5)
+        self.assertEqual(len(store.list_entries(self.root, "collide.md")), 1)
+
+        note.write_bytes(b"payload-2")
+        version2 = hashlib.sha256(b"payload-2").hexdigest()
+        exhaust_attempts = 0
+
+        def always_collide(_src: object, dst: object) -> None:
+            nonlocal exhaust_attempts
+            exhaust_attempts += 1
+            raise FileExistsError(errno.EEXIST, "forced collision", str(dst))
+
+        with patch("backend.app.local_history._publish_file_without_replacement", side_effect=always_collide):
+            with self.assertRaises(LocalHistoryStorageError) as ctx:
+                store.record_current_file(self.root, "collide.md", note, version2)
+        self.assertEqual(exhaust_attempts, 5)
+        self.assertEqual(ctx.exception.category, "collision_exhausted")
+        self.assertEqual(ctx.exception.operation, "publish_snapshot")
+        self.assertEqual(list(bucket.glob(".pending-*.tmp")), [])
+
+    def test_mixed_legacy_and_v2_ordering_dedup_move_retention_and_restore(self) -> None:
+        note = self.root / "mixed.md"
+        store = LocalHistoryStore(self.app_data / "history", keep=3)
+        bucket = store._entry_directory(self.root, "mixed.md")
+        bucket.mkdir(parents=True, exist_ok=True)
+        v1_data = b"legacy-dot-snapshot"
+        v1_hash = hashlib.sha256(v1_data).hexdigest()
+        v1_ns = 1_700_000_000_000_000_000
+        (bucket / f"{v1_ns:020d}-save-{v1_hash}-1111aaaa.snapshot").write_bytes(v1_data)
+
+        v2_legacy_data = b"legacy-dot-snp"
+        v2_legacy_hash = hashlib.sha256(v2_legacy_data).hexdigest()
+        v2_legacy_ns = v1_ns + 1_000_000_000
+        (bucket / f"{v2_legacy_ns:020d}-r-{v2_legacy_hash}-2222bbbb.snp").write_bytes(
+            v2_legacy_data
+        )
+
+        # Dedup against latest legacy .snp must skip duplicate write.
+        note.write_bytes(v2_legacy_data)
+        store.record_current_file(self.root, "mixed.md", note, v2_legacy_hash)
+        self.assertEqual(len(store.list_entries(self.root, "mixed.md")), 2)
+
+        # Add a new v2 snapshot after legacy entries.
+        v3_data = UTF8_BOM + b"new-v2-entry\r\n"
+        v3_hash = hashlib.sha256(v3_data).hexdigest()
+        note.write_bytes(v3_data)
+        with patch("backend.app.local_history.time.time_ns", return_value=v2_legacy_ns + 2_000_000_000):
+            store.record_current_file(self.root, "mixed.md", note, v3_hash)
+
+        entries = store.list_entries(self.root, "mixed.md")
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(
+            [item["data"] for item in store.list_snapshots(self.root, "mixed.md")],
+            [v1_data, v2_legacy_data, v3_data],
+        )
+        # Adding a fourth prunes the oldest legacy .snapshot.
+        v4_data = b"fourth-entry"
+        v4_hash = hashlib.sha256(v4_data).hexdigest()
+        note.write_bytes(v4_data)
+        with patch("backend.app.local_history.time.time_ns", return_value=v2_legacy_ns + 3_000_000_000):
+            store.record_current_file(self.root, "mixed.md", note, v4_hash)
+        entries_after = store.list_entries(self.root, "mixed.md")
+        self.assertEqual(len(entries_after), 3)
+        self.assertEqual(
+            [item["data"] for item in store.list_snapshots(self.root, "mixed.md")],
+            [v2_legacy_data, v3_data, v4_data],
+        )
+        # Verify move rekeys mixed bucket cleanly.
+        if os.name == "nt":
+            self.bridge.commit_move(self.workspace, "mixed.md", "moved-mixed.md", None, [])
+            self.assertEqual(
+                [item["data"] for item in store.list_snapshots(self.root, "moved-mixed.md")],
+                [v2_legacy_data, v3_data, v4_data],
+            )
+            # Verify exact-byte restore from legacy entry in moved mixed bucket.
+            moved_entries = store.list_entries(self.root, "moved-mixed.md")
+            restored = self.bridge.restore_local_history_snapshot(
+                self.workspace,
+                "moved-mixed.md",
+                moved_entries[0]["id"],
+                v4_hash,
+            )
+            self.assertEqual((self.root / "moved-mixed.md").read_bytes(), v2_legacy_data)
+            self.assertEqual(restored["version"], v2_legacy_hash)
+
+    def test_damaged_v2_header_and_payload_errors_and_dedup_recovery(self) -> None:
+        note = self.root / "damaged.md"
+        note.write_bytes(b"healthy")
+        healthy_hash = hashlib.sha256(b"healthy").hexdigest()
+        store = self.bridge._history
+        bucket = store._entry_directory(self.root, "damaged.md")
+        bucket.mkdir(parents=True, exist_ok=True)
+        bad_header_name = "20261230-120000-s-aaaaaaaa.snp"
+        (bucket / bad_header_name).write_bytes(b"PYNH9\nbad header\n\nhealthy")
+        with self.assertRaises(LocalHistoryStorageError) as ctx:
+            store.read_snapshot(self.root, "damaged.md", bad_header_name)
+        self.assertEqual(ctx.exception.category, "damaged_snapshot")
+        self.assertEqual(ctx.exception.error_code, "INVALID_HEADER")
+
+        bad_payload_name = "20261230-120001-s-bbbbbbbb.snp"
+        (bucket / bad_payload_name).write_bytes(
+            f"PYNH1\ncreated_ns:1767096001000000000\nsha256:{healthy_hash}\n\ntampered".encode("ascii")
+        )
+        with self.assertRaises(LocalHistoryStorageError) as ctx2:
+            store.read_snapshot(self.root, "damaged.md", bad_payload_name)
+        self.assertEqual(ctx2.exception.category, "damaged_snapshot")
+        self.assertEqual(ctx2.exception.error_code, "CHECKSUM_MISMATCH")
+
+        # Damaged latest snapshot must NOT suppress a fresh valid snapshot of the same bytes.
+        store.record_current_file(self.root, "damaged.md", note, healthy_hash)
+        entries = store.list_entries(self.root, "damaged.md")
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(store.read_snapshot(self.root, "damaged.md", entries[-1]["id"])["data"], b"healthy")
+
+    def test_error_classification_and_bridge_marker(self) -> None:
+        note = self.root / "note.md"
+        note.write_bytes(b"before")
+        initial = self.bridge.read_note(self.workspace, "note.md")
+        cases = [
+            (OSError(errno.ENAMETOOLONG, "too long", None, 206), "path_too_long"),
+            (OSError(errno.ENOSPC, "no space", None, 112), "disk_full"),
+            (PermissionError(errno.EACCES, "denied", None, 5), "permission_denied"),
+            (PermissionError(errno.EACCES, "locked", None, 32), "file_locked"),
+            (OSError(errno.EIO, "io failure"), "unknown"),
+        ]
+        for exc, expected_category in cases:
+            with self.subTest(category=expected_category):
+                with patch("backend.app.local_history.Path.mkdir", side_effect=exc):
+                    with self.assertRaises(LocalHistoryStorageError) as ctx:
+                        self.bridge.save_note(
+                            self.workspace, "note.md", "after", initial["version"]
+                        )
+                self.assertEqual(ctx.exception.category, expected_category)
+                self.assertIn("[pynepad-history-error:", str(ctx.exception))
+                self.assertIn(f'"category":"{expected_category}"', str(ctx.exception))
+                self.assertEqual(note.read_bytes(), b"before")
+
+    def test_skip_history_bypasses_once_and_preserves_conflict_checks(self) -> None:
+        note = self.root / "note.md"
+        note.write_bytes(b"v1")
+        s1 = self.bridge.read_note(self.workspace, "note.md")
+        with patch.object(self.bridge._history, "record_current_file", side_effect=AssertionError("should be skipped")):
+            s2 = self.bridge.save_note(
+                self.workspace, "note.md", "v2", s1["version"], skip_history=True
+            )
+        self.assertEqual(note.read_bytes(), b"v2")
+        self.assertEqual(self.bridge._history.list_entries(self.root, "note.md"), [])
+
+        # Next normal save captures history again.
+        s3 = self.bridge.save_note(self.workspace, "note.md", "v3", s2["version"])
+        self.assertEqual(
+            [item["data"] for item in self.bridge._history.list_snapshots(self.root, "note.md")],
+            [b"v2"],
+        )
+
+        # Conflict check still runs when skip_history=True.
+        note.write_bytes(b"external")
+        with self.assertRaises(NoteConflictError):
+            self.bridge.save_note(
+                self.workspace, "note.md", "v4", s3["version"], skip_history=True
+            )
+        self.assertEqual(note.read_bytes(), b"external")
 
 
 if __name__ == "__main__":

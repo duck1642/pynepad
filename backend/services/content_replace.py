@@ -30,7 +30,11 @@ from backend.services.content_search import (
     _path_key,
 )
 from backend.services.file_kinds import is_editor_text_file
-from backend.services.workspace_ignore import WorkspaceIgnore, _is_regular_non_junction
+from backend.services.workspace_ignore import (
+    WorkspaceIgnore,
+    _is_regular_non_junction,
+    open_shared_binary,
+)
 
 MAX_REPLACE_FILES = 500
 MAX_PREVIEW_LINES_PER_FILE = 10
@@ -137,14 +141,7 @@ def _read_versioned_text(root: Path, relative: str) -> tuple[str, str, bool] | N
         is_markdown = relative.lower().endswith(".md")
         if not is_markdown and info.st_size > TEXT_FILE_MAX_BYTES:
             return None
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
-        try:
-            file = os.fdopen(descriptor, "rb")
-        except BaseException:
-            os.close(descriptor)
-            raise
-        with file:
+        with open_shared_binary(path, pre_stat=info) as file:
             opened = os.fstat(file.fileno())
             if (
                 not stat.S_ISREG(opened.st_mode)

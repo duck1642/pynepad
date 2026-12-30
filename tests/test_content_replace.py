@@ -86,6 +86,31 @@ class ContentReplaceTests(unittest.TestCase):
 
         self.assertEqual(calls, ["is_junction:linked"])
 
+    def test_read_versioned_text_rejects_leaf_replaced_between_stat_and_open(self) -> None:
+        from backend.services import content_replace
+
+        note = self.root / "swap.md"
+        note.write_text("original\n", encoding="utf-8")
+        decoy = self.root / "decoy.md"
+        decoy.write_text("replacement\n", encoding="utf-8")
+        real_open = content_replace.open_shared_binary
+        swapped = False
+
+        def swapping_open(candidate: Path, *, pre_stat: object = None):
+            nonlocal swapped
+            if candidate.name == "swap.md":
+                swapped = True
+                # Simulate an external writer atomically replacing the leaf with a different inode.
+                decoy.replace(note)
+                return real_open(note)
+            return real_open(candidate, pre_stat=pre_stat)  # type: ignore[arg-type]
+
+        with patch.object(content_replace, "open_shared_binary", side_effect=swapping_open):
+            result = content_replace._read_versioned_text(self.root, "swap.md")
+
+        self.assertTrue(swapped)
+        self.assertIsNone(result)
+
     def test_literal_preview_and_apply_preserves_bom_and_crlf(self) -> None:
         note = self.root / "note.md"
         note.write_bytes(UTF8_BOM + b"# Title\r\nhello world\r\nhello \\1\r\n")

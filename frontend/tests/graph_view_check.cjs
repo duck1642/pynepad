@@ -402,7 +402,7 @@ async function startFixtureServer() {
 
     const statusText = await page.locator('.graph-status-pill').textContent()
     assert.ok(statusText.includes('19 notes'), `Expected 19 notes in status pill, got: ${statusText}`)
-    assert.ok(statusText.includes('90 FPS'), `Expected 90 FPS in status pill, got: ${statusText}`)
+    assert.ok(statusText.includes('FPS cap 90'), `Expected FPS cap 90 in status bar, got: ${statusText}`)
 
     // Screenshot: Global dark
     await page.screenshot({ path: path.join(OUT_DIR, 'global-dark.png') })

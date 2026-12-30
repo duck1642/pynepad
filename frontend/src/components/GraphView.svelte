@@ -59,6 +59,7 @@
   let query = $state('')
   let parsedTokens = $derived(parseGraphQuery(query))
   let settingsOpen = $state(false)
+  let showFilterExamples = $state(false)
   let sectionsOpen = $state({
     filters: true,
     groups: false,
@@ -744,11 +745,21 @@
                         class="graph-filter-input"
                         type="search"
                         aria-label="Filter graph nodes"
-                        placeholder="+#tag path:docs/ -orphans..."
-                        title="Space-separated +/- rules: #tag, tag:, path:, name:, orphans, unresolved, or plain text"
+                        placeholder="Filter nodes…"
                         bind:value={query}
                       />
+                      <button
+                        type="button"
+                        class="graph-filter-help-btn"
+                        aria-label="Filter syntax examples"
+                        aria-expanded={showFilterExamples}
+                        title="Show filter examples"
+                        onclick={() => { showFilterExamples = !showFilterExamples }}
+                      >?</button>
                     </div>
+                    {#if showFilterExamples}
+                      <p class="graph-filter-examples">Combine rules with spaces: <code>+#tag</code>, <code>-#tag</code>, <code>path:docs/</code>, <code>name:note</code>, <code>-orphans</code>, <code>-unresolved</code>.</p>
+                    {/if}
                     {#if parsedTokens.length > 0}
                       <div class="graph-query-tokens" aria-label="Active graph filters">
                         {#each parsedTokens as tok, idx (`${idx}:${tok.raw}`)}
@@ -788,7 +799,7 @@
                       <button type="button" class="graph-group-add-btn" onclick={addColorGroup}>+ New</button>
                     </div>
                     {#if sharedPrefs.colorGroups.length === 0}
-                      <p class="graph-groups-empty">Supports #tag, path:, name:, orphans, unresolved, +/-.</p>
+                      <p class="graph-groups-empty">Match by tag, path, name, or state.</p>
                     {:else}
                       <div class="graph-groups-list">
                         {#each sharedPrefs.colorGroups as group (group.id)}
@@ -950,13 +961,15 @@
       </div>
     {/if}
 
-    <div class="graph-status-pill" aria-live="polite">
-      <span class="graph-status-dot" class:busy={scanning || loading || !stats.settled}></span>
+  </div>
+  <footer class="graph-status-bar graph-status-pill" aria-live="polite">
+    <span class="graph-status-counts">
+      <span class="graph-status-dot" class:busy={scanning || loading || !stats.settled} aria-hidden="true"></span>
       {#if isLocal}
         <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'} · {stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'}</span>
       {:else}
-        <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'} · {stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'} · {stats.fpsCap} FPS</span>
+        <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'} · {stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'} · FPS cap {stats.fpsCap}</span>
       {/if}
-    </div>
-  </div>
+    </span>
+  </footer>
 </section>

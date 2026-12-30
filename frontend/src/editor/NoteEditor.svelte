@@ -21,6 +21,7 @@
   import { createTemplateInsertion } from '../app/templates'
   import {
     createMarkdownEditorExtensions,
+    highlightCodeElement,
     lineNumbersExtension,
     tabSizeExtension,
     wordWrapExtension,
@@ -399,9 +400,23 @@
     currentView.lineBlockAtHeight(0)
     // scrollIntoView aligns the text cursor, which can be inset from the line box.
     if (anchor) {
-      const row = renderedRow(currentView, pos)
-      const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
-      scroll.scrollTop += top - scroll.getBoundingClientRect().top - anchor.top
+      const alignAnchor = () => {
+        const row = renderedRow(currentView, pos)
+        const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
+        const delta = top - scroll.getBoundingClientRect().top - anchor.top
+        if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
+      }
+      alignAnchor()
+      currentView.requestMeasure({
+        read: () => {
+          const row = renderedRow(currentView, pos)
+          const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
+          return top - scroll.getBoundingClientRect().top - anchor.top
+        },
+        write: (delta) => {
+          if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
+        },
+      })
     } else {
       scroll.scrollTop = 0
     }
@@ -793,6 +808,7 @@
       getMediaUrl: () => effectiveMediaUrl,
       getHighlightColors: () => highlightColors,
       isLinkUnresolved: (href) => isHrefUnresolved(href),
+      onHighlightCode: (codeEl, lang) => { void highlightCodeElement(codeEl, lang).catch(() => {}) },
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
       loadTextEmbed: embedLoaders.loadTextEmbedInFlight,

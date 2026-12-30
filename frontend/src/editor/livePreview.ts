@@ -34,6 +34,7 @@ import {
 import {
   BulletWidget,
   AttachmentLinkWidget,
+  CodeBlockWidget,
   CodeHeaderWidget,
   ImageWidget,
   MediaWidget,
@@ -60,6 +61,7 @@ export type LivePreviewOptions = {
   getMediaUrl?: () => string
   getHighlightColors?: () => HighlightColor[]
   isLinkUnresolved?: (href: string) => boolean
+  onHighlightCode?: (codeEl: HTMLElement, lang: string) => void
 }
 
 const HIDE_DECO = Decoration.replace({})
@@ -437,6 +439,11 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
           const wrapped = state.field(wrappedCodeBlocksField, false)?.has(from) ?? false
           const firstVisible = Math.max(openLine.number, visibleFirstLine)
           const lastVisible = Math.min(closeLine.number, visibleLastLine)
+          const active = isCursorInRange(state, from, to)
+          const isTopLevel = !node.parent || node.parent.name === 'Document'
+          if (!active && !wrapped && isTopLevel) {
+            return false
+          }
           for (let n = firstVisible; n <= lastVisible; n++) {
             const lineFrom = state.doc.line(n).from
             const cls = [
@@ -448,7 +455,6 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
             ranges.push(Decoration.line({ class: cls }).range(lineFrom))
           }
 
-          const active = isCursorInRange(state, from, to)
           if (!active) {
             const infoNode = node.getChild('CodeInfo')
             const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
@@ -755,6 +761,57 @@ function changeAffectsImages(tr: Transaction, existing: DecorationSet): boolean 
 }
 
 
+function buildCodeBlocks(
+  state: EditorView['state'],
+  tree: Tree,
+  fmBlockTo: number,
+  options: LivePreviewOptions,
+): DecorationSet {
+  const ranges: Range<Decoration>[] = []
+  const wrapped = state.field(wrappedCodeBlocksField, false)
+  tree.iterate({
+    enter(nodeRef) {
+      const { name, from, to, node } = nodeRef
+      if (fmBlockTo > 0) {
+        if (to <= fmBlockTo) return false
+        if (from < fmBlockTo && name !== 'Document') return false
+      }
+      if (name !== 'FencedCode') return
+      if (node.parent && node.parent.name !== 'Document') return false
+      if (wrapped?.has(from)) return false
+      if (isCursorInRange(state, from, to)) return false
+      const openLine = state.doc.lineAt(from)
+      const closeLine = state.doc.lineAt(to)
+      const closeMark = node.getChildren('CodeMark').find((mark) => state.doc.lineAt(mark.from).number > openLine.number)
+      const hasClosingFence = closeMark !== undefined
+      const infoNode = node.getChild('CodeInfo')
+      const lang = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
+      const bodyStart = openLine.to < to ? openLine.to + 1 : openLine.to
+      const bodyEnd = hasClosingFence ? (closeLine.from > bodyStart ? closeLine.from - 1 : bodyStart) : to
+      const codeBody = bodyEnd > bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : ''
+      const bodyLineFrom = openLine.to < to ? openLine.number + 1 : openLine.number
+      const bodyEndLine = hasClosingFence ? Math.max(bodyLineFrom, closeLine.number - 1) : closeLine.number
+      const bodyLineCount = Math.max(1, bodyEndLine - bodyLineFrom + 1)
+      ranges.push(
+        Decoration.replace({
+          block: true,
+          widget: new CodeBlockWidget(
+            lang,
+            codeBody,
+            from,
+            bodyLineFrom,
+            bodyLineCount,
+            hasClosingFence,
+            options.onHighlightCode,
+          ),
+        }).range(from, to),
+      )
+      return false
+    },
+  })
+  return Decoration.set(ranges, true)
+}
+
 export function createLivePreviewExtensions(options: LivePreviewOptions): Extension[] {
   const inlinePlugin = ViewPlugin.fromClass(
     class {
@@ -875,6 +932,23 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     },
   })
 
+  const codeBlocksField = StateField.define<DecorationSet>({
+    create: (state) => buildCodeBlocks(state, getBlockSyntaxTree(state, false), getFrontmatterBlockTo(state), options),
+    update(deco, tr) {
+      if (tr.state.field(previewFrozenField, false)) {
+        return tr.docChanged ? deco.map(tr.changes) : deco
+      }
+      const treeGrew = tr.effects.some((e) => e.is(treeGrowthEffect))
+      const wrapToggled = tr.effects.some((e) => e.is(toggleCodeWrapEffect))
+      const unfroze = tr.startState.field(previewFrozenField, false) && !tr.state.field(previewFrozenField, false)
+      if (tr.docChanged || tr.selection || treeGrew || wrapToggled || unfroze) {
+        return buildCodeBlocks(tr.state, getBlockSyntaxTree(tr.state, treeGrew), getFrontmatterBlockTo(tr.state), options)
+      }
+      return deco
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  })
+
   return [
     previewFrozenField,
     wrappedCodeBlocksField,
@@ -884,6 +958,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     inlinePlugin,
     imageBlocksField,
     tableBlocksField,
+    codeBlocksField,
     linkClickHandlers,
   ]
 }

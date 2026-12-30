@@ -244,6 +244,59 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.note-content.live-preview .cm-lp-codeblock-frame {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  overflow: hidden;
+  margin: 4px 0;
+}
+.note-content.live-preview .cm-lp-codeblock-frame .cm-lp-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px 4px 14px;
+  background: transparent;
+  font-family: var(--font-ui) !important;
+  cursor: default;
+}
+.note-content.live-preview .cm-lp-codeblock-scroll {
+  margin: 0;
+  padding: 4px 14px 10px;
+  border: 0;
+  background: transparent;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: pre;
+  cursor: text;
+}
+.note-content.live-preview .cm-lp-codeblock-scroll code {
+  display: block;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-keyword,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-operator,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-tagName { color: var(--warn); }
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-string,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-string2 { color: var(--accent); }
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-number,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-bool,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-atom,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-typeName,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-className,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-propertyName,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-attributeName { color: var(--link); }
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-comment { color: var(--ink-faint); font-style: italic; }
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-punctuation,
+.note-content.live-preview .cm-lp-codeblock-scroll code .tok-meta { color: var(--ink-faint); }
 .note-content.live-preview .cm-lp-codeblock-start {
   border-top: 1px solid var(--border);
   border-radius: 8px 8px 0 0;
@@ -466,7 +519,7 @@
   padding: 1px 14px;
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-mono, 14px);
   font-weight: var(--font-weight-mono, 400);
   line-height: 1.58;
   white-space: pre-wrap;

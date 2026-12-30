@@ -159,6 +159,134 @@ export class CodeHeaderWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+export class CodeBlockWidget extends WidgetType {
+  constructor(
+    readonly lang: string,
+    readonly code: string,
+    readonly blockFrom: number,
+    readonly bodyLineFrom: number,
+    readonly bodyLineCount: number,
+    readonly hasClosingFence: boolean,
+    readonly onHighlightCode?: (codeEl: HTMLElement, lang: string) => void,
+  ) {
+    super()
+  }
+
+  eq(other: CodeBlockWidget): boolean {
+    return (
+      other.lang === this.lang
+      && other.code === this.code
+      && other.blockFrom === this.blockFrom
+      && other.bodyLineFrom === this.bodyLineFrom
+      && other.bodyLineCount === this.bodyLineCount
+      && other.hasClosingFence === this.hasClosingFence
+    )
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const frame = document.createElement('div')
+    frame.className = 'cm-lp-codeblock-frame'
+    frame.dataset.hasClosingFence = String(this.hasClosingFence)
+
+    const bar = document.createElement('span')
+    bar.className = 'cm-lp-code-header'
+    const label = document.createElement('span')
+    label.className = 'cm-lp-code-lang'
+    label.textContent = this.lang || 'code'
+
+    const actions = document.createElement('span')
+    actions.className = 'cm-lp-code-actions'
+
+    const wrapButton = document.createElement('button')
+    wrapButton.type = 'button'
+    wrapButton.className = 'cm-lp-code-wrap'
+    wrapButton.setAttribute('aria-label', 'Toggle word wrap')
+    wrapButton.setAttribute('aria-pressed', 'false')
+    wrapButton.title = 'Toggle word wrap'
+    wrapButton.appendChild(makeIconSvg('wrap-text', 14))
+    wrapButton.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    wrapButton.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      view.dispatch({ effects: toggleCodeWrapEffect.of(this.blockFrom) })
+    })
+
+    const copyButton = document.createElement('button')
+    copyButton.type = 'button'
+    copyButton.className = 'cm-lp-code-copy'
+    copyButton.setAttribute('aria-label', 'Copy code')
+    copyButton.title = 'Copy'
+    copyButton.appendChild(makeIconSvg('copy', 13))
+    copyButton.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    copyButton.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      void navigator.clipboard?.writeText(this.code).then(() => {
+        if (!copyButton.isConnected) return
+        copyButton.replaceChildren(makeIconSvg('check', 13))
+        copyButton.classList.add('copied')
+        window.setTimeout(() => {
+          if (!copyButton.isConnected) return
+          copyButton.replaceChildren(makeIconSvg('copy', 13))
+          copyButton.classList.remove('copied')
+        }, 1500)
+      }).catch(console.error)
+    })
+
+    actions.append(wrapButton, copyButton)
+    bar.append(label, actions)
+
+    const pre = document.createElement('pre')
+    pre.className = 'cm-lp-codeblock cm-lp-codeblock-scroll'
+    const codeEl = document.createElement('code')
+    codeEl.textContent = this.code
+    pre.appendChild(codeEl)
+    if (this.lang && this.onHighlightCode) {
+      this.onHighlightCode(codeEl, this.lang)
+    }
+
+    pre.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return
+      const startX = event.clientX
+      const startY = event.clientY
+      const onMouseUp = (upEvent: MouseEvent) => {
+        window.removeEventListener('mouseup', onMouseUp)
+        const moved = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY)
+        if (moved > 4) return
+        const sel = window.getSelection()
+        if (sel && sel.toString().length > 0) return
+        const rect = codeEl.getBoundingClientRect()
+        const computed = getComputedStyle(pre)
+        const lineHeight = parseFloat(computed.lineHeight) || 22
+        const relY = Math.max(0, upEvent.clientY - rect.top)
+        const lineOffset = Math.min(
+          Math.max(0, this.bodyLineCount - 1),
+          Math.floor(relY / lineHeight),
+        )
+        const targetLineNumber = Math.min(
+          view.state.doc.lines,
+          Math.max(1, this.bodyLineFrom + lineOffset),
+        )
+        const pos = view.state.doc.line(targetLineNumber).from
+        view.dispatch({ selection: { anchor: pos }, scrollIntoView: false })
+        view.focus()
+      }
+      window.addEventListener('mouseup', onMouseUp)
+    })
+
+    frame.append(bar, pre)
+    return frame
+  }
+
+  ignoreEvent(): boolean { return true }
+}
+
 const IMAGE_HEIGHT_CACHE = new Map<string, number>()
 const DEFAULT_IMAGE_HEIGHT = 180
 

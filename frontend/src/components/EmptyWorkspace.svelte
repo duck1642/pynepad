@@ -69,10 +69,11 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
+    min-height: var(--control-h);
     margin-top: 20px;
-    padding: 7px 16px;
+    padding: 5px 14px;
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
+    border-radius: var(--radius-control);
     background: var(--bg-elevated);
     color: var(--ink);
     font-family: var(--font-ui);

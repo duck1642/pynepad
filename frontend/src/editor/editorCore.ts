@@ -869,6 +869,9 @@ export function createBaseEditorExtensions(
     drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
+    EditorView.clickAddsSelectionRange.of(
+      (event) => event.button === 0 && event.altKey && !event.ctrlKey && !event.metaKey,
+    ),
     indentOnInput(),
     bracketMatching(),
     closeBrackets(),

@@ -181,6 +181,7 @@ export type TreeApi = {
   zoom_in?: () => Promise<number>
   zoom_out?: () => Promise<number>
   reset_zoom?: () => Promise<number>
+  set_window_background?: (color: string) => Promise<boolean>
   choose_workspace_directory: () => Promise<string | null>
   add_workspace: (path: string) => Promise<string[]>
   remove_workspace: (path: string) => Promise<string[]>

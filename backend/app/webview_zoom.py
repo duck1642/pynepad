@@ -1,11 +1,26 @@
 """Native WebView2 UI-thread dispatch and persisted zoom management."""
 
+import re
 import threading
 from collections.abc import Callable
 
 from backend.app.settings import ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP
 
 ZOOM_SAVE_DEBOUNCE_SECONDS = 0.25
+
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+DEFAULT_WINDOW_BACKGROUND = "#141210"
+THEME_BACKGROUND_COLORS: dict[str, str] = {
+    "warm-charcoal": "#141210",
+    "warm-paper": "#ebe5d9",
+    "sage-dark": "#121412",
+    "sage-light": "#eae7df",
+}
+
+
+def is_valid_hex_color(value: object) -> bool:
+    """Return True only for strict #RRGGBB hex color strings."""
+    return isinstance(value, str) and HEX_COLOR_RE.fullmatch(value) is not None
 
 
 def invoke_webview(window: object, fn: Callable[[object], None]) -> bool:
@@ -23,6 +38,30 @@ def invoke_webview(window: object, fn: Callable[[object], None]) -> bool:
     else:
         fn(wv)
     return True
+
+
+def set_window_background(
+    window: object | None,
+    hex_color: str,
+    invoke: Callable[[object, Callable[[object], None]], bool] = invoke_webview,
+) -> bool:
+    """Set WinForms Form.BackColor and WebView2 DefaultBackgroundColor on the UI thread."""
+    if not is_valid_hex_color(hex_color) or window is None:
+        return False
+    form = getattr(window, "native", None)
+
+    def apply(wv: object) -> None:
+        from System.Drawing import ColorTranslator
+
+        color = ColorTranslator.FromHtml(hex_color)
+        if form is not None:
+            form.BackColor = color  # type: ignore[attr-defined]
+        wv.DefaultBackgroundColor = color  # type: ignore[attr-defined]
+
+    try:
+        return bool(invoke(window, apply))
+    except Exception:
+        return False
 
 
 class ZoomController:

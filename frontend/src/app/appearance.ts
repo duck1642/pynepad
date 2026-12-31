@@ -97,6 +97,24 @@ export function isThemeId(value: string): value is ThemeId {
   return value === 'warm-charcoal' || value === 'warm-paper' || value === 'sage-dark' || value === 'sage-light'
 }
 
+export const themeBackgroundColors: Record<ThemeId, string> = {
+  'warm-charcoal': '#141210',
+  'warm-paper': '#ebe5d9',
+  'sage-dark': '#121412',
+  'sage-light': '#eae7df',
+}
+
+export function syncWindowBackground(theme: string, overrideHex?: string): void {
+  const color = overrideHex && /^#[0-9a-fA-F]{6}$/.test(overrideHex)
+    ? overrideHex
+    : themeBackgroundColors[isThemeId(theme) ? theme : 'warm-charcoal']
+  try {
+    void window.pywebview?.api?.set_window_background?.(color)?.catch?.(() => {})
+  } catch {
+    // Ignore outside PyWebView (browser/test environments).
+  }
+}
+
 export const themeTokens = new Set([
   'bg-app', 'bg-sidebar', 'bg-panel', 'bg-sheet', 'bg-paper', 'bg-elevated', 'bg-chip',
   'ink', 'ink-muted', 'ink-faint', 'border', 'guide', 'guide-active', 'caret-color',

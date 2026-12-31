@@ -11,7 +11,28 @@ from urllib.request import urlopen
 import webview
 
 from backend.app.bridge import Bridge
+from backend.app.webview_zoom import (
+    DEFAULT_WINDOW_BACKGROUND,
+    THEME_BACKGROUND_COLORS,
+)
 from backend.services.media import MediaServer
+
+
+def _resolve_window_background(bridge: Bridge) -> str:
+    """Resolve the startup window background color without risking startup failure."""
+    try:
+        settings = bridge.get_settings()
+        workspaces = settings.get("workspaces")
+        if isinstance(workspaces, list) and workspaces and isinstance(workspaces[-1], str):
+            ws_settings = bridge.get_workspace_settings(workspaces[-1])
+            appearance = ws_settings.get("appearance")
+            if isinstance(appearance, dict):
+                theme = appearance.get("theme")
+                if isinstance(theme, str) and theme in THEME_BACKGROUND_COLORS:
+                    return THEME_BACKGROUND_COLORS[theme]
+    except Exception:
+        pass
+    return DEFAULT_WINDOW_BACKGROUND
 
 
 def set_taskbar_identity() -> None:
@@ -74,9 +95,14 @@ def run_window(
     bridge._graph_url = media.graph_url
     bridge._graph_layout_url = media.graph_layout_url
     try:
+        background_color = _resolve_window_background(bridge)
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
-            window_title, address, js_api=bridge, min_size=(480, 360)
+            window_title,
+            address,
+            js_api=bridge,
+            min_size=(480, 360),
+            background_color=background_color,
         )
         if window is None:
             raise RuntimeError("PyWebView window could not be created")

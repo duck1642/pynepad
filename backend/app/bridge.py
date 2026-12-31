@@ -42,7 +42,11 @@ from backend.app.settings import (
     validate_highlight_colors,
     validate_palette_prefixes,
 )
-from backend.app.webview_zoom import ZoomController
+from backend.app.webview_zoom import (
+    ZoomController,
+    is_valid_hex_color,
+    set_window_background,
+)
 from backend.app.workspace import (
     DEFAULT_ATTACHMENT_FOLDER,
     load_workspace_settings,
@@ -191,6 +195,7 @@ class Bridge:
             load_zoom=self._load_zoom_setting,
             save_zoom=self._save_zoom_setting,
         )
+        self._window_background: str | None = None
         self._open_notes: set[str] = set()
         self._open_notes_registered = False
         self._active_note: str | None = None
@@ -226,6 +231,15 @@ class Bridge:
     def _on_window_loaded(self) -> None:
         """Apply persisted WebView2 zoom and subscribe to native zoom changes."""
         self._zoom.on_window_loaded()
+        if self._window_background is not None:
+            set_window_background(self._window, self._window_background)
+
+    def set_window_background(self, color: str) -> bool:
+        """Validate and apply a #RRGGBB background color to the native window."""
+        if not is_valid_hex_color(color):
+            return False
+        self._window_background = color
+        return set_window_background(self._window, color)
 
     def get_zoom(self) -> int:
         """Return the current application zoom percentage."""

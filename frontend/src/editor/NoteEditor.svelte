@@ -330,7 +330,8 @@
       }
     }
     if (article) {
-      for (const block of article.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
+      const blocks = article.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')
+      for (const block of blocks) {
         const rect = block.getBoundingClientRect()
         const pos = Number(block.dataset.notePos)
         const fmEnd = Number(block.dataset.notePosEnd)
@@ -338,8 +339,20 @@
           const ratio = Math.min(1, Math.max(0, (origin - rect.top) / rect.height))
           return { pos: Math.min(editor.state.doc.length, Math.round(ratio * fmEnd)), top: 0 }
         }
-        if ((rect.top >= origin || rect.bottom > origin + scroll.clientHeight) && Number.isInteger(pos) && pos >= 0 && pos <= editor.state.doc.length)
+        if ((rect.top >= origin || rect.bottom > origin + scroll.clientHeight) && Number.isInteger(pos) && pos >= 0 && pos <= editor.state.doc.length) {
+          // A single trailing line of the previous section can reflow or disappear
+          // in the other layout. Prefer the adjacent heading near the top edge.
+          const next = block.nextElementSibling
+          if (block.matches('p') && next instanceof HTMLElement && next.matches('h1,h2,h3,h4,h5,h6')) {
+            const top = next.getBoundingClientRect().top - origin
+            const heading = Number(next.dataset.notePos)
+            const lineHeight = parseFloat(getComputedStyle(block).lineHeight)
+            if (rect.height <= lineHeight + 1 && rect.top - origin < lineHeight &&
+                Number.isInteger(heading) && heading >= pos && heading <= editor.state.doc.length)
+              return { pos: heading, top }
+          }
           return { pos, top: rect.top - origin }
+        }
       }
       return
     }
@@ -397,27 +410,22 @@
     // Flush CodeMirror's pending layout before the browser paints the new mode.
     currentView.requestMeasure()
     const scroll = currentView.scrollDOM
-    currentView.lineBlockAtHeight(0)
     // scrollIntoView aligns the text cursor, which can be inset from the line box.
     if (anchor) {
+      // Measuring a virtualized heading above a table can change its height. Let
+      // CodeMirror finish its own scroll compensation before applying our offset.
       const alignAnchor = () => {
+        currentView.lineBlockAtHeight(0)
         const row = renderedRow(currentView, pos)
         const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
         const delta = top - scroll.getBoundingClientRect().top - anchor.top
         if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
       }
       alignAnchor()
-      currentView.requestMeasure({
-        read: () => {
-          const row = renderedRow(currentView, pos)
-          const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
-          return top - scroll.getBoundingClientRect().top - anchor.top
-        },
-        write: (delta) => {
-          if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
-        },
-      })
+      currentView.requestMeasure()
+      alignAnchor()
     } else {
+      currentView.lineBlockAtHeight(0)
       scroll.scrollTop = 0
     }
   })

@@ -432,7 +432,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       // Start sampling before the click so a one-frame jump cannot escape the check.
       await panel.evaluate((root, row) => {
         const origin = root.querySelector('.note-scroll').getBoundingClientRect().top;
-        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, tbody tr)')];
+        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, h1, tbody tr)')];
         const first = blocks().find(el => row ? el.textContent.includes(row) :
           el.textContent.startsWith('Paragraph') && el.getBoundingClientRect().top >= origin);
         const label = row || first.textContent;
@@ -462,6 +462,19 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 15;
     });
     for (const name of transitions) await checkModePosition(name, 'Row-090');
+    // A single trailing line of prose above the heading has different margins
+    // in Read and CodeMirror. Check the heading itself across both return paths.
+    await page.evaluate(() => window.external(Array.from({ length: 140 }, (_, i) =>
+      '# Section ' + i + '\n\nShort paragraph ' + i + '.\n').join('\n')));
+    for (const mode of ['Live', 'Source']) {
+      await switchMode('Read');
+      const heading = panel.locator('.note-read h1').nth(97);
+      await heading.evaluate(el => {
+        const scroll = el.closest('.note-scroll');
+        scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 48;
+      });
+      await checkModePosition(mode, 'Section 97');
+    }
     // CodeMirror's built-in panel styles must not override the custom Find controls.
     for (const name of ['Live', 'Source']) {
       await switchMode(name);

@@ -797,18 +797,38 @@
   let modAutomaticLinkUpdate = $derived(!automaticLinkUpdate)
   let modLinkUpdateScope = $derived(linkUpdateScope !== 'skip_hidden')
 
+  let lockedGroupId: string | null = null
+  let lockTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearScrollLock() {
+    lockedGroupId = null
+    if (lockTimer !== null) {
+      clearTimeout(lockTimer)
+      lockTimer = null
+    }
+  }
+
   function scrollToGroup(groupId: string) {
     activeGroupId = groupId
     if (!scrollEl) return
     const target = scrollEl.querySelector<HTMLElement>(`[data-settings-group="${groupId}"]`)
     if (!target) return
+    clearScrollLock()
     const containerRect = scrollEl.getBoundingClientRect()
     const targetRect = target.getBoundingClientRect()
-    const top = scrollEl.scrollTop + (targetRect.top - containerRect.top)
-    scrollEl.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    const top = Math.max(0, scrollEl.scrollTop + (targetRect.top - containerRect.top))
+    const maxTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+    const clampedTop = Math.min(top, maxTop)
+    if (Math.abs(scrollEl.scrollTop - clampedTop) <= 1) return
+    lockedGroupId = groupId
+    lockTimer = setTimeout(() => {
+      clearScrollLock()
+    }, 450)
+    scrollEl.scrollTo({ top: clampedTop, behavior: 'smooth' })
   }
 
   function switchScope(next: Scope) {
+    clearScrollLock()
     scope = next
     query = ''
     activeGroupId = next === 'workspace' ? 'appearance' : 'interface'
@@ -824,27 +844,94 @@
 
   $effect(() => {
     const root = scrollEl
-    if (!root || !active) return
-    const sections = Array.from(root.querySelectorAll<HTMLElement>('[data-settings-group]'))
-    if (sections.length === 0) return
-    const visibleIds = new Set<string>()
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.settingsGroup
+    const isActive = active
+    const currentScope = scope
+    const currentQuery = query
+    const entries = tocEntries
+    void currentScope
+    void currentQuery
+    if (!root || !isActive || entries.length === 0) return
+
+    let rafId: number | null = null
+    const getSections = () =>
+      Array.from(root.querySelectorAll<HTMLElement>('[data-settings-group]'))
+        .filter((el) => Boolean(el.dataset.settingsGroup))
+
+    const syncActiveGroup = () => {
+      if (lockedGroupId) return
+      const sections = getSections()
+      if (sections.length === 0) return
+      let nextId = sections[0].dataset.settingsGroup!
+      if (root.scrollTop <= 2) {
+        nextId = sections[0].dataset.settingsGroup!
+      } else if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4) {
+        nextId = sections[sections.length - 1].dataset.settingsGroup!
+      } else {
+        const containerTop = root.getBoundingClientRect().top
+        const activationOffset = Math.min(72, root.clientHeight * 0.2)
+        for (const section of sections) {
+          const id = section.dataset.settingsGroup
           if (!id) continue
-          if (entry.isIntersecting) visibleIds.add(id)
-          else visibleIds.delete(id)
+          if (section.getBoundingClientRect().top - containerTop <= activationOffset) {
+            nextId = id
+          } else {
+            break
+          }
         }
-        const firstVisible = sections
-          .map((section) => section.dataset.settingsGroup)
-          .find((id): id is string => Boolean(id && visibleIds.has(id)))
-        if (firstVisible) activeGroupId = firstVisible
-      },
-      { root, rootMargin: '-8% 0px -65% 0px', threshold: [0, 0.25, 0.6] },
-    )
-    for (const section of sections) observer.observe(section)
-    return () => observer.disconnect()
+      }
+      if (untrack(() => activeGroupId) !== nextId) activeGroupId = nextId
+    }
+
+    const scheduleSync = () => {
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        syncActiveGroup()
+      })
+    }
+
+    const onScroll = () => {
+      if (lockedGroupId) return
+      scheduleSync()
+    }
+
+    const onScrollEnd = () => {
+      clearScrollLock()
+    }
+
+    const onManualInput = () => {
+      if (lockedGroupId) {
+        clearScrollLock()
+        scheduleSync()
+      }
+    }
+
+    syncActiveGroup()
+
+    root.addEventListener('scroll', onScroll, { passive: true })
+    root.addEventListener('scrollend', onScrollEnd, { passive: true })
+    root.addEventListener('wheel', onManualInput, { passive: true })
+    root.addEventListener('touchstart', onManualInput, { passive: true })
+    root.addEventListener('keydown', onManualInput, { passive: true })
+
+    const resizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => scheduleSync())
+      : null
+    if (resizeObserver) {
+      resizeObserver.observe(root)
+      for (const child of root.children) resizeObserver.observe(child)
+    }
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      root.removeEventListener('scroll', onScroll)
+      root.removeEventListener('scrollend', onScrollEnd)
+      root.removeEventListener('wheel', onManualInput)
+      root.removeEventListener('touchstart', onManualInput)
+      root.removeEventListener('keydown', onManualInput)
+      resizeObserver?.disconnect()
+      clearScrollLock()
+    }
   })
 </script>
 

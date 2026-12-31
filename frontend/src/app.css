@@ -9,4 +9,5 @@
 @import './styles/read-mode.css';
 @import './styles/inspector.css';
 @import './styles/settings.css';
+@import './styles/graph.css';
 @import './styles/overlays.css';

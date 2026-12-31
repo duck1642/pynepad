@@ -95,11 +95,94 @@
 </details>
 
 <style>
-  details { font-size: 0.85rem; overflow-wrap: anywhere; }
-  summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); list-style: none; }
-  summary::-webkit-details-marker { display: none; }
-  details:not([open]) summary :global(svg) { transform: rotate(-90deg); }
-  fieldset { border: 0; min-width: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
-  button { justify-self: start; max-width: 100%; white-space: normal; text-align: left; }
-  input, textarea { display: block; width: 100%; margin-top: 4px; padding: 5px; color: var(--ink); background: transparent; border: 1px solid var(--border); }
+  details {
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details:not([open]) summary :global(svg) {
+    transform: rotate(-90deg);
+  }
+
+  fieldset {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  button {
+    justify-self: start;
+    max-width: 100%;
+    min-height: var(--control-h);
+    padding: 4px var(--control-pad-x);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-md);
+    text-align: left;
+    white-space: normal;
+    transition:
+      background-color var(--dur-fast) var(--ease-standard),
+      border-color var(--dur-fast) var(--ease-standard);
+  }
+
+  button:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+
+  input,
+  textarea {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    padding: 6px var(--control-pad-x);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-control);
+    background: var(--bg-input);
+    color: var(--ink);
+    font-size: var(--text-md);
+    transition:
+      border-color var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-fast) var(--ease-standard);
+  }
+
+  input {
+    min-height: var(--control-h);
+  }
+
+  textarea {
+    font-family: var(--font-mono);
+    line-height: 1.5;
+  }
+
+  input:focus,
+  input:focus-visible,
+  textarea:focus,
+  textarea:focus-visible {
+    border-color: var(--border-focus);
+    outline: none;
+  }
+
+  p[role='status'] {
+    color: var(--ink-muted);
+    font-size: var(--text-md);
+  }
 </style>

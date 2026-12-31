@@ -51,12 +51,12 @@
   dd { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin: 0; }
   kbd {
     font: inherit;
-    font-size: .92em;
+    font-size: var(--text-md);
     min-width: 22px;
     text-align: center;
     background: var(--bg-app);
     border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: var(--radius-row);
     padding: 2px 6px;
   }
   @container (max-width: 280px) {

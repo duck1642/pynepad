@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import '../styles/graph.css'
   import Icon from './Icon.svelte'
   import {
     buildSubgraph,

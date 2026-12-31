@@ -1215,14 +1215,15 @@
                     </PopupMenu>
                   </details>
                   <label class="setting-inline-toggle">
+                    <span>Italic</span>
                     <input
+                      class="setting-switch"
                       type="checkbox"
                       aria-label="Heading italic"
                       checked={appearance.markdown.heading_italic}
                       disabled={appearanceDisabled}
                       onchange={(event) => updateMarkdown({ heading_italic: event.currentTarget.checked })}
                     />
-                    <span>Italic</span>
                   </label>
                   <button
                     class="text-button text-button-compact"
@@ -1234,14 +1235,36 @@
                 </div>
               </div>
 
-              <div class="setting-row" class:is-modified={!appearance.markdown.strike_completed}>
-                <label class="setting-label"><input type="checkbox" checked={appearance.markdown.strike_completed} disabled={appearanceDisabled}
-                  onchange={(event) => updateMarkdown({ strike_completed: event.currentTarget.checked })} /> Strike through completed tasks</label>
-              </div>
-              <div class="setting-row" class:is-modified={!appearance.markdown.link_underline}>
-                <label class="setting-label"><input type="checkbox" checked={appearance.markdown.link_underline} disabled={appearanceDisabled}
-                  onchange={(event) => updateMarkdown({ link_underline: event.currentTarget.checked })} /> Show link underline</label>
-              </div>
+              <label class="setting-row setting-row-toggle" class:is-modified={!appearance.markdown.strike_completed}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Strike through completed tasks</span></div>
+                </div>
+                <div class="setting-control">
+                  <input
+                    class="setting-switch"
+                    type="checkbox"
+                    aria-label="Strike through completed tasks"
+                    checked={appearance.markdown.strike_completed}
+                    disabled={appearanceDisabled}
+                    onchange={(event) => updateMarkdown({ strike_completed: event.currentTarget.checked })}
+                  />
+                </div>
+              </label>
+              <label class="setting-row setting-row-toggle" class:is-modified={!appearance.markdown.link_underline}>
+                <div class="setting-info">
+                  <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Show link underline</span></div>
+                </div>
+                <div class="setting-control">
+                  <input
+                    class="setting-switch"
+                    type="checkbox"
+                    aria-label="Show link underline"
+                    checked={appearance.markdown.link_underline}
+                    disabled={appearanceDisabled}
+                    onchange={(event) => updateMarkdown({ link_underline: event.currentTarget.checked })}
+                  />
+                </div>
+              </label>
               <div class="setting-row" class:is-modified={modBlockquotes}>
                 <div class="setting-info">
                   <div class="setting-title"><span class="setting-cat">Markdown:</span><span class="setting-label">Blockquotes</span></div>
@@ -1275,14 +1298,15 @@
                     </PopupMenu>
                   </details>
                   <label class="setting-inline-toggle">
+                    <span>Italic</span>
                     <input
+                      class="setting-switch"
                       type="checkbox"
                       aria-label="Blockquote italic"
                       checked={appearance.markdown.blockquote_italic}
                       disabled={appearanceDisabled}
                       onchange={(event) => updateMarkdown({ blockquote_italic: event.currentTarget.checked })}
                     />
-                    <span>Italic</span>
                   </label>
                   <button
                     class="text-button text-button-compact"
@@ -1301,14 +1325,15 @@
                 </div>
                 <div class="setting-control setting-control-wrap">
                   <label class="setting-inline-toggle">
+                    <span>Alternating rows</span>
                     <input
+                      class="setting-switch"
                       type="checkbox"
                       aria-label="Table striped rows"
                       checked={appearance.markdown.table_striped}
                       disabled={appearanceDisabled}
                       onchange={(event) => updateMarkdown({ table_striped: event.currentTarget.checked })}
                     />
-                    <span>Alternating rows</span>
                   </label>
                   <button
                     class="text-button text-button-compact"
@@ -2191,25 +2216,3 @@
     </div>
   </div>
 </section>
-
-<style>
-  .setting-slider-control {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .setting-range-input {
-    width: 160px;
-    height: 20px;
-    accent-color: var(--accent);
-    cursor: pointer;
-  }
-  .setting-slider-value {
-    min-width: 58px;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    font-size: 0.9rem;
-    font-weight: 500;
-    color: var(--ink);
-  }
-</style>

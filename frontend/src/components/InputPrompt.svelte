@@ -58,35 +58,37 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="input-prompt-backdrop"
+  class="modal-backdrop input-prompt-backdrop"
   onpointerdown={(event) => { if (event.target === event.currentTarget) onCancel() }}
   onkeydown={handleKeydown}
 >
   <div
-    class="input-prompt-dialog"
+    class="modal-dialog input-prompt-dialog"
     role="dialog"
     aria-modal="true"
     aria-labelledby="input-prompt-title"
   >
     <form class="input-prompt-form" onsubmit={handleSubmit}>
-      <div class="input-prompt-head">
+      <div class="modal-header input-prompt-head">
         <h2 id="input-prompt-title">{prompt.title}</h2>
         <button type="button" class="icon-button input-prompt-close" aria-label="Cancel" title="Cancel (Esc)" onclick={onCancel}>
           <Icon name="x" size={14} />
         </button>
       </div>
-      <input
-        bind:this={inputEl}
-        class="input-prompt-field"
-        type="text"
-        aria-label={prompt.title}
-        placeholder={prompt.placeholder ?? ''}
-        bind:value
-      />
-      {#if prompt.hint}
-        <p class="input-prompt-hint">{prompt.hint}</p>
-      {/if}
-      <div class="input-prompt-actions">
+      <div class="modal-body input-prompt-body">
+        <input
+          bind:this={inputEl}
+          class="input-prompt-field"
+          type="text"
+          aria-label={prompt.title}
+          placeholder={prompt.placeholder ?? ''}
+          bind:value
+        />
+        {#if prompt.hint}
+          <p class="input-prompt-hint">{prompt.hint}</p>
+        {/if}
+      </div>
+      <div class="modal-footer input-prompt-actions">
         <button type="button" class="text-button" onclick={onCancel}>Cancel</button>
         <button type="submit" class="text-button input-prompt-submit">{prompt.confirmLabel ?? 'Confirm'}</button>
       </div>

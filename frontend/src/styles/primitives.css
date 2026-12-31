@@ -1,13 +1,6 @@
-/* Shared Compact Crisp (Standard B) UI primitives. */
+/* Shared 7-primitive UI system. */
 
-.surface-menu {
-  padding: var(--menu-inset);
-  border: 1px solid var(--border-menu);
-  border-radius: var(--radius-control);
-  background: var(--bg-menu);
-  box-shadow: var(--shadow-pop);
-}
-
+/* 1. Buttons */
 .btn-ghost,
 .btn-secondary,
 .btn-primary,
@@ -20,7 +13,7 @@
   padding: 0 var(--control-pad-x);
   border-radius: var(--radius-control);
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: var(--text-base);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -37,29 +30,29 @@
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: var(--bg-hover-strong);
+  background: var(--bg-hover);
   color: var(--ink);
 }
 
 .btn-secondary {
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
+  border: 1px solid var(--border-mid);
+  background: transparent;
   color: var(--ink);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-chip);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .btn-primary {
-  border: 1px solid var(--primary-bg);
+  border: 1px solid var(--primary-border);
   background: var(--primary-bg);
   color: var(--primary-ink);
   font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
-  border-color: var(--primary-hover-bg);
   background: var(--primary-hover-bg);
 }
 
@@ -73,6 +66,19 @@
   border-color: var(--danger-hover-bg);
   background: var(--danger-hover-bg);
   color: var(--danger-hover-ink);
+}
+
+.btn-sm {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: var(--text-md);
+}
+
+.btn-icon {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
 }
 
 .btn-ghost:focus-visible,
@@ -89,4 +95,234 @@
 .btn-danger:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* 2. Toggle Chip */
+.btn-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.btn-chip:hover:not(:disabled) {
+  background: var(--bg-hover-strong);
+  color: var(--ink);
+}
+
+.btn-chip[aria-pressed='true'],
+.btn-chip.active,
+.btn-chip:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.btn-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 3. Input Field */
+.field {
+  min-height: var(--control-h);
+  padding: 0 var(--control-pad-x);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-control);
+  background: var(--bg-input);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.25;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.field::placeholder {
+  color: var(--ink-faint);
+}
+
+.field:focus,
+.field:focus-visible {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.field:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.field-sm {
+  min-height: 24px;
+  padding: 0 7px;
+  font-size: var(--text-md);
+}
+
+/* 4. Segmented Group */
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+}
+
+.seg-group > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: calc(var(--control-h) - 6px);
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.seg-group > button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.seg-group > button[aria-pressed='true'],
+.seg-group > button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.seg-group > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.seg-group > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 5. Overlay / Menu Surface */
+.surface-menu {
+  padding: var(--menu-inset);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-panel);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-pop);
+}
+
+/* 6. Modal Anatomy */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--backdrop-bg);
+}
+
+.modal-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: min(85vh, 760px);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-panel);
+  background: var(--bg-paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px;
+  overflow: auto;
+  background: var(--bg-paper);
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+/* 7. Notice / Banner */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-control);
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+
+.notice-info {
+  border-color: var(--info-border);
+  background: var(--info-bg);
+}
+
+.notice-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.notice-error {
+  border-color: var(--error-border);
+  background: var(--error-bg);
 }

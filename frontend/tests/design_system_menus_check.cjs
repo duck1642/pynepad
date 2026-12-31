@@ -133,7 +133,7 @@ async function runForTheme(theme) {
     await page.getByRole('button', { name: 'welcome.md', exact: true }).click();
     await page.locator('.cm-content').waitFor();
 
-    // 1. Verify surface lift tokens (--bg-menu distinct from --bg-sidebar and --bg-sheet)
+    // 1. Verify unified surface tokens (--bg-menu shares --bg-panel/--bg-sidebar, distinct from --bg-paper/--bg-sheet)
     const surfaces = await page.evaluate(() => {
       const probe = (cssVar) => {
         const el = document.createElement('div');
@@ -153,7 +153,7 @@ async function runForTheme(theme) {
       };
     });
     assert.equal(surfaces.theme, theme, `Expected data-theme=${theme}`);
-    assert.notEqual(surfaces.bgMenu, surfaces.bgSidebar, `${theme}: --bg-menu must differ from --bg-sidebar`);
+    assert.equal(surfaces.bgMenu, surfaces.bgSidebar, `${theme}: --bg-menu must match --bg-sidebar (--bg-panel)`);
     assert.notEqual(surfaces.bgMenu, surfaces.bgSheet, `${theme}: --bg-menu must differ from --bg-sheet`);
 
     // 2. TopBar File menu

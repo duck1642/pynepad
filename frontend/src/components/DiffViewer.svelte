@@ -224,26 +224,297 @@
 </div>
 
 <style>
-  .diff-backdrop{position:fixed;inset:0;z-index:1000;background:#0009;display:grid;place-items:center;padding:18px}
-  .diff-backdrop[hidden]{display:none}
-  .diff-dialog{width:min(1120px,96vw);height:min(840px,92vh);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--bg-sheet);box-shadow:0 22px 70px #0008;color:var(--ink)}
-  .diff-toolbar,.diff-controls,.diff-title,.diff-mode,.diff-labels,.diff-side-labels{display:flex;align-items:center}
-  .diff-toolbar{min-height:54px;padding:8px 14px;gap:16px;justify-content:space-between;border-bottom:1px solid var(--border);background:var(--bg-sidebar)}
-  .diff-title{gap:14px;min-width:0}.diff-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.diff-title span,.diff-footer{font-size:.8rem;color:var(--ink-muted)}
-  .diff-controls{gap:7px}.diff-mode{padding:2px;border:1px solid var(--border);border-radius:7px;background:var(--bg-app)}
-  .diff-controls button{font:inherit;color:var(--ink-muted);background:transparent;border:0;border-radius:5px;padding:6px 9px;cursor:pointer}
-  .diff-mode button[aria-pressed=true]{color:var(--ink);background:var(--bg-elevated)}
-  .diff-nav,.diff-close{width:31px;height:31px}.diff-controls button:disabled{opacity:.4;cursor:default}.diff-close{font-size:20px}
-  .diff-labels,.diff-side-labels{min-height:32px;justify-content:space-between;padding:4px 12px;color:var(--ink-muted);font-size:.8rem;border-bottom:1px solid var(--border)}
-  .diff-side-labels span{width:50%}.diff-rows{min-height:0;flex:1;overflow:auto;font:13px/1.55 var(--font-mono);scrollbar-gutter:stable}
-  .diff-row{display:grid;grid-template-columns:4.25em 4.25em 1.5em minmax(max-content,1fr);min-height:21px;padding-right:12px;white-space:pre}
-  .diff-number{text-align:right;color:var(--ink-faint);padding-right:10px;user-select:none}.diff-sign{text-align:center;color:var(--ink-faint)}
-  .diff-row code{font:inherit}.diff-row mark{color:inherit;background:color-mix(in srgb,var(--accent) 22%,transparent);border-radius:2px}
-  .diff-delete{background:color-mix(in srgb,var(--error) 11%,transparent)}.diff-delete .diff-sign{color:var(--error)}
-  .diff-insert{background:color-mix(in srgb,var(--accent) 12%,transparent)}.diff-insert .diff-sign{color:var(--accent)}
-  .diff-active-change{box-shadow:inset 3px 0 var(--accent)}
-  .diff-side-panes{display:flex;flex:1;min-height:0;overflow:hidden}.diff-side-panes>.diff-rows{width:50%;border-right:1px solid var(--border)}
-  .diff-side-panes>.diff-rows:last-child{border-right:0}.diff-side-row{grid-template-columns:4.25em minmax(max-content,1fr);min-height:22px;padding-right:10px}
-  .diff-side-row code{padding-left:3px}.diff-footer{min-height:28px;display:flex;align-items:center;padding:0 12px;border-top:1px solid var(--border)}
-  @media(max-width:650px){.diff-backdrop{padding:0}.diff-dialog{width:100vw;height:100vh;border-radius:0}.diff-title span{display:none}.diff-controls{gap:2px}.diff-mode button{padding:5px}.diff-row{grid-template-columns:3em 3em 1.25em minmax(max-content,1fr)}.diff-side-row{grid-template-columns:3em minmax(max-content,1fr)}.diff-footer{font-size:.7rem}}
+  .diff-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-modal) + 10);
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: var(--backdrop-bg);
+  }
+
+  .diff-backdrop[hidden] {
+    display: none;
+  }
+
+  .diff-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(1120px, 96vw);
+    height: min(840px, 92vh);
+    overflow: hidden;
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-panel);
+    background: var(--bg-paper);
+    color: var(--ink);
+    box-shadow: var(--shadow-pop);
+    outline: none;
+  }
+
+  .diff-toolbar,
+  .diff-controls,
+  .diff-title,
+  .diff-mode,
+  .diff-labels,
+  .diff-side-labels {
+    display: flex;
+    align-items: center;
+  }
+
+  .diff-toolbar {
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 52px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
+
+  .diff-title {
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .diff-title strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .diff-title span,
+  .diff-footer {
+    color: var(--ink-muted);
+    font-size: var(--text-sm);
+  }
+
+  .diff-controls {
+    gap: 6px;
+  }
+
+  .diff-mode {
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--bg-app);
+  }
+
+  .diff-mode button {
+    min-height: calc(var(--control-h) - 5px);
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: var(--text-md);
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-standard),
+      color var(--dur-fast) var(--ease-standard);
+  }
+
+  .diff-mode button:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+
+  .diff-mode button[aria-pressed='true'] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  .diff-nav,
+  .diff-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-h);
+    height: var(--control-h);
+    padding: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-standard),
+      border-color var(--dur-fast) var(--ease-standard),
+      color var(--dur-fast) var(--ease-standard);
+  }
+
+  .diff-nav {
+    border: 1px solid var(--border-mid);
+    color: var(--ink);
+  }
+
+  .diff-nav:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+
+  .diff-close {
+    border: 1px solid transparent;
+    color: var(--ink-muted);
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  .diff-close:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+
+  .diff-controls button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .diff-labels,
+  .diff-side-labels {
+    justify-content: space-between;
+    min-height: 30px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--ink-muted);
+    font-size: var(--text-sm);
+  }
+
+  .diff-side-labels span {
+    width: 50%;
+  }
+
+  .diff-rows {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-base);
+    line-height: 1.55;
+    scrollbar-gutter: stable;
+  }
+
+  .diff-row {
+    display: grid;
+    grid-template-columns: 4.25em 4.25em 1.5em minmax(max-content, 1fr);
+    min-height: 21px;
+    padding-right: 12px;
+    white-space: pre;
+  }
+
+  .diff-number {
+    padding-right: 10px;
+    color: var(--ink-faint);
+    text-align: right;
+    user-select: none;
+  }
+
+  .diff-sign {
+    color: var(--ink-faint);
+    text-align: center;
+  }
+
+  .diff-row code {
+    font: inherit;
+  }
+
+  .diff-row mark {
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: inherit;
+  }
+
+  .diff-delete {
+    background: color-mix(in srgb, var(--error) 11%, transparent);
+  }
+
+  .diff-delete .diff-sign {
+    color: var(--error);
+  }
+
+  .diff-insert {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .diff-insert .diff-sign {
+    color: var(--accent);
+  }
+
+  .diff-active-change {
+    box-shadow: inset 3px 0 var(--accent);
+  }
+
+  .diff-side-panes {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .diff-side-panes > .diff-rows {
+    width: 50%;
+    border-right: 1px solid var(--border);
+  }
+
+  .diff-side-panes > .diff-rows:last-child {
+    border-right: 0;
+  }
+
+  .diff-side-row {
+    grid-template-columns: 4.25em minmax(max-content, 1fr);
+    min-height: 22px;
+    padding-right: 10px;
+  }
+
+  .diff-side-row code {
+    padding-left: 3px;
+  }
+
+  .diff-footer {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
+
+  @media (max-width: 650px) {
+    .diff-backdrop {
+      padding: 0;
+    }
+
+    .diff-dialog {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+    }
+
+    .diff-title span {
+      display: none;
+    }
+
+    .diff-controls {
+      gap: 2px;
+    }
+
+    .diff-mode button {
+      padding: 0 6px;
+    }
+
+    .diff-row {
+      grid-template-columns: 3em 3em 1.25em minmax(max-content, 1fr);
+    }
+
+    .diff-side-row {
+      grid-template-columns: 3em minmax(max-content, 1fr);
+    }
+
+    .diff-footer {
+      font-size: var(--text-xs);
+    }
+  }
 </style>

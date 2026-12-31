@@ -57,10 +57,10 @@
     margin: 2px 0 0;
     padding: 6px 8px;
     border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: var(--radius-row);
     background: var(--bg-paper);
-    font-family: var(--font-code, monospace);
-    font-size: 0.85em;
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
     overflow-wrap: anywhere;
   }
   .note-history-details > div { display: contents; }

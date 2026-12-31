@@ -51,7 +51,7 @@
   h2 {
     margin: 0;
     color: var(--ink);
-    font-size: 1.25rem;
+    font-size: var(--text-xl);
     font-weight: 600;
     letter-spacing: -0.01em;
     line-height: 1.25;
@@ -61,7 +61,7 @@
     margin: 8px 0 0;
     max-width: 34ch;
     color: var(--ink-muted);
-    font-size: 0.9231rem;
+    font-size: var(--text-md);
     line-height: 1.5;
   }
 
@@ -72,12 +72,12 @@
     min-height: var(--control-h);
     margin-top: 20px;
     padding: 5px 14px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--border-mid);
     border-radius: var(--radius-control);
-    background: var(--bg-elevated);
+    background: transparent;
     color: var(--ink);
     font-family: var(--font-ui);
-    font-size: 0.9231rem;
+    font-size: var(--text-md);
     font-weight: 500;
     cursor: pointer;
     transition:
@@ -86,19 +86,19 @@
       color var(--dur-fast) var(--ease-standard);
   }
   .empty-add-workspace-btn:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--ink) 28%, transparent);
-    background: var(--bg-chip);
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
     color: var(--ink);
   }
   .empty-add-workspace-btn:active:not(:disabled) {
-    background: var(--bg-hover);
+    background: var(--bg-hover-strong);
   }
   .empty-add-workspace-btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   .empty-add-workspace-btn:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: default;
   }
 </style>

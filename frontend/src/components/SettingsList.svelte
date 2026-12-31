@@ -78,8 +78,8 @@
 <style>
   .values { min-width: 0; width: 100%; }
   ul { margin: 0 0 5px; padding: 0; list-style: none; }
-  li { display: flex; align-items: center; justify-content: space-between; min-height: 26px; padding: 0 4px; border-radius: 4px; }
-  li span { font: 1rem var(--font-mono); overflow-wrap: anywhere; }
+  li { display: flex; align-items: center; justify-content: space-between; min-height: var(--row-h); padding: 0 4px; border-radius: var(--radius-row); }
+  li span { font: var(--text-base) var(--font-mono); overflow-wrap: anywhere; }
   li:hover, li:focus-within { background: var(--bg-hover); }
   .actions { display: flex; opacity: 0; }
   li:hover .actions, li:focus-within .actions { opacity: 1; }

@@ -57,8 +57,101 @@
 </dialog>
 
 <style>
-  dialog { color: var(--ink); overflow-wrap: anywhere; }
-  dialog::backdrop { background: rgb(0 0 0 / 40%); }
-  select, textarea { width: 100%; }
-  textarea { display: block; margin-block: 0.5rem; resize: vertical; }
+  dialog {
+    width: min(560px, calc(100vw - 32px));
+    max-height: min(85vh, 720px);
+    padding: 16px 18px;
+    overflow: auto;
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-panel);
+    background: var(--bg-paper);
+    color: var(--ink);
+    box-shadow: var(--shadow-pop);
+    overflow-wrap: anywhere;
+  }
+
+  dialog::backdrop {
+    background: var(--backdrop-bg);
+  }
+
+  h2 {
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0 0 10px;
+    color: var(--ink-muted);
+    font-size: var(--text-md);
+    line-height: 1.45;
+  }
+
+  p[role='alert'] {
+    margin: 10px 0 0;
+    color: var(--error);
+  }
+
+  select,
+  textarea {
+    width: 100%;
+    padding: 6px var(--control-pad-x);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-control);
+    background: var(--bg-input);
+    color: var(--ink);
+    font-size: var(--text-md);
+    transition:
+      border-color var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-fast) var(--ease-standard);
+  }
+
+  select {
+    min-height: var(--control-h);
+  }
+
+  textarea {
+    display: block;
+    margin-block: 8px;
+    font-family: var(--font-mono);
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  select:focus,
+  select:focus-visible,
+  textarea:focus,
+  textarea:focus-visible {
+    border-color: var(--border-focus);
+    outline: none;
+  }
+
+  dialog > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-h);
+    margin: 4px 6px 0 0;
+    padding: 0 var(--control-pad-x);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-md);
+    line-height: 1;
+    transition:
+      background-color var(--dur-fast) var(--ease-standard),
+      border-color var(--dur-fast) var(--ease-standard);
+  }
+
+  dialog > button:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+
+  dialog > button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
 </style>

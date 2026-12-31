@@ -104,8 +104,6 @@ export class GraphLabelOverlay {
     this.lastDpr = dpr
     this.canvas.width = Math.round(w * dpr)
     this.canvas.height = Math.round(h * dpr)
-    this.canvas.style.width = `${w}px`
-    this.canvas.style.height = `${h}px`
   }
 
   clear() {

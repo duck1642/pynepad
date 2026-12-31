@@ -151,6 +151,7 @@ export class GraphEngine {
 
   private resizeObserver: ResizeObserver | null = null
   private settleEmitted = false
+  private needsResizeRedraw = false
 
   private onPointerDownBound: (e: PointerEvent) => void
   private onPointerMoveBound: (e: PointerEvent) => void
@@ -220,8 +221,12 @@ export class GraphEngine {
 
     this.resizeObserver = new ResizeObserver(() => {
       if (this.destroyed) return
-      const rect = this.container.getBoundingClientRect()
-      this.labels.resize(rect.width, rect.height)
+      // Resize clears the 2D canvas immediately; redraw synchronously so labels do not flicker blank while resizing.
+      this.needsResizeRedraw = true
+      if (this.graph && this.ready) {
+        this.graph.renderOneFrame()
+        this.drawLabels()
+      }
       this.wake(true)
     })
     this.resizeObserver.observe(this.container)
@@ -925,11 +930,12 @@ export class GraphEngine {
 
     if (!activeWork) return
 
-    if (now - this.lastFrameAt < minInterval) {
+    if (!this.needsResizeRedraw && now - this.lastFrameAt < minInterval) {
       this.rafId = requestAnimationFrame(this.loop)
       return
     }
 
+    this.needsResizeRedraw = false
     this.lastFrameAt = now
     this.dirty = false
     this.hoverDirty = false

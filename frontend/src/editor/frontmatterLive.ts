@@ -1,8 +1,11 @@
+import { foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language'
 import { commonmarkLanguage } from '@codemirror/lang-markdown'
 import {
   EditorSelection,
+  Prec,
   StateEffect,
   StateField,
+  type EditorState,
   type Range,
   type Text,
   type Transaction,
@@ -11,6 +14,7 @@ import {
   Decoration,
   EditorView,
   WidgetType,
+  keymap,
   type DecorationSet,
 } from '@codemirror/view'
 import { isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml'
@@ -709,6 +713,7 @@ export function buildLiveFrontmatterDecorations(
   state: { doc: Text; selection: EditorSelection; field?: <T>(f: StateField<T>, require?: false) => T | undefined },
   info: LiveFrontmatterInfo,
   wrapped = false,
+  folded = false,
 ): DecorationSet {
   if (info.kind === 'none') return Decoration.none
 
@@ -717,8 +722,9 @@ export function buildLiveFrontmatterDecorations(
   const isActive = (from: number, to: number) => selectionTouches(selection, from, to)
   const blockActive = isActive(info.blockFrom, info.blockTo)
 
-  // Inactive + unwrapped: render single frame widget with stationary header & local horizontal scroll.
-  if (!blockActive && !wrapped) {
+  // Inactive + unwrapped + unfolded: render single frame widget with stationary header & local horizontal scroll.
+  // Never emit FrontmatterFrameWidget while folded, otherwise Decoration.replace(blockFrom..blockTo) collides with the fold.
+  if (!blockActive && !wrapped && !folded) {
     if (info.kind === 'invalid') {
       const rawBlock = doc.sliceString(info.blockFrom, info.blockTo)
       ranges.push(
@@ -764,7 +770,7 @@ export function buildLiveFrontmatterDecorations(
       const classes = ['cm-lp-fm-line', 'cm-lp-fm-raw-line', 'cm-lp-fm-with-header']
       if (wrapped) classes.push('cm-lp-fm-wrapped')
       if (n === info.startLine) classes.push('cm-lp-fm-top')
-      if (n === info.endLine) classes.push('cm-lp-fm-bottom')
+      if (n === info.endLine || (folded && n === info.startLine)) classes.push('cm-lp-fm-bottom')
       if (isActive(line.from, line.to)) classes.push('cm-lp-fm-active-line')
       ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
     }
@@ -777,14 +783,15 @@ export function buildLiveFrontmatterDecorations(
     const classes = ['cm-lp-fm-line', 'cm-lp-fm-with-header']
     if (wrapped) classes.push('cm-lp-fm-wrapped')
     if (n === info.startLine) classes.push('cm-lp-fm-top')
-    if (n === info.endLine) classes.push('cm-lp-fm-bottom')
+    if (n === info.endLine || (folded && n === info.startLine)) classes.push('cm-lp-fm-bottom')
     if (active) classes.push('cm-lp-fm-active-line')
     ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
 
     if (n === info.startLine || n === info.endLine) {
       const fenceFrom = n === info.startLine ? info.blockFrom : line.from
       if (line.to > fenceFrom) {
-        ranges.push((active ? Decoration.mark({ class: 'cm-lp-fm-punct' }) : HIDE_DECO).range(fenceFrom, line.to))
+        const showFence = active || (folded && n === info.startLine)
+        ranges.push((showFence ? Decoration.mark({ class: 'cm-lp-fm-punct' }) : HIDE_DECO).range(fenceFrom, line.to))
       }
     } else if (!info.multilineScalarLines.has(n)) {
       const dash = /^(\s*)-(?:\s|$)/.exec(line.text)
@@ -884,56 +891,121 @@ function changeAffectsLiveFrontmatter(tr: Transaction, oldInfo: LiveFrontmatterI
 
 type LiveFrontmatterState = {
   info: LiveFrontmatterInfo
+  folded: boolean
   decos: DecorationSet
 }
+
+function isFrontmatterFolded(
+  state: { field?: <T>(f: StateField<T>, require?: false) => T | undefined },
+  info: LiveFrontmatterInfo,
+): boolean {
+  if (info.kind === 'none' || typeof state.field !== 'function') return false
+  const ranges = foldedRanges(state as EditorState)
+  let folded = false
+  ranges.between(info.blockFrom, info.blockTo, () => {
+    folded = true
+    return false
+  })
+  return folded
+}
+
+const frontmatterArrowUpKeymap = Prec.highest(keymap.of([
+  {
+    key: 'ArrowUp',
+    run(view) {
+      const fmState = view.state.field(liveFrontmatterField, false)
+      if (!fmState || fmState.info.kind === 'none' || fmState.folded) return false
+      const wrapped = view.state.field(frontmatterWrappedField, false) ?? false
+      if (wrapped) return false
+      const sel = view.state.selection
+      if (sel.ranges.length !== 1 || !sel.main.empty) return false
+      const { info } = fmState
+      if (selectionTouches(sel, info.blockFrom, info.blockTo)) return false
+
+      const head = sel.main.head
+      const curLine = view.state.doc.lineAt(head)
+      if (curLine.number !== info.endLine + 1) return false
+
+      const targetLine = view.state.doc.line(info.endLine)
+      const col = head - curLine.from
+      const targetPos = Math.min(targetLine.to, targetLine.from + col)
+      view.dispatch({
+        selection: { anchor: targetPos },
+        scrollIntoView: true,
+      })
+      return true
+    },
+  },
+]))
 
 export const liveFrontmatterField = StateField.define<LiveFrontmatterState>({
   create(state) {
     const info = inspectLiveFrontmatter(state.doc)
     const wrapped = state.field(frontmatterWrappedField, false) ?? false
+    const folded = isFrontmatterFolded(state, info)
     return {
       info,
-      decos: buildLiveFrontmatterDecorations(state, info, wrapped),
+      folded,
+      decos: buildLiveFrontmatterDecorations(state, info, wrapped, folded),
     }
   },
   update(value, tr) {
     const wrapToggled = tr.effects.some((e) => e.is(toggleFrontmatterWrapEffect))
+    const foldToggled = tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
     const wrapped = tr.state.field(frontmatterWrappedField, false) ?? false
-    if (!tr.docChanged && !tr.selection && !wrapToggled) return value
+    if (!tr.docChanged && !tr.selection && !wrapToggled && !foldToggled) return value
     if (wrapToggled) {
+      const folded = isFrontmatterFolded(tr.state, value.info)
       return {
         info: value.info,
-        decos: buildLiveFrontmatterDecorations(tr.state, value.info, wrapped),
+        folded,
+        decos: buildLiveFrontmatterDecorations(tr.state, value.info, wrapped, folded),
       }
     }
     if (tr.docChanged) {
-      if (changeAffectsLiveFrontmatter(tr, value.info)) {
-        const info = inspectLiveFrontmatter(tr.state.doc)
+      const nextInfo = changeAffectsLiveFrontmatter(tr, value.info)
+        ? inspectLiveFrontmatter(tr.state.doc)
+        : value.info
+      const folded = isFrontmatterFolded(tr.state, nextInfo)
+      if (nextInfo !== value.info || folded !== value.folded || foldToggled) {
         return {
-          info,
-          decos: buildLiveFrontmatterDecorations(tr.state, info, wrapped),
+          info: nextInfo,
+          folded,
+          decos: buildLiveFrontmatterDecorations(tr.state, nextInfo, wrapped, folded),
         }
       }
       if (!tr.selection) return value
-      const { info } = value
-      if (info.kind === 'none') return value
-      const oldTouched = selectionTouches(tr.startState.selection, info.blockFrom, info.blockTo)
-      const newTouched = selectionTouches(tr.state.selection, info.blockFrom, info.blockTo)
+      if (nextInfo.kind === 'none') return value
+      const oldTouched = selectionTouches(tr.startState.selection, nextInfo.blockFrom, nextInfo.blockTo)
+      const newTouched = selectionTouches(tr.state.selection, nextInfo.blockFrom, nextInfo.blockTo)
       if (!oldTouched && !newTouched) return value
       return {
-        info,
-        decos: buildLiveFrontmatterDecorations(tr.state, info, wrapped),
+        info: nextInfo,
+        folded,
+        decos: buildLiveFrontmatterDecorations(tr.state, nextInfo, wrapped, folded),
       }
     }
     const { info } = value
     if (info.kind === 'none') return value
+    const folded = isFrontmatterFolded(tr.state, info)
+    if (foldToggled || folded !== value.folded) {
+      return {
+        info,
+        folded,
+        decos: buildLiveFrontmatterDecorations(tr.state, info, wrapped, folded),
+      }
+    }
     const oldTouched = selectionTouches(tr.startState.selection, info.blockFrom, info.blockTo)
     const newTouched = selectionTouches(tr.state.selection, info.blockFrom, info.blockTo)
     if (!oldTouched && !newTouched) return value
     return {
       info,
-      decos: buildLiveFrontmatterDecorations(tr.state, info, wrapped),
+      folded,
+      decos: buildLiveFrontmatterDecorations(tr.state, info, wrapped, folded),
     }
   },
-  provide: (field) => EditorView.decorations.from(field, (v) => v.decos),
+  provide: (field) => [
+    EditorView.decorations.from(field, (v) => v.decos),
+    frontmatterArrowUpKeymap,
+  ],
 })

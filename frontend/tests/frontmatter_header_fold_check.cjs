@@ -73,6 +73,7 @@ async function openNote(page, name) {
         ['eof.md', { content: eofFm, version: '1', has_bom: false }],
         ['scratch.md', { content: scratchDoc, version: '1', has_bom: false }],
         ['invalid.md', { content: invalidDoc, version: '1', has_bom: false }],
+        ['blank.md', { content: '', version: '1', has_bom: false }],
       ]);
 
       const treeSnapshot = {
@@ -482,6 +483,180 @@ async function openNote(page, name) {
     await page.waitForTimeout(100);
     const savedScratch = await page.evaluate(() => window.__saved[window.__saved.length - 1]?.content);
     assert.equal(savedScratch, '---\n# live comment\nkey: val\n---\n# Start Here\n\nBody text stays visible.\n');
+
+    // === 5. Brand-new empty note: open/close ---, ArrowUp/ArrowDown across boundary, click in/out, empty ---/--- ===
+    const blankPanel = await openNote(page, 'blank.md');
+    await blankPanel.locator('.cm-content').waitFor();
+    await blankPanel.locator('.cm-content').click();
+    await page.keyboard.type('---');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('title: test');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('# comment');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('tags: [a]');
+    await page.keyboard.press('Enter');
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 0, 'Unclosed frontmatter in blank note must not show header');
+
+    await page.keyboard.type('---');
+    await blankPanel.locator('.cm-lp-fm-header').waitFor();
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-bottom.cm-lp-fm-active-line').waitFor();
+
+    // Move out via Enter and type body line
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Body line');
+    await blankPanel.locator('.cm-lp-fm-frame').waitFor();
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 1, 'Passive frame must keep header visible');
+
+    // ArrowUp from body line MUST enter closing --- (not skip to opening ---)
+    await page.keyboard.press('ArrowUp');
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-bottom.cm-lp-fm-active-line').waitFor();
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 1);
+    for (const expectedLine of ['tags: [a]', '# comment', 'title: test']) {
+      await page.keyboard.press('ArrowUp');
+      await page.waitForTimeout(40);
+      assert.equal(await blankPanel.locator('.cm-activeLine').textContent(), expectedLine);
+      assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 1, `Header vanished on ${expectedLine}`);
+    }
+    await page.keyboard.press('ArrowUp');
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-top.cm-lp-fm-active-line').waitFor();
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 1);
+
+    // ArrowDown back out to body line
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+    await blankPanel.locator('.cm-lp-fm-frame').waitFor();
+    assert.equal(await blankPanel.locator('.cm-activeLine').textContent(), 'Body line');
+
+    // Click inside passive frame lands on clicked YAML line
+    await blankPanel.locator('.cm-lp-fm-scroll-line', { hasText: 'tags: [a]' }).click();
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-active-line').waitFor();
+    assert.equal(await blankPanel.locator('.cm-activeLine').textContent(), 'tags: [a]');
+
+    // Break & restore opening --- cleanly
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-top').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(60);
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 0, 'Breaking opening --- must clear header');
+    await page.keyboard.type('-');
+    await blankPanel.locator('.cm-lp-fm-header').waitFor();
+
+    // Break & restore closing --- cleanly
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-bottom').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(60);
+    assert.equal(await blankPanel.locator('.cm-lp-fm-header').count(), 0, 'Breaking closing --- must clear header');
+    await page.keyboard.type('-');
+    await blankPanel.locator('.cm-lp-fm-header').waitFor();
+
+    // Verify exact raw Markdown saved bytes
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(100);
+    const savedBlank = await page.evaluate(() => window.__saved[window.__saved.length - 1]?.content);
+    assert.equal(savedBlank, '---\ntitle: test\n# comment\ntags: [a]\n---\nBody line');
+
+    // Empty frontmatter (---\n---) ArrowUp lands on closing --- and keeps stable height
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('---');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('---');
+    await blankPanel.locator('.cm-lp-fm-invalid-banner').waitFor();
+    const invalidActiveH = await blankPanel.evaluate((p) => {
+      const top = p.querySelector('.cm-lp-fm-header-shell').getBoundingClientRect().top;
+      const lines = p.querySelectorAll('.cm-lp-fm-line');
+      return lines[lines.length - 1].getBoundingClientRect().bottom - top;
+    });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Body line');
+    await blankPanel.locator('.cm-lp-fm-frame').waitFor();
+    const invalidFrameH = await blankPanel.locator('.cm-lp-fm-frame').evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(
+      Math.abs(invalidFrameH - invalidActiveH) <= 4,
+      `Expected empty invalid frontmatter height delta <= 4px, got frame=${invalidFrameH} active=${invalidActiveH}`,
+    );
+    await page.keyboard.press('ArrowUp');
+    await blankPanel.locator('.cm-lp-fm-line.cm-lp-fm-bottom.cm-lp-fm-active-line').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await blankPanel.locator('.cm-lp-fm-frame').waitFor();
+    assert.equal(await blankPanel.locator('.cm-activeLine').textContent(), 'Body line');
+
+    // === 6. Live Preview fold/unfold stays folded across caret movement (wrapped=false AND wrapped=true) ===
+    const foldPanel = await openNote(page, 'long.md');
+    await foldPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
+    const clickFmFoldChevron = async () => {
+      const box = await foldPanel.evaluate((panel) => {
+        const markers = Array.from(panel.querySelectorAll('.cm-foldGutter .cm-gutterElement'));
+        const fmAnchor = panel.querySelector('.cm-lp-fm-line.cm-lp-fm-top') || panel.querySelector('.cm-lp-fm-frame');
+        if (!fmAnchor) return null;
+        const fr = fmAnchor.getBoundingClientRect();
+        const m = markers.find((el) => {
+          const mr = el.getBoundingClientRect();
+          return mr.height > 0 && mr.top >= fr.top - 4 && mr.top <= fr.bottom + 4 && Boolean(el.querySelector('.cm-fold-chevron'));
+        });
+        if (!m) return null;
+        const r = m.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      });
+      assert.ok(box, 'Expected fold chevron aligned with frontmatter in Live Preview');
+      await page.mouse.move(box.x, box.y);
+      await page.mouse.click(box.x, box.y);
+      await page.waitForTimeout(80);
+    };
+
+    for (const wrapped of [false, true]) {
+      const wrapBtn = foldPanel.locator('.cm-lp-fm-wrap');
+      const isWrapped = (await wrapBtn.getAttribute('aria-pressed')) === 'true';
+      if (isWrapped !== wrapped) {
+        await wrapBtn.click();
+        await page.waitForTimeout(80);
+      }
+      // Enter frontmatter line 1 to expose the line-1 fold chevron consistently
+      if (await foldPanel.locator('.cm-lp-fm-scroll-line').count()) {
+        await foldPanel.locator('.cm-lp-fm-scroll-line').first().click();
+      }
+      await foldPanel.locator('.cm-lp-fm-line.cm-lp-fm-top').waitFor();
+      await foldPanel.locator('.cm-lp-fm-line.cm-lp-fm-top').click();
+      await page.waitForTimeout(60);
+
+      await clickFmFoldChevron();
+      await foldPanel.locator('.cm-foldPlaceholder').waitFor();
+      assert.equal(await foldPanel.locator('.cm-lp-fm-frame').count(), 0, `Folded frontmatter (wrapped=${wrapped}) must not render frame widget`);
+      assert.equal(await foldPanel.locator('.cm-lp-fm-header').count(), 1, `Folded frontmatter (wrapped=${wrapped}) must keep header visible`);
+      assert.ok(
+        (await foldPanel.locator('.cm-lp-fm-line.cm-lp-fm-top').textContent()).includes('---'),
+        `Folded frontmatter (wrapped=${wrapped}) must keep opening --- visible`,
+      );
+
+      // Move caret to body lines below (mouse click + ArrowDown) -> MUST stay folded with header + placeholder
+      await foldPanel.locator('.cm-line', { hasText: 'Body line under real heading.' }).click();
+      await page.waitForTimeout(80);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(80);
+      assert.equal(await foldPanel.locator('.cm-foldPlaceholder').count(), 1, `Folded frontmatter (wrapped=${wrapped}) popped open on caret move`);
+      assert.equal(await foldPanel.locator('.cm-lp-fm-frame').count(), 0, `Folded frontmatter (wrapped=${wrapped}) replaced by frame on caret move`);
+      assert.equal(await foldPanel.locator('.cm-lp-fm-header').count(), 1, `Folded frontmatter (wrapped=${wrapped}) lost header on caret move`);
+      assert.ok(
+        (await foldPanel.locator('.cm-lp-fm-line.cm-lp-fm-top').textContent()).includes('---'),
+        `Folded frontmatter (wrapped=${wrapped}) hid opening --- when caret moved out`,
+      );
+      assert.equal(
+        (await foldPanel.locator('.cm-content').textContent()).includes('Exact Spacing Test'),
+        false,
+        `Folded frontmatter (wrapped=${wrapped}) leaked YAML body`,
+      );
+
+      // Unfold cleanly via placeholder click
+      await foldPanel.locator('.cm-foldPlaceholder').click();
+      await page.waitForTimeout(80);
+      assert.equal(await foldPanel.locator('.cm-foldPlaceholder').count(), 0, `Unfold (wrapped=${wrapped}) did not clear placeholder`);
+      assert.ok(
+        (await foldPanel.locator('.cm-content').textContent()).includes('Exact Spacing Test'),
+        `Unfold (wrapped=${wrapped}) did not restore YAML body`,
+      );
+      assert.equal(await foldPanel.locator('.cm-lp-fm-header').count(), 1, `Unfold (wrapped=${wrapped}) lost header`);
+    }
 
     assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
     console.log('Frontmatter header & fold regression checks passed');

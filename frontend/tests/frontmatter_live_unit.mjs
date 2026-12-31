@@ -6,13 +6,13 @@ import {
   inspectLiveFrontmatter,
 } from '../src/editor/frontmatterLive.ts'
 
-function collectDecos(docText, cursorRanges = [], wrapped = false) {
+function collectDecos(docText, cursorRanges = [], wrapped = false, folded = false) {
   const doc = Text.of(docText.split('\n'))
   const info = inspectLiveFrontmatter(doc)
   const selection = cursorRanges.length
     ? EditorSelection.create(cursorRanges.map(([a, b]) => EditorSelection.range(a, b)))
     : EditorSelection.cursor(doc.length)
-  const decoSet = buildLiveFrontmatterDecorations({ doc, selection }, info, wrapped)
+  const decoSet = buildLiveFrontmatterDecorations({ doc, selection }, info, wrapped, folded)
   const items = []
   decoSet.between(0, doc.length, (from, to, value) => {
     items.push({
@@ -230,6 +230,22 @@ const sample = [
   assert.deepEqual(
     comments.map((d) => res.doc.lineAt(d.from).number),
     [2, 4],
+  )
+}
+
+// 11. Folded frontmatter in Live Preview never emits FrontmatterFrameWidget and keeps opening --- visible
+{
+  const bodyPos = sample.indexOf('# Heading')
+  const folded = collectDecos(sample, [[bodyPos, bodyPos]], false, true)
+  assert.ok(!folded.items.some((d) => d.widget === 'FrontmatterFrameWidget'), 'Folded frontmatter must not emit FrontmatterFrameWidget')
+  assert.ok(folded.items.some((d) => d.widget === 'FrontmatterHeaderWidget'), 'Folded frontmatter must keep FrontmatterHeaderWidget')
+  assert.ok(
+    folded.items.some((d) => d.from === 0 && d.to === 3 && d.class === 'cm-lp-fm-punct'),
+    'Folded frontmatter must keep opening --- visible with cm-lp-fm-punct',
+  )
+  assert.ok(
+    folded.items.some((d) => d.from === 0 && d.class?.includes('cm-lp-fm-top') && d.class?.includes('cm-lp-fm-bottom')),
+    'Folded frontmatter line 1 must carry both top and bottom card classes',
   )
 }
 

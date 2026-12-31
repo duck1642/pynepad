@@ -207,10 +207,15 @@ const emptyFenceTransactionFilter = EditorState.transactionFilter.of((tr) => {
       scrollIntoView: true,
     }
   }
-  if (inserted.endsWith('\n')) return tr
+  const needsNewline = !inserted.endsWith('\n')
+  const caretOffset = needsNewline ? inserted.length : inserted.length - 1
   return {
-    changes: { from: target.closeLineFrom, to: target.closeLineFrom, insert: `${inserted}\n` },
-    selection: EditorSelection.cursor(target.closeLineFrom + inserted.length),
+    changes: {
+      from: target.closeLineFrom,
+      to: target.closeLineFrom,
+      insert: needsNewline ? `${inserted}\n` : inserted,
+    },
+    selection: EditorSelection.cursor(target.closeLineFrom + caretOffset),
     effects: enterEmptyFenceEffect.of(null),
     userEvent: tr.annotation(Transaction.userEvent),
     scrollIntoView: true,

@@ -1,3 +1,4 @@
+import { invertedEffects } from '@codemirror/commands'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import {
   EditorSelection,
@@ -113,6 +114,8 @@ const wrappedCodeBlocksField = StateField.define<Set<number>>({
 
 type EmptyFenceInsertTarget = { openLineTo: number; closeLineFrom: number }
 
+const setRedoCaretEffect = StateEffect.define<number | null>()
+
 const emptyFenceInsertField = StateField.define<EmptyFenceInsertTarget | null>({
   create: () => null,
   update(target, tr) {
@@ -128,6 +131,55 @@ const emptyFenceInsertField = StateField.define<EmptyFenceInsertTarget | null>({
     return target
   },
 })
+
+const pendingRedoCaretField = StateField.define<number | null>({
+  create: () => null,
+  update(pos, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setRedoCaretEffect)) return effect.value
+    }
+    if (pos !== null && (tr.docChanged || tr.selection)) return null
+    return pos
+  },
+})
+
+const emptyFenceInvertedEffects = invertedEffects.of((tr) => {
+  if (!tr.docChanged) return []
+  const prev = tr.startState.field(emptyFenceInsertField, false) ?? null
+  const next = tr.state.field(emptyFenceInsertField, false) ?? null
+  if (!prev && !next) return []
+  if (prev && next && prev.openLineTo === next.openLineTo && prev.closeLineFrom === next.closeLineFrom) return []
+  const effects: StateEffect<unknown>[] = [enterEmptyFenceEffect.of(prev)]
+  if (tr.isUserEvent('undo') && !prev && next && tr.startState.selection.main.empty) {
+    const prevAnchor = tr.startState.selection.main.anchor
+    if (prevAnchor >= next.closeLineFrom && prevAnchor < tr.startState.doc.length) {
+      effects.push(setRedoCaretEffect.of(prevAnchor))
+    }
+  }
+  return effects
+})
+
+const emptyFenceRedoCaretPlugin = ViewPlugin.fromClass(
+  class {
+    update(update: ViewUpdate) {
+      const target = update.state.field(pendingRedoCaretField, false)
+      if (target === null || target === undefined) return
+      const view = update.view
+      queueMicrotask(() => {
+        if (!view.dom.isConnected) return
+        const pending = view.state.field(pendingRedoCaretField, false)
+        if (pending !== target) return
+        const clamped = Math.max(0, Math.min(view.state.doc.length, pending))
+        view.dispatch({
+          selection: EditorSelection.cursor(clamped),
+          effects: setRedoCaretEffect.of(null),
+          annotations: Transaction.addToHistory.of(false),
+          scrollIntoView: true,
+        })
+      })
+    }
+  },
+)
 
 const emptyFenceTransactionFilter = EditorState.transactionFilter.of((tr) => {
   const target = tr.startState.field(emptyFenceInsertField, false)
@@ -155,7 +207,7 @@ const emptyFenceTransactionFilter = EditorState.transactionFilter.of((tr) => {
       scrollIntoView: true,
     }
   }
-  if (inserted.includes('\n')) return tr
+  if (inserted.endsWith('\n')) return tr
   return {
     changes: { from: target.closeLineFrom, to: target.closeLineFrom, insert: `${inserted}\n` },
     selection: EditorSelection.cursor(target.closeLineFrom + inserted.length),
@@ -1028,6 +1080,9 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     previewFrozenField,
     wrappedCodeBlocksField,
     emptyFenceInsertField,
+    pendingRedoCaretField,
+    emptyFenceInvertedEffects,
+    emptyFenceRedoCaretPlugin,
     emptyFenceTransactionFilter,
     freezeMousePlugin,
     treeProgressPlugin,

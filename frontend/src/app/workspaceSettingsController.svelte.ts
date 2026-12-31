@@ -154,6 +154,7 @@ export class WorkspaceSettingsController {
 
     const md = appearance.markdown
     root.style.setProperty('--md-task-decoration', md.strike_completed ? 'line-through' : 'none')
+    root.style.setProperty('--md-link-decoration', md.link_underline ? 'underline' : 'none')
     if (md.heading_font && md.heading_font.length > 0) {
       root.style.setProperty('--md-heading-font', toCssFontStack('body', md.heading_font))
     } else {

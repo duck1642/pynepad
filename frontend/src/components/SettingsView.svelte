@@ -352,6 +352,7 @@
         blockquote_weight: null,
         blockquote_italic: false,
         strike_completed: true,
+        link_underline: true,
         table_striped: false,
         frontmatter_font: 'mono',
       },
@@ -446,6 +447,7 @@
     || appearance.markdown.blockquote_weight !== null
     || appearance.markdown.blockquote_italic
     || !appearance.markdown.strike_completed
+    || !appearance.markdown.link_underline
     || appearance.markdown.table_striped
     || appearance.markdown.frontmatter_font !== 'mono',
   )
@@ -1148,6 +1150,10 @@
               <div class="setting-row" class:is-modified={!appearance.markdown.strike_completed}>
                 <label class="setting-label"><input type="checkbox" checked={appearance.markdown.strike_completed} disabled={appearanceDisabled}
                   onchange={(event) => updateMarkdown({ strike_completed: event.currentTarget.checked })} /> Strike through completed tasks</label>
+              </div>
+              <div class="setting-row" class:is-modified={!appearance.markdown.link_underline}>
+                <label class="setting-label"><input type="checkbox" checked={appearance.markdown.link_underline} disabled={appearanceDisabled}
+                  onchange={(event) => updateMarkdown({ link_underline: event.currentTarget.checked })} /> Show link underline</label>
               </div>
               <div class="setting-row" class:is-modified={modBlockquotes}>
                 <div class="setting-info">

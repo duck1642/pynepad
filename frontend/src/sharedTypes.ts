@@ -37,6 +37,7 @@ export type MarkdownAppearance = {
   blockquote_weight: number | null
   blockquote_italic: boolean
   strike_completed: boolean
+  link_underline: boolean
   table_striped: boolean
   frontmatter_font: FrontmatterFontRole
 }

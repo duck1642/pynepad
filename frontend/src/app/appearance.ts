@@ -16,6 +16,7 @@ export const defaultMarkdownAppearance: MarkdownAppearance = {
   blockquote_weight: null,
   blockquote_italic: false,
   strike_completed: true,
+  link_underline: true,
   table_striped: false,
   frontmatter_font: 'mono',
 }
@@ -189,6 +190,7 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
     theme_overrides: normalizeThemeOverrides(value.theme_overrides),
     markdown: {
       strike_completed: value.markdown?.strike_completed !== false,
+      link_underline: value.markdown?.link_underline !== false,
       heading_font: normalizeMarkdownFont(value.markdown?.heading_font),
       heading_weight: normalizeMarkdownWeight(value.markdown?.heading_weight),
       heading_italic: typeof value.markdown?.heading_italic === 'boolean' ? value.markdown.heading_italic : false,

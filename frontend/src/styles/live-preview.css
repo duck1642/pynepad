@@ -99,7 +99,7 @@
 }
 .note-content.live-preview .cm-lp-link {
   color: var(--link);
-  text-decoration: underline;
+  text-decoration: var(--md-link-decoration, underline);
   text-underline-offset: 3px;
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   cursor: pointer;
@@ -589,7 +589,7 @@
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-link {
   color: var(--link) !important;
-  text-decoration: underline;
+  text-decoration: var(--md-link-decoration, underline);
   text-decoration-thickness: 1px;
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;

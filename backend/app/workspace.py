@@ -113,6 +113,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "blockquote_weight": None,
             "blockquote_italic": False,
             "strike_completed": True,
+            "link_underline": True,
             "table_striped": False,
             "frontmatter_font": "mono",
         },
@@ -288,6 +289,7 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
         "blockquote_weight",
         "blockquote_italic",
         "strike_completed",
+        "link_underline",
         "table_striped",
         "frontmatter_font",
     }:
@@ -316,7 +318,7 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
                 f"appearance.markdown.{weight_key} must be null or an integer between 300 and 800"
             )
     for bool_key in (
-        "strike_completed", "heading_italic", "blockquote_italic", "table_striped"
+        "strike_completed", "link_underline", "heading_italic", "blockquote_italic", "table_striped"
     ):
         if not isinstance(markdown[bool_key], bool):
             raise ValueError(f"appearance.markdown.{bool_key} must be a boolean")

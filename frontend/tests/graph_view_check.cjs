@@ -209,6 +209,7 @@ async function startFixtureServer() {
           blockquote_weight: null,
           blockquote_italic: false,
           strike_completed: true,
+          link_underline: true,
           table_striped: false,
           frontmatter_font: 'mono',
         },

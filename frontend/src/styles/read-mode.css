@@ -36,7 +36,7 @@
 .note-read em { color: var(--md-italic-color, inherit); }
 .note-read p { margin: 0 0 0.95em; }
 .note-read hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }
-.note-read a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.note-read a { color: var(--link); text-decoration: var(--md-link-decoration, underline); text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .note-read a.read-link-unresolved { color: var(--ink-muted); text-decoration-color: color-mix(in srgb, var(--ink-muted) 42%, transparent); }
 .note-read a:hover { color: var(--accent); }
 .note-read blockquote { margin: 1em 0; }
@@ -365,7 +365,7 @@
   color: var(--link);
   font: inherit;
   text-align: left;
-  text-decoration: underline;
+  text-decoration: var(--md-link-decoration, underline);
   text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;

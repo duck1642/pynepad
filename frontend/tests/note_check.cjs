@@ -424,6 +424,42 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     const panel = notePanel('note.md');
     const switchMode = name => panel.locator('.note-mode-group').getByRole('button', { name, exact: true }).click();
     await switchMode('Live');
+    // At scrollTop 0, measuring just the scroll position misses changes to the page layout.
+    await page.evaluate(() => window.external('# Welcome\n\nFirst paragraph.\n\n## Steps\n\n- One\n- Two\n- Three\n\n## Last heading'))
+    await panel.getByText('First paragraph.', { exact: true }).waitFor()
+    const initialSurface = await page.locator('html').getAttribute('data-surface')
+    for (const surface of ['seamless', 'framed']) {
+      await page.evaluate(value => { document.documentElement.dataset.surface = value }, surface)
+      for (const mode of ['Live', 'Source']) {
+        await switchMode(mode)
+        await panel.evaluate(root => {
+          const measure = () => {
+            const read = root.querySelector('.note-read')
+            const blocks = [...root.querySelectorAll(read ? '.note-read > :is(p,h1,h2)' : '.cm-line')]
+            const positions = ['Welcome', 'First paragraph.', 'Steps', 'Last heading'].map(label =>
+              blocks.find(el => el.textContent.includes(label))?.getBoundingClientRect().top)
+            const column = (read || root.querySelector('.cm-content')).getBoundingClientRect()
+            return [...positions, column.left, column.width]
+          }
+          window.positions = [measure()]
+          function sample() {
+            window.positions.push(measure())
+            window.positionFrame = requestAnimationFrame(sample)
+          }
+          window.positionFrame = requestAnimationFrame(sample)
+        })
+        await switchMode('Read')
+        const frames = await page.evaluate(async () => {
+          for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
+          cancelAnimationFrame(window.positionFrame)
+          return window.positions
+        })
+        assert.ok(frames.every(frame => frame.every((value, i) => Math.abs(value - frames[0][i]) < 2)),
+          `${surface} ${mode} to Read moved content: ${JSON.stringify(frames)}`)
+      }
+    }
+    await page.evaluate(value => { document.documentElement.dataset.surface = value }, initialSurface)
+    await switchMode('Live')
     await page.evaluate(() => window.external(Array.from({ length: 100 }, (_, i) => 'Paragraph ' + i).join('\n\n')));
     await panel.getByText('Paragraph 0', { exact: true }).waitFor();
     await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 970; });

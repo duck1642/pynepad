@@ -67,7 +67,7 @@
   font-family: var(--font-body);
   font-size: var(--font-size-body, 16px);
   font-weight: var(--font-weight-body, 400);
-  line-height: 1.68;
+  line-height: var(--note-leading, 1.68);
 }
 .note-content.live-preview .cm-lp-syntax {
   font-family: var(--font-mono);
@@ -156,7 +156,7 @@
 .note-content.live-preview .cm-list-indent {
   line-height: inherit;
 }
-.note-content.live-preview .cm-line.cm-list-item-start {
+.note-content .cm-line.cm-list-item-start {
   padding-top: 4px;
 }
 .note-content.live-preview .cm-line.cm-lp-task-typing .cm-matchingBracket,

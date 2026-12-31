@@ -31,6 +31,17 @@
 .note-content.live-preview .cm-lp-h6 { font-size: 0.9375em; font-weight: var(--md-heading-weight, 650); color: var(--md-h6-color, var(--ink-faint)); line-height: 1.5; }
 .note-read :is(h1,h2,h3,h4,h5,h6) { margin: var(--font-size-body) 0; }
 .note-read > :first-child { margin-top: 0; }
+/* Top-level prose shares CodeMirror's line padding and Markdown blank rows. */
+.note-sheet > .note-read { padding-inline: 2px; }
+.note-sheet > .note-read > :is(h1,h2,h3,h4,h5,h6,p,ul,ol) {
+  margin-block: 0;
+  padding-block: 1px;
+}
+.note-sheet > .note-read > [data-blank-before]:not(:first-child) {
+  margin-top: calc(var(--font-size-body) * var(--note-leading) + 2px);
+}
+.note-sheet > .note-read > :is(ul,ol) > li { margin-block: 0; }
+.note-sheet > .note-read > :is(ul,ol) > li + li { margin-top: 5px; }
 .note-read strong { color: var(--md-bold-color, inherit); }
 .note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .note-read em { color: var(--md-italic-color, inherit); }

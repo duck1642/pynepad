@@ -263,6 +263,7 @@ function buildMarkdownLineStyles(state: EditorState) {
         const line = state.doc.line(number)
         if (line.from <= lastLineFrom) continue
         builder.add(line.from, line.from, headingGutterMarkers[level])
+        styleRanges.push(Decoration.line({ class: `cm-md-h${level}` }).range(line.from))
         lastLineFrom = line.from
       }
       return false

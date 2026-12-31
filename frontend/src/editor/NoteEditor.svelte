@@ -196,7 +196,7 @@
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
-  let rendered = $derived(mode === 'read' ? renderMarkdown(session.text, session.path, effectiveMediaUrl) : '')
+  let rendered = $derived(renderMarkdown(session.text, session.path, effectiveMediaUrl))
 
   function refreshOutlineNow(text: string) {
     if (outlineTimer !== undefined) {
@@ -210,9 +210,8 @@
     const ready = outlineReady
     const path = session.path
     const text = session.text
-    const currentMode = mode
     if (!ready) return
-    if (path !== lastOutlinePath || currentMode === 'read' || text.length < 32_768) {
+    if (path !== lastOutlinePath || untrack(() => mode) === 'read' || text.length < 32_768) {
       lastOutlinePath = path
       refreshOutlineNow(text)
       return
@@ -314,6 +313,8 @@
     }
   }
 
+  const readAnchors = ':scope > [data-note-pos]:not(ul,ol), :scope > :is(ul,ol) > li[data-note-pos]'
+
   // Capture the old layout before Svelte hides the editor or removes the article.
   function captureModeAnchor(editor: EditorView, article?: HTMLElement) {
     const scroll = article?.closest('.note-scroll') ?? editor.scrollDOM
@@ -331,7 +332,7 @@
       }
     }
     if (article) {
-      const blocks = article.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')
+      const blocks = article.querySelectorAll<HTMLElement>(readAnchors)
       for (const block of blocks) {
         const rect = block.getBoundingClientRect()
         const pos = Number(block.dataset.notePos)
@@ -361,11 +362,11 @@
     const start = editor.documentTop - origin
     const block = editor.lineBlockAtHeight(-start)
     let line = doc.lineAt(block.from)
-    // Keep a wrapped paragraph anchored when its first row is still visible.
-    // Skipping it anchors the next block, whose spacing changes in Read.
-    const keepFirstRow = mode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
-      block.top + start > -editor.defaultLineHeight
-    if (!keepFirstRow && block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
+    // Keep a partially visible wrapped paragraph in place while it has a full
+    // row left. Aligning to the following block shifts it when the text reflows.
+    const keepParagraph = mode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
+      block.bottom + start > editor.defaultLineHeight
+    if (!keepParagraph && block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
       line = doc.line(line.number + 1)
     while (!line.text.trim() && line.number < doc.lines) line = doc.line(line.number + 1)
     return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
@@ -392,7 +393,7 @@
       }
       let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, readSurfaceEl)
       if (!target) {
-        for (const block of readSurfaceEl.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
+        for (const block of readSurfaceEl.querySelectorAll<HTMLElement>(readAnchors)) {
           if (Number(block.dataset.notePos) > anchor.pos) break
           target = block
         }

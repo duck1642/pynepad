@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import type { Marked } from 'marked'
+import type { Marked, Tokens } from 'marked'
 import { isPdfAttachmentPath } from '../app/attachments'
 import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
 import { localMediaKind } from '../app/media'
@@ -73,14 +73,34 @@ export function renderMarkdownHtml(
   // Keep block positions in CodeMirror's normalized document coordinates.
   const parser = options.markdownParser
   let offset = content.slice(0, content.length - body.length).replace(/\r\n?/g, '\n').length
+  const normalized = body.replace(/\r\n?/g, '\n')
+  const listOffsets = new Map<number, number[]>()
+  const bodyStart = offset
   const html = options.embeddedNote ? parser.parse(body, { async: false }) :
     parser.lexer(body).map(token => {
       const start = offset
       offset += token.raw.length
+      const blank = normalized.endsWith('\n\n', start - bodyStart)
+      if (token.type === 'list') {
+        let pos = start
+        listOffsets.set(start, token.items.map((item: Tokens.ListItem) => {
+          const itemStart = pos
+          pos += item.raw.length
+          return itemStart
+        }))
+      }
       const block = parser.parser([token])
-      return token.type === 'html' ? block : block.replace(/^<(\w+)/, `<$1 data-note-pos="${start}"`)
+      return token.type === 'html' ? block : block.replace(/^<(\w+)/, `<$1 data-note-pos="${start}"${blank ? ' data-blank-before' : ''}`)
     }).join('')
   template.innerHTML = DOMPurify.sanitize(html)
+  // A list is one Markdown block, but any of its items can be the first visible line.
+  for (const list of template.content.querySelectorAll<HTMLElement>('ul[data-note-pos], ol[data-note-pos]')) {
+    const offsets = listOffsets.get(Number(list.dataset.notePos))
+    if (!offsets) continue
+    list.querySelectorAll<HTMLElement>(':scope > li').forEach((item, i) => {
+      if (offsets[i] !== undefined) item.dataset.notePos = String(offsets[i])
+    })
+  }
   // Limit completion styling to the task label, especially for nested lists.
   for (const checkbox of template.content.querySelectorAll('li > input[type="checkbox"]:checked, li > p > input[type="checkbox"]:checked')) {
     const label = document.createElement('span')

@@ -413,7 +413,7 @@ async function startFixtureServer() {
     assert.ok(box && box.width > 300 && box.height > 200, `Unexpected canvas box: ${JSON.stringify(box)}`)
 
     // 4. Test single unified settings panel (Filters, Groups, Display, Forces)
-    const panelOutDir = path.resolve(__dirname, '../../tmp/dec30-graph-panel')
+    const panelOutDir = path.resolve(__dirname, '../../tmp/qa-final/graph')
     fs.mkdirSync(panelOutDir, { recursive: true })
     assert.equal(await page.locator('.graph-view:not(.is-local) button[aria-label="Graph color groups"]').count(), 0, 'Separate Groups button should be removed')
     assert.equal(await page.locator('.graph-view:not(.is-local) .graph-toolbar').count(), 0, 'Standalone Global Graph toolbar should be removed')
@@ -422,22 +422,39 @@ async function startFixtureServer() {
 
     await page.locator('button[aria-label="Graph display settings"]').click()
     await page.waitForSelector('.graph-popover')
-    // Verify 4 collapsible sections exist in order
-    const sectionTitles = await page.locator('.graph-section-toggle .graph-popover-title').allInnerTexts()
-    assert.deepEqual(sectionTitles.map((t) => t.trim().toUpperCase()), ['FILTERS', 'GROUPS', 'DISPLAY', 'FORCES'])
-    // Expand Groups and Forces to inspect full panel
-    await page.locator('.graph-section-toggle', { hasText: 'Groups' }).click()
+    const panel = page.locator('.graph-popover')
+    const choose = name => panel.getByRole('button', { name, exact: true }).click()
+    assert.deepEqual(await panel.locator('.graph-panel-nav button').allInnerTexts(), ['Filters', 'Display', 'Forces'])
+    await page.waitForFunction(() => {
+      const graph = document.querySelector('.graph-canvas-host').getBoundingClientRect()
+      return graph.right <= document.querySelector('.graph-popover').getBoundingClientRect().left
+    })
+    await page.waitForTimeout(350)
+    await page.screenshot({ path: path.join(panelOutDir, 'default.png') })
+    await panel.screenshot({ path: path.join(panelOutDir, 'detail.png') })
+    const orphans = panel.getByRole('checkbox', { name: /Orphans/ })
+    await orphans.uncheck()
+    await page.locator('.graph-filter-input').fill('+orphans')
+    await page.waitForFunction(() => document.querySelector('.graph-status-pill').textContent.includes('1 note'))
+    assert.ok(await orphans.isDisabled() && await orphans.isChecked())
+    await page.locator('.graph-filter-input').fill('')
+    assert.ok(await orphans.isEnabled() && !(await orphans.isChecked()))
+    await orphans.check()
     await page.locator('.graph-group-add-btn').click()
     await page.locator('.graph-group-query').fill('path:Daily/')
     await page.locator('.graph-filter-input').fill('+path:Projects/ -orphans')
     await page.waitForTimeout(250)
     assert.equal(await page.locator('.graph-query-token').count(), 2)
-    await page.locator('.graph-section-toggle', { hasText: 'Forces' }).click()
+    assert.ok(await orphans.isDisabled() && !(await orphans.isChecked()))
+    await page.screenshot({ path: path.join(panelOutDir, 'query.png') })
+    await choose('Forces')
+    await panel.screenshot({ path: path.join(panelOutDir, 'forces.png') })
     await page.waitForTimeout(150)
     await page.screenshot({ path: path.join(OUT_DIR, 'popover-dark.png') })
     await page.screenshot({ path: path.join(panelOutDir, 'expanded-dark-1280.png') })
 
-    // Clear query for downstream counts, keep group badge check
+    await choose('Filters')
+    // Clearing a query restores shared preferences.
     await page.locator('.graph-filter-input').fill('')
     await page.waitForTimeout(200)
     await page.locator('.graph-group-remove').click()
@@ -449,6 +466,7 @@ async function startFixtureServer() {
     await page.waitForTimeout(200)
     await page.screenshot({ path: path.join(panelOutDir, 'expanded-light-520.png') })
     await page.evaluate(() => { document.documentElement.dataset.theme = 'warm-charcoal' })
+    await page.waitForTimeout(350)
     await page.screenshot({ path: path.join(panelOutDir, 'expanded-dark-520.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('.graph-popover', { state: 'hidden' })
@@ -468,6 +486,8 @@ async function startFixtureServer() {
     await page.waitForTimeout(250)
     assert.ok((await page.locator('.graph-status-pill').textContent()).includes('17 notes'))
 
+    await choose('Display')
+    await panel.screenshot({ path: path.join(panelOutDir, 'display.png') })
     // Toggle Arrows on
     await page.locator('.graph-toggle-row', { hasText: 'Arrows' }).locator('input').check()
     await page.waitForTimeout(150)
@@ -494,6 +514,7 @@ async function startFixtureServer() {
     })
     await page.waitForTimeout(200)
 
+    await choose('Filters')
     // Restore Orphans & Unresolved links
     await page.locator('.graph-toggle-row', { hasText: 'Orphans' }).locator('input').check()
     await page.locator('.graph-toggle-row', { hasText: 'Unresolved links' }).locator('input').check()
@@ -705,22 +726,27 @@ async function startFixtureServer() {
     await page.waitForTimeout(200)
     await page.locator('button[aria-label="Graph display settings"]').click()
     await page.waitForSelector('.graph-popover')
+    await page.setViewportSize({ width: 480, height: 360 })
+    await choose('Filters')
+    await page.screenshot({ path: path.join(panelOutDir, 'small.png') })
+    await choose('Forces')
     const shortCheck = await page.evaluate(() => {
       const pop = document.querySelector('.graph-popover')
-      const view = document.querySelector('.graph-view:not(.is-local)')
+      const view = document.querySelector('.graph-view:not(.is-local) .graph-stage')
       const popRect = pop.getBoundingClientRect()
       const viewRect = view.getBoundingClientRect()
       pop.scrollTop = pop.scrollHeight
       const resetBtn = Array.from(pop.querySelectorAll('button')).find((b) => b.textContent.includes('Reset forces'))
       const resetRect = resetBtn ? resetBtn.getBoundingClientRect() : null
       return {
-        fitsVerticallyInsideView: popRect.bottom <= viewRect.bottom + 1,
+        fitsVerticallyInsideView: popRect.bottom <= viewRect.bottom - 5 && popRect.left >= viewRect.left && pop.scrollWidth <= pop.clientWidth,
         scrollableWhenOverflowing: pop.scrollHeight > pop.clientHeight,
         resetVisibleAfterScroll: Boolean(resetRect && resetRect.bottom <= popRect.bottom + 1 && resetRect.top >= popRect.top - 1),
       }
     })
     assert.equal(shortCheck.fitsVerticallyInsideView, true, `Popover clipped past graph-view: ${JSON.stringify(shortCheck)}`)
     assert.equal(shortCheck.resetVisibleAfterScroll, true, `Reset forces button not reachable: ${JSON.stringify(shortCheck)}`)
+    await page.screenshot({ path: path.join(panelOutDir, 'small-end.png') })
     await page.screenshot({ path: path.join(OUT_DIR, 'popover-short.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('.graph-popover', { state: 'hidden' })

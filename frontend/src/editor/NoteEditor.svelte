@@ -157,6 +157,7 @@
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
+  let prevEditMode: 'live' | 'source' | undefined
   let modeAnchor: { pos: number; top: number } | undefined
   let prevMediaUrl: string | undefined
   let prevHighlightKey: string | undefined
@@ -378,13 +379,13 @@
     if (!currentView || prevMode === undefined || prevMode === currentMode) return
     prevMode = currentMode
     const anchor = modeAnchor
-    const configure = livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : [])
     if (currentMode === 'read') {
-      currentView.dispatch({ effects: configure })
       const scroll = readSurfaceEl?.closest('.note-scroll')
       if (!scroll || !readSurfaceEl) return
-      scroll.scrollTop = 0
-      if (!anchor) return
+      if (!anchor) {
+        scroll.scrollTop = 0
+        return
+      }
       let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, readSurfaceEl)
       if (!target) {
         for (const block of readSurfaceEl.querySelectorAll<HTMLElement>(':scope > [data-note-pos]')) {
@@ -394,19 +395,27 @@
       }
       if (target) {
         const targetRect = target.getBoundingClientRect()
-        const scrollTop = scroll.getBoundingClientRect().top
+        const scrollRect = scroll.getBoundingClientRect()
+        const baseTop = scroll.scrollTop + (targetRect.top - scrollRect.top)
         const fmEnd = Number(target.dataset.notePosEnd)
         if (Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
           const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
-          scroll.scrollTop = targetRect.top - scrollTop + ratio * targetRect.height
+          scroll.scrollTop = Math.max(0, baseTop + ratio * targetRect.height)
         } else {
-          scroll.scrollTop = targetRect.top - scrollTop - anchor.top
+          scroll.scrollTop = Math.max(0, baseTop - anchor.top)
         }
+      } else {
+        scroll.scrollTop = 0
       }
       return
     }
     const pos = anchor?.pos ?? 0
-    currentView.dispatch({ effects: [configure, EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 })] })
+    const effects = [EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 })]
+    if (prevEditMode !== currentMode) {
+      prevEditMode = currentMode
+      effects.unshift(livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []))
+    }
+    currentView.dispatch({ effects })
     // Flush CodeMirror's pending layout before the browser paints the new mode.
     currentView.requestMeasure()
     const scroll = currentView.scrollDOM
@@ -833,6 +842,7 @@
       }
     }
     cursor = editorCursor(view.state)
+    prevEditMode = mode === 'live' ? 'live' : 'source'
     void refreshUnresolvedLinks()
   }
 
@@ -905,6 +915,7 @@
     prevLineNumbers = showLineNumbers
     prevWordWrap = wordWrap
     prevMode = mode
+    prevEditMode = mode === 'live' ? 'live' : 'source'
     prevMediaUrl = effectiveMediaUrl
     prevHighlightKey = highlightPaletteKey(highlightColors)
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })

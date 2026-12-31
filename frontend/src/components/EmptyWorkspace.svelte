@@ -70,11 +70,11 @@
     align-items: center;
     gap: 7px;
     margin-top: 20px;
-    padding: 7px 15px;
-    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+    padding: 7px 16px;
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    background: var(--accent-soft);
-    color: var(--accent-ink);
+    background: var(--bg-elevated);
+    color: var(--ink);
     font-family: var(--font-ui);
     font-size: 0.9231rem;
     font-weight: 500;
@@ -85,9 +85,12 @@
       color var(--dur-fast) var(--ease-standard);
   }
   .empty-add-workspace-btn:hover:not(:disabled) {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--bg-paper);
+    border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+    background: var(--bg-chip);
+    color: var(--ink);
+  }
+  .empty-add-workspace-btn:active:not(:disabled) {
+    background: var(--bg-hover);
   }
   .empty-add-workspace-btn:focus-visible {
     outline: 2px solid var(--accent);

@@ -49,7 +49,8 @@
   margin-left: auto;
   padding-left: 14px;
   color: var(--ink-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: 0.8462rem;
   white-space: nowrap;
 }

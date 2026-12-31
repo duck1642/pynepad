@@ -66,7 +66,7 @@
   import { layoutFromSession, sessionLayoutFromTabs } from './app/sessionLayout'
   import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './app/fileActions'
   import AppDialogs from './app/AppDialogs.svelte'
-  import { pageWidthPresets, themeTokens, toCssFontStack } from './app/appearance'
+  import { pageWidthPresets, syncWindowBackground, themeTokens, toCssFontStack } from './app/appearance'
   import { AppSettingsController } from './app/appSettingsController.svelte'
   import { WorkspaceSettingsController, type WorkspaceNoticeKind } from './app/workspaceSettingsController.svelte'
   import { LinksController } from './app/linksController.svelte'
@@ -477,6 +477,7 @@
       document.documentElement.style.setProperty(`--${token}`, custom?.colors[token] ?? '')
     }
     setFileIconColors(document.documentElement)
+    syncWindowBackground(custom?.base ?? theme, custom?.colors['bg-app'])
   })
   $effect(() => {
     const font = appSettings.interfaceFont
@@ -2816,7 +2817,24 @@
         <section class="empty-state"><h2>No note selected</h2><p>Choose a workspace to see its files.</p></section>
       {:else if !loadingWorkspace}
         <section class="empty-state" aria-live="polite">
-          <h2>Select a workspace</h2><p>Choose a workspace from the file panel or add a folder to begin.</p>
+          <h2>Select a workspace</h2>
+          <p>Choose a workspace from the file panel or add a folder to begin.</p>
+          {#if workspaces.length > 0}
+            <div class="empty-workspace-list" aria-label="Saved workspaces">
+              {#each workspaces as workspace}
+                <button
+                  type="button"
+                  class="empty-workspace-item"
+                  onclick={() => selectWorkspace(workspace)}
+                  disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy}
+                  title={workspace}
+                >
+                  <span class="empty-workspace-name">{workspaceLabel(workspace)}</span>
+                  <span class="empty-workspace-path">{workspace}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
           <button type="button" class="text-button empty-add-workspace-btn" disabled={addWorkspaceDisabled} onclick={addWorkspace}>Add workspace...</button>
         </section>
       {/if}

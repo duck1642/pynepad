@@ -188,12 +188,15 @@
 
   let visibleMenuCount = $derived.by(() => {
     if (!leftWidth || catWidths.some((w) => !w)) return 5
-    const toggleReserve = 42
-    const overflowReserve = 32
+    const toggleReserve = 40
+    const overflowReserve = 28
     const gap = 2
+    const safety = 4
     for (let count = 5; count >= 0; count--) {
-      let needed = toggleReserve + (count < 5 ? overflowReserve : 0)
-      for (let i = 0; i < count; i++) needed += catWidths[i] + (i > 0 ? gap : 0)
+      let needed = toggleReserve + safety
+      if (count > 0) needed += gap
+      for (let i = 0; i < count; i++) needed += Math.ceil(catWidths[i]) + (i > 0 ? gap : 0)
+      if (count < 5) needed += gap + overflowReserve
       if (needed <= leftWidth) return count
     }
     return 0

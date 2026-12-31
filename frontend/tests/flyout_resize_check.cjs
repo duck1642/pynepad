@@ -5,23 +5,23 @@ withNoteCheckPage(async ({ page }) => {
   page.setDefaultTimeout(5000);
   const wait = (n = 180) => page.waitForTimeout(n);
 
-  // 1. Open View flyout at 521x360
-  await page.setViewportSize({ width: 521, height: 360 });
+  // 1. Open View flyout at 640x360 (side flyout threshold is >=640px)
+  await page.setViewportSize({ width: 640, height: 360 });
   await wait();
   await page.locator('.compact-menu > summary').click();
   await page.locator('.flyout-summary').filter({ hasText: 'View' }).click();
   await wait();
 
-  const at521 = await page.evaluate(() => {
+  const at640 = await page.evaluate(() => {
     const fly = document.querySelector('.compact-menu-content .view-menu-content.flyout-panel');
     if (!fly) return null;
     return { pos: getComputedStyle(fly).position, maxHeight: fly.style.maxHeight };
   });
-  assert.ok(at521, 'Expected open View flyout at 521px');
-  assert.equal(at521.pos, 'absolute');
-  assert.ok(at521.maxHeight.endsWith('px'), `Expected px maxHeight at 521px, got ${at521.maxHeight}`);
+  assert.ok(at640, 'Expected open View flyout at 640px');
+  assert.equal(at640.pos, 'absolute');
+  assert.ok(at640.maxHeight.endsWith('px'), `Expected px maxHeight at 640px, got ${at640.maxHeight}`);
 
-  // 2. Resize 521 -> 480: inline placement styles MUST be cleared for static nested panel
+  // 2. Resize 640 -> 480: inline placement styles MUST be cleared for static nested panel
   await page.setViewportSize({ width: 480, height: 360 });
   await wait(220);
   const at480 = await page.evaluate(() => {
@@ -71,24 +71,24 @@ withNoteCheckPage(async ({ page }) => {
   assert.ok(homeState && homeState.text?.length > 0);
   assert.ok(homeState.top >= -2, `First item should be visible inside compact menu: ${JSON.stringify(homeState)}`);
 
-  // Re-open View and resize 480 -> 600 -> 1200
+  // Re-open View and resize 480 -> 680 -> 1200
   const viewSummary480 = page.locator('.compact-menu-content .flyout-summary').filter({ hasText: 'View' });
   const viewStillOpen = await page.evaluate(() => Boolean(document.querySelector('.compact-menu-content details.view-menu[open]')));
   if (!viewStillOpen) await viewSummary480.click();
   await wait(120);
 
-  await page.setViewportSize({ width: 600, height: 360 });
+  await page.setViewportSize({ width: 680, height: 360 });
   await wait(220);
-  const at600 = await page.evaluate(() => {
+  const at680 = await page.evaluate(() => {
     const fly = document.querySelector('.compact-menu-content .view-menu-content.flyout-panel');
     if (!fly) return null;
     return { pos: getComputedStyle(fly).position, maxHeight: fly.style.maxHeight };
   });
-  assert.ok(at600, 'Expected View flyout open at 600px');
-  assert.equal(at600.pos, 'absolute');
-  assert.ok(at600.maxHeight.endsWith('px'), `Expected fresh px maxHeight at 600px, got ${at600.maxHeight}`);
+  assert.ok(at680, 'Expected View flyout open at 680px');
+  assert.equal(at680.pos, 'absolute');
+  assert.ok(at680.maxHeight.endsWith('px'), `Expected fresh px maxHeight at 680px, got ${at680.maxHeight}`);
 
-  // 3. Resize 600 -> 1200: View is promoted from overflow to inline -> must NOT drop focus to BODY
+  // 3. Resize 680 -> 1200: View is promoted from overflow to inline -> must NOT drop focus to BODY
   await page.setViewportSize({ width: 1200, height: 360 });
   await wait(250);
   const at1200 = await page.evaluate(() => ({

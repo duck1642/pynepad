@@ -32,6 +32,10 @@
   --radius-control: 8px;
   --radius-row: 6px;
   --radius-pill: 999px;
+  --topbar-h: 40px;
+  --panel-header-h: 36px;
+  --panel-pad-x: 6px;
+  --row-pad-x: 6px;
   --font-ui: 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-body: 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   --font-mono: 'Cascadia Code', Consolas, 'Courier New', monospace;

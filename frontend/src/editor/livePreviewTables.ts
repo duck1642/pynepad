@@ -314,10 +314,10 @@ export class TableBlockWidget extends WidgetType {
         }
       }
 
-      const addMenuItem = (label: string, disabled: boolean, onAction: () => void) => {
+      const addMenuItem = (label: string, disabled: boolean, onAction: () => void, danger = false) => {
         const btn = document.createElement('button')
         btn.type = 'button'
-        btn.className = 'cm-lp-table-menu-item'
+        btn.className = danger ? 'cm-lp-table-menu-item danger' : 'cm-lp-table-menu-item'
         btn.setAttribute('role', 'menuitem')
         btn.textContent = label
         btn.disabled = disabled
@@ -347,7 +347,7 @@ export class TableBlockWidget extends WidgetType {
           } else {
             commit(true, true) // With no body row left, place the source caret after the table.
           }
-        })
+        }, true)
       }
       addMenuItem('Delete column', headers.length <= 1, () => {
         if (headers.length <= 1 || colIdx < 0 || colIdx >= headers.length) return
@@ -355,7 +355,7 @@ export class TableBlockWidget extends WidgetType {
         alignments.splice(colIdx, 1)
         for (const row of rows) row.splice(colIdx, 1)
         commit(true)
-      })
+      }, true)
 
       menu.style.left = `${event.clientX}px`
       menu.style.top = `${event.clientY}px`

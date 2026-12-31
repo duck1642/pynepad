@@ -35,6 +35,7 @@
   import FileTreePanel from './components/FileTreePanel.svelte'
   import CommandSearch from './components/CommandSearch.svelte'
   import EmptyEditor from './components/EmptyEditor.svelte'
+  import EmptyWorkspace from './components/EmptyWorkspace.svelte'
   import PaneTabBar, { type PaneTabEntry } from './components/PaneTabBar.svelte'
   import { fileIconFor as classifyFileIcon } from './components/fileIcons'
   import { setFileIconColors } from './components/fileIconColors'
@@ -2817,25 +2818,14 @@
         <section class="empty-state"><h2>No note selected</h2><p>Choose a workspace to see its files.</p></section>
       {:else if !loadingWorkspace}
         <section class="empty-state" aria-live="polite">
-          <h2>Select a workspace</h2>
-          <p>Choose a workspace from the file panel or add a folder to begin.</p>
-          {#if workspaces.length > 0}
-            <div class="empty-workspace-list" aria-label="Saved workspaces">
-              {#each workspaces as workspace}
-                <button
-                  type="button"
-                  class="empty-workspace-item"
-                  onclick={() => selectWorkspace(workspace)}
-                  disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy}
-                  title={workspace}
-                >
-                  <span class="empty-workspace-name">{workspaceLabel(workspace)}</span>
-                  <span class="empty-workspace-path">{workspace}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
-          <button type="button" class="text-button empty-add-workspace-btn" disabled={addWorkspaceDisabled} onclick={addWorkspace}>Add workspace...</button>
+          <EmptyWorkspace
+            {workspaces}
+            {workspaceLabel}
+            disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy}
+            addDisabled={addWorkspaceDisabled}
+            onSelect={(workspace) => selectWorkspace(workspace)}
+            onAdd={addWorkspace}
+          />
         </section>
       {/if}
       {#if workspaceId && !loadingWorkspace}

@@ -44,7 +44,18 @@
 .popup-menu-item.selected:focus-visible:not(:disabled) { color: var(--accent); }
 .popup-menu-item:disabled { opacity: 0.5; cursor: default; }
 .popup-menu-mark { flex: 0 0 16px; display: inline-flex; align-items: center; justify-content: center; margin-left: auto; color: var(--accent); }
-.popup-menu-shortcut { flex: 0 0 auto; margin-left: auto; padding-left: 14px; color: var(--ink-faint); font-family: var(--font-mono); font-size: 0.8462rem; white-space: nowrap; }
+.popup-menu-shortcut {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 14px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8462rem;
+  white-space: nowrap;
+}
+.popup-menu-item:is(:hover, :focus-visible):not(:disabled) .popup-menu-shortcut {
+  color: color-mix(in srgb, var(--ink-muted) 80%, var(--ink));
+}
 .popup-menu-divider { margin: var(--menu-inset) calc(-1 * var(--menu-inset)); border-top: 1px solid var(--border); }
 .context-menu {
   position: fixed;

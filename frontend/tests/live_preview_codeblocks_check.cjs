@@ -59,18 +59,15 @@ async function pasteText(page, text) {
 async function getEditorState(page) {
   return page.evaluate(() => {
     const content = document.querySelector('.cm-content');
-    const view = content?.cmView?.view ?? content?.cmTile?.view;
-    if (view) {
-      return {
-        text: view.state.doc.toString(),
-        head: view.state.selection.main.head,
-        anchor: view.state.selection.main.anchor,
-      };
-    }
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.view ?? content?.cmTile?.view;
+    if (!view) throw new Error('CodeMirror EditorView not found');
+    const sel = view.state.selection.main;
+    const activeTab = document.querySelector('.document-tab.active');
     return {
-      text: content?.innerText ?? '',
-      head: null,
-      anchor: null,
+      text: view.state.doc.toString(),
+      head: sel.head,
+      anchor: sel.anchor,
+      dirty: Boolean(activeTab?.classList.contains('dirty') || activeTab?.querySelector('.tab-dirty-indicator')),
     };
   });
 }
@@ -248,27 +245,79 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), 'Start\n\n```js\nhi\n```');
 
-  // 7. Empty zero-line fence: multiline paste without trailing LF (between paragraphs and at EOF)
-  for (const [label, doc, expected] of [
-    ['mid-no-lf', 'Start\n\n```js\n```\n\nAfter', 'Start\n\n```js\none\ntwo\n```\n\nAfter'],
-    ['eof-no-lf', 'Start\n\n```js\n```', 'Start\n\n```js\none\ntwo\n```'],
-    ['eof-with-lf', 'Start\n\n```js\n```', 'Start\n\n```js\none\ntwo\n```'],
+  // 7. Empty zero-line fence: both paste variants (no LF & trailing LF) x both placements (mid & EOF)
+  // Verify click-only clean, paste caret (20), continue typing 'b', Ctrl+S, undo, redo caret (20), continue typing after redo, and undo-retry.
+  for (const [label, doc, payload, expectedPasted, expectedContinued, expectedRetry] of [
+    ['mid-no-lf', 'Start\n\n```js\n```\n\nAfter', 'one\ntwo', 'Start\n\n```js\none\ntwo\n```\n\nAfter', 'Start\n\n```js\none\ntwob\n```\n\nAfter', 'Start\n\n```js\nc\n```\n\nAfter'],
+    ['eof-no-lf', 'Start\n\n```js\n```', 'one\ntwo', 'Start\n\n```js\none\ntwo\n```', 'Start\n\n```js\none\ntwob\n```', 'Start\n\n```js\nc\n```'],
+    ['mid-with-lf', 'Start\n\n```js\n```\n\nAfter', 'one\ntwo\n', 'Start\n\n```js\none\ntwo\n```\n\nAfter', 'Start\n\n```js\none\ntwob\n```\n\nAfter', 'Start\n\n```js\nc\n```\n\nAfter'],
+    ['eof-with-lf', 'Start\n\n```js\n```', 'one\ntwo\n', 'Start\n\n```js\none\ntwo\n```', 'Start\n\n```js\none\ntwob\n```', 'Start\n\n```js\nc\n```'],
   ]) {
     await page.setViewportSize({ width: 1200, height: 680 });
     await loadAndWaitWidget(page, doc);
     await page.locator('.cm-lp-codeblock-frame pre').click();
     await page.waitForTimeout(150);
-    assert.equal(await isTabDirty(page), false, `${label}: click-only must not dirty active tab`);
-    const beforeState = await getEditorState(page);
-    if (beforeState.head !== null) {
-      assert.equal(beforeState.text, doc, `${label}: click-only must preserve raw doc`);
-    }
-    await pasteText(page, label === 'eof-with-lf' ? 'one\ntwo\n' : 'one\ntwo');
+    const clicked = await getEditorState(page);
+    assert.equal(clicked.dirty, false, `${label}: click-only must not dirty active tab`);
+    assert.equal(clicked.text, doc, `${label}: click-only must preserve raw doc`);
+    assert.equal(clicked.head, 13, `${label}: click should land at closeLineFrom (13)`);
+
+    // Paste -> verify raw bytes, dirty flag, AND caret at 20 (before final LF / closing fence)
+    await pasteText(page, payload);
     await page.waitForTimeout(150);
+    const pasted = await getEditorState(page);
+    assert.equal(pasted.text, expectedPasted, `${label}: unexpected raw doc after paste:\n${pasted.text}`);
+    assert.equal(pasted.dirty, true, `${label}: paste should dirty active tab`);
+    assert.equal(pasted.head, 20, `${label}: paste caret must be 20 (before final LF), got ${pasted.head}`);
+    assert.equal(pasted.anchor, 20, `${label}: paste anchor must be 20, got ${pasted.anchor}`);
+
+    // Continue typing 'b' without moving caret
+    await page.keyboard.type('b');
+    await page.waitForTimeout(100);
+    const continued = await getEditorState(page);
+    assert.equal(continued.text, expectedContinued, `${label}: typing after paste broke fence:\n${continued.text}`);
+    assert.equal(continued.head, 21, `${label}: caret after typing b must be 21`);
     await page.keyboard.press('Control+s');
     await page.waitForTimeout(200);
-    const saved = await page.evaluate(() => window.savedNotes.at(-1)?.content);
-    assert.equal(saved, expected, `${label}: unexpected paste payload:\n${saved}`);
+    assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), expectedContinued, `${label}: Ctrl+S payload mismatch`);
+    assert.equal((await getEditorState(page)).dirty, false, `${label}: save should clear dirty state`);
+
+    // Fresh paste-only undo/redo cycle + continue typing after redo
+    await loadAndWaitWidget(page, doc);
+    await page.locator('.cm-lp-codeblock-frame pre').click();
+    await page.waitForTimeout(150);
+    await pasteText(page, payload);
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(150);
+    const undone = await getEditorState(page);
+    assert.equal(undone.text, doc, `${label}: undo should restore original doc`);
+    assert.equal(undone.head, 13, `${label}: undo should restore caret to 13`);
+
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(150);
+    const redone = await getEditorState(page);
+    assert.equal(redone.text, expectedPasted, `${label}: redo should restore pasted doc`);
+    assert.equal(redone.head, 20, `${label}: redo caret must be 20, got ${redone.head}`);
+    await page.keyboard.type('b');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), expectedContinued, `${label}: typing after redo broke fence`);
+
+    // Undo pasted edit then retype 'c' inside fence
+    await loadAndWaitWidget(page, doc);
+    await page.locator('.cm-lp-codeblock-frame pre').click();
+    await page.waitForTimeout(150);
+    await pasteText(page, payload);
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('c');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), expectedRetry, `${label}: undo then type c broke fence`);
   }
 
   // 8. Empty zero-line fence: type a -> Ctrl+Z -> type b (4 cases including extra redo/undo)

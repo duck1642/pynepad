@@ -740,12 +740,9 @@
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 420px) {
   .top-bar .cmd-search { position: static; }
   .top-bar .cmd-search-dropdown { inset: 100% 6px auto; }
-}
-
-@media (max-width: 420px) {
   .top-bar .cmd-search { width: 28px; }
   .top-bar .cmd-search-trigger:not(.open) {
     position: relative;

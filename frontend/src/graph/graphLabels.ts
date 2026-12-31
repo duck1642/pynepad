@@ -96,14 +96,14 @@ export class GraphLabelOverlay {
 
   resize(width: number, height: number) {
     const dpr = Math.min(2, window.devicePixelRatio || 1)
-    const w = Math.max(1, Math.floor(width))
-    const h = Math.max(1, Math.floor(height))
-    if (w === this.lastWidth && h === this.lastHeight && dpr === this.lastDpr) return
-    this.lastWidth = w
-    this.lastHeight = h
+    const pixelW = Math.max(1, Math.round(width * dpr))
+    const pixelH = Math.max(1, Math.round(height * dpr))
+    if (pixelW === this.lastWidth && pixelH === this.lastHeight && dpr === this.lastDpr) return
+    this.lastWidth = pixelW
+    this.lastHeight = pixelH
     this.lastDpr = dpr
-    this.canvas.width = Math.round(w * dpr)
-    this.canvas.height = Math.round(h * dpr)
+    this.canvas.width = pixelW
+    this.canvas.height = pixelH
   }
 
   clear() {
@@ -313,8 +313,8 @@ export class GraphLabelOverlay {
       placed.push(rect)
 
       const pillCenterY = pillY + boxH / 2
-      const textY = pillCenterY + (boxMetrics.ascent - boxMetrics.descent) / 2
-      const textX = pillX + boxW / 2
+      const textY = Math.round((pillCenterY + (boxMetrics.ascent - boxMetrics.descent) / 2) * dpr) / dpr
+      const textX = Math.round((pillX + boxW / 2) * dpr) / dpr
 
       drawList.push({ c, text, font, pillX, pillY, pillW: boxW, pillH: boxH, textX, textY, isStrong, isNeighbor })
       drawn += 1
@@ -335,7 +335,7 @@ export class GraphLabelOverlay {
 
       ctx.font = font
       ctx.globalAlpha = alpha
-      ctx.lineWidth = isStrong ? 4 : 3.5
+      ctx.lineWidth = isStrong ? 3 : 2.5
       ctx.strokeStyle = theme.bgPaper
       ctx.strokeText(text, textX, textY, 210)
 

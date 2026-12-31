@@ -21,25 +21,30 @@ withNoteCheckPage(async ({ page }) => {
   assert.equal(at640.pos, 'absolute');
   assert.ok(at640.maxHeight.endsWith('px'), `Expected px maxHeight at 640px, got ${at640.maxHeight}`);
 
-  // 2. Resize 640 -> 480: inline placement styles MUST be cleared for static nested panel
+  // 2. Resize 640 -> 480: submenu MUST stay as a side flyout (never collapse inline)
   await page.setViewportSize({ width: 480, height: 360 });
   await wait(220);
   const at480 = await page.evaluate(() => {
     const fly = document.querySelector('.compact-menu-content .view-menu-content.flyout-panel');
-    if (!fly) return null;
+    const compact = document.querySelector('.compact-menu-content');
+    if (!fly || !compact) return null;
+    const fr = fly.getBoundingClientRect();
+    const cr = compact.getBoundingClientRect();
     return {
       pos: getComputedStyle(fly).position,
       maxHeight: fly.style.maxHeight,
-      overflowY: fly.style.overflowY,
-      overscrollBehavior: fly.style.overscrollBehavior,
+      overflow: getComputedStyle(compact).overflow,
+      rightOfParent: fr.left >= cr.right - 1,
+      fitsViewport: fr.right <= window.innerWidth + 1,
       activeTag: document.activeElement?.tagName,
     };
   });
-  assert.ok(at480, 'Expected View menu to remain open inside compact menu at 480px');
-  assert.equal(at480.pos, 'static');
-  assert.equal(at480.maxHeight, '', 'Stale maxHeight must be cleared when switching to static');
-  assert.equal(at480.overflowY, '', 'Stale overflowY must be cleared when switching to static');
-  assert.equal(at480.overscrollBehavior, '', 'Stale overscrollBehavior must be cleared when switching to static');
+  assert.ok(at480, 'Expected View flyout to remain open at 480px');
+  assert.equal(at480.pos, 'absolute', 'Submenu should stay as side flyout at 480px');
+  assert.ok(at480.maxHeight.endsWith('px'), `Expected px maxHeight at 480px, got ${at480.maxHeight}`);
+  assert.equal(at480.overflow, 'visible', 'Compact menu must keep overflow visible so flyout is not clipped');
+  assert.equal(at480.rightOfParent, true, 'Flyout should render beside compact menu at 480px');
+  assert.equal(at480.fitsViewport, true, 'Flyout should fit within 480px viewport');
   assert.notEqual(at480.activeTag, 'BODY', 'Focus must not drop to BODY at 480px');
 
   // Keyboard End / Home should reveal last and first items inside compact-menu-content

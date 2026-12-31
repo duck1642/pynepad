@@ -35,6 +35,16 @@
       surface.style.maxHeight = available + 'px'
       surface.style.overflowY = 'auto'
       surface.style.overscrollBehavior = 'contain'
+      if (surface.classList.contains('flyout-panel')) {
+        const parentMenu = details.parentElement
+        const parentRect = parentMenu ? parentMenu.getBoundingClientRect() : anchor
+        const naturalLeft = parentRect.right
+        const maxWidth = Math.max(0, window.innerWidth - 16)
+        surface.style.maxWidth = maxWidth + 'px'
+        const width = Math.min(surface.offsetWidth || 224, maxWidth)
+        const targetLeft = Math.max(8, Math.min(naturalLeft, window.innerWidth - 8 - width))
+        surface.style.left = (targetLeft - anchor.left) + 'px'
+      }
     }
     function focusableItems(): HTMLElement[] {
       const candidates = Array.from(

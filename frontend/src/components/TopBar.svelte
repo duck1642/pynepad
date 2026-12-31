@@ -97,6 +97,7 @@
   let menuContainer = $state<HTMLDivElement>()
 
   function closeAllMenus(except?: 'file' | 'edit' | 'view' | 'navigate' | 'help') {
+    cancelCloseFlyouts()
     if (except !== 'file') fileMenuOpen = false
     if (except !== 'edit') editMenuOpen = false
     if (except !== 'view') viewMenuOpen = false
@@ -122,6 +123,40 @@
   function onMenuToggle(menu: 'file' | 'edit' | 'view' | 'navigate' | 'help', event: Event) {
     const details = event.currentTarget as HTMLDetailsElement
     if (details.open) closeAllMenus(menu)
+  }
+
+  let closeFlyoutsTimer: ReturnType<typeof setTimeout> | undefined
+
+  function cancelCloseFlyouts() {
+    if (closeFlyoutsTimer !== undefined) {
+      clearTimeout(closeFlyoutsTimer)
+      closeFlyoutsTimer = undefined
+    }
+  }
+
+  function scheduleCloseFlyouts() {
+    cancelCloseFlyouts()
+    closeFlyoutsTimer = setTimeout(() => {
+      closeFlyoutsTimer = undefined
+      closeAllMenus()
+    }, 100)
+  }
+
+  function openFlyout(menu: 'file' | 'edit' | 'view' | 'navigate' | 'help') {
+    cancelCloseFlyouts()
+    closeAllMenus(menu)
+    if (menu === 'file') fileMenuOpen = true
+    else if (menu === 'edit') editMenuOpen = true
+    else if (menu === 'view') viewMenuOpen = true
+    else if (menu === 'navigate') navigateMenuOpen = true
+    else helpMenuOpen = true
+  }
+
+  function handleFlyoutSummaryClick(event: MouseEvent) {
+    const details = (event.currentTarget as HTMLElement).closest('details')
+    if (details?.open && event.detail > 0) {
+      event.preventDefault()
+    }
   }
 
   function handleWindowPointerDown(event: PointerEvent) {
@@ -264,8 +299,8 @@
 {#snippet renderCategory(key: 'file' | 'edit' | 'view' | 'navigate' | 'help', isFlyout: boolean)}
   {#if key === 'file'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('file', e) : undefined}>
-      <summary class="menu-item" class:flyout-summary={isFlyout}><span>File</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('file') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('file', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>File</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="File menu">
         <button
           class="popup-menu-item"
@@ -314,8 +349,8 @@
     </details>
   {:else if key === 'edit'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('edit', e) : undefined}>
-      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Edit</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('edit') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('edit', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Edit</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Edit menu">
         <button
           class="popup-menu-item"
@@ -352,8 +387,8 @@
     </details>
   {:else if key === 'view'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="view-menu" class:flyout-menu={isFlyout} bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('view', e) : undefined}>
-      <summary class="menu-item" class:flyout-summary={isFlyout}><span>View</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+    <details class="view-menu" class:flyout-menu={isFlyout} bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('view') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('view', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>View</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'view-menu-content flyout-panel' : 'view-menu-content'} label="View options">
         <button
           class="popup-menu-item"
@@ -413,8 +448,8 @@
     </details>
   {:else if key === 'navigate'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('navigate', e) : undefined}>
-      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Navigate</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('navigate') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('navigate', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Navigate</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Navigate menu">
         <button
           class="popup-menu-item"
@@ -441,8 +476,8 @@
     </details>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('help', e) : undefined}>
-      <summary class="menu-item" class:flyout-summary={isFlyout}><span>Help</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('help') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('help', e) : undefined}>
+      <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Help</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Help menu">
         <button
           class="popup-menu-item"
@@ -475,7 +510,7 @@
       {@render renderCategory(key, false)}
     {/each}
     {#if overflowMenus.length > 0}
-      <details bind:this={compactMenu} class="compact-menu">
+      <details bind:this={compactMenu} class="compact-menu" ontoggle={(e) => { if (!(e.currentTarget as HTMLDetailsElement).open) closeAllMenus() }}>
         <summary class="menu-sidebar-toggle menu-overflow-toggle" aria-label="Main menu" title="More menus">
           {#if visibleMenuCount === 0}
             <svg viewBox="0 0 18 18" aria-hidden="true"><path stroke="currentColor" d="M2 4h14M2 9h14M2 14h14" /></svg>

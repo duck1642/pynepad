@@ -889,15 +889,14 @@
       </div>
     {/if}
 
+    <div class="graph-status-pill" aria-live="polite">
+      <span class="graph-status-counts">
+        {#if scanning || loading || !stats.settled}
+          <span class="graph-status-dot busy" aria-hidden="true"></span>
+        {/if}
+        <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'}</span>
+        <span>{stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'}</span>
+      </span>
+    </div>
   </div>
-  <footer class="graph-status-bar graph-status-pill" aria-live="polite">
-    <span class="graph-status-counts">
-      <span class="graph-status-dot" class:busy={scanning || loading || !stats.settled} aria-hidden="true"></span>
-      {#if isLocal}
-        <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'} · {stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'}</span>
-      {:else}
-        <span>{stats.nodeCount} {stats.nodeCount === 1 ? 'note' : 'notes'} · {stats.edgeCount} {stats.edgeCount === 1 ? 'link' : 'links'} · FPS cap {stats.fpsCap}</span>
-      {/if}
-    </span>
-  </footer>
 </section>

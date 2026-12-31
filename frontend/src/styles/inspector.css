@@ -481,7 +481,8 @@
 .links-section-count {
   flex: 0 0 auto;
   color: var(--ink);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
   font-weight: 600;
 }

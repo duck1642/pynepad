@@ -32,7 +32,7 @@
 .note-read :is(h1,h2,h3,h4,h5,h6) { margin: var(--font-size-body) 0; }
 .note-read > :first-child { margin-top: 0; }
 .note-read strong { color: var(--md-bold-color, inherit); }
-.note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; }
+.note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .note-read em { color: var(--md-italic-color, inherit); }
 .note-read p { margin: 0 0 0.95em; }
 .note-read hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }
@@ -61,9 +61,9 @@
   padding-left: 1.85em;
   margin-left: 0.12em;
 }
-.note-read code { padding: 0.08em 0.34em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, var(--warn)); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); }
+.note-read code { padding: 0.08em 0.34em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, var(--warn)); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; }
 .note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); line-height: 1.62; }
-.note-read pre code { padding: 0; border: 0; background: transparent; color: inherit; font-size: var(--font-size-mono, 14px); font-weight: var(--font-weight-mono, 400); }
+.note-read pre code { padding: 0; border: 0; background: transparent; color: inherit; font-size: var(--font-size-mono, 14px); font-weight: var(--font-weight-mono, 400); box-decoration-break: slice; -webkit-box-decoration-break: slice; overflow-wrap: normal; }
 .note-read pre code .tok-keyword,
 .note-read pre code .tok-operator,
 .note-read pre code .tok-tagName { color: var(--warn); }

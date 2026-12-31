@@ -1,4 +1,4 @@
-.note-content.live-preview .cm-lp-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; }
+.note-content.live-preview .cm-lp-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .selection-format-toolbar { position: fixed; z-index: 1000; display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-elevated, #302d28); box-shadow: 0 3px 10px #0004; }
 .selection-format-toolbar button { min-width: 30px; height: 30px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
 .selection-format-toolbar button:hover, .selection-format-toolbar button:focus-visible { background: var(--bg-chip, #4b463d); }
@@ -93,6 +93,9 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper));
   color: var(--md-inline-code-color, var(--warn));
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  overflow-wrap: anywhere;
 }
 .note-content.live-preview .cm-lp-link {
   color: var(--link);

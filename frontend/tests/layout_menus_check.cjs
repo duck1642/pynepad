@@ -129,19 +129,17 @@ function rectsOverlap(a, b, tol = 0.5) {
 
     const empty = page.locator('.document-host > .empty-state');
     await empty.waitFor({ state: 'visible' });
-    const wsList = empty.locator('.empty-workspace-list');
-    await wsList.waitFor({ state: 'visible' });
-    const items = wsList.locator('.empty-workspace-item');
-    assert.equal(await items.count(), 2, 'Expected 2 saved workspaces in empty state');
+    assert.equal(await empty.locator('.empty-workspace-list').count(), 0, 'Empty state only shows Add workspace button (picker stays in sidebar footer)');
 
-    const listBox = await wsList.boundingBox();
+    const pBox = await empty.locator('p').boundingBox();
     const btnBox = await empty.locator('.empty-add-workspace-btn').boundingBox();
-    assert.ok(listBox && btnBox);
-    assert.ok(btnBox.y >= listBox.y + listBox.height + 10, 'Add workspace button sits cleanly below saved workspace list');
+    assert.ok(pBox && btnBox);
+    assert.ok(btnBox.y >= pBox.y + pBox.height + 10, 'Add workspace button sits cleanly below description');
     await page.screenshot({ path: path.join(outDir, 'empty-state-2-workspaces.png') });
 
-    // Clicking a saved workspace in empty state opens it
-    await items.nth(0).click();
+    // Select a saved workspace from the sidebar footer picker
+    await page.locator('.workspace-picker > summary').click();
+    await page.locator('.workspace-picker-menu .workspace-option').first().click();
     await page.getByRole('button', { name: 'welcome.md', exact: true }).waitFor({ state: 'visible' });
     await page.getByRole('button', { name: 'welcome.md', exact: true }).click();
     await page.locator('.cm-content').waitFor({ state: 'visible' });

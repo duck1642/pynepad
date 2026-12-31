@@ -2819,11 +2819,7 @@
       {:else if !loadingWorkspace}
         <section class="empty-state" aria-live="polite">
           <EmptyWorkspace
-            {workspaces}
-            {workspaceLabel}
-            disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy}
             addDisabled={addWorkspaceDisabled}
-            onSelect={(workspace) => selectWorkspace(workspace)}
             onAdd={addWorkspace}
           />
         </section>

@@ -151,8 +151,6 @@ export class GraphEngine {
 
   private resizeObserver: ResizeObserver | null = null
   private settleEmitted = false
-  private autoFitOnSettle = false
-  private userAdjustedCamera = false
 
   private onPointerDownBound: (e: PointerEvent) => void
   private onPointerMoveBound: (e: PointerEvent) => void
@@ -196,7 +194,6 @@ export class GraphEngine {
       }
     }
     this.onWheelBound = () => {
-      this.userAdjustedCamera = true
       this.transitionUntil = Math.max(this.transitionUntil, performance.now() + 260)
       this.wake(true)
     }
@@ -349,8 +346,7 @@ export class GraphEngine {
         this.refreshPositions(true)
         this.wake(true)
       },
-      onZoomStart: (_event, userDriven) => {
-        if (userDriven) this.userAdjustedCamera = true
+      onZoomStart: () => {
         this.interacting = true
         this.wake(true)
       },
@@ -459,8 +455,6 @@ export class GraphEngine {
 
     const alpha = reheat ? 0.85 : 0.08
     this.settleEmitted = false
-    this.autoFitOnSettle = fit
-    this.userAdjustedCamera = false
     this.simActive = true
     graph.render(alpha, 0)
     graph.unpause()
@@ -856,12 +850,6 @@ export class GraphEngine {
     this.graceFrames = Math.max(this.graceFrames, 2)
     if (!this.settleEmitted) {
       this.settleEmitted = true
-      if (this.autoFitOnSettle && !this.userAdjustedCamera && this.graph && this.ready && this.subgraph && this.subgraph.nodeCount > 0) {
-        this.autoFitOnSettle = false
-        this.graph.fitView(260, 0.18, false)
-        this.transitionUntil = Math.max(this.transitionUntil, performance.now() + 380)
-        this.wake(true)
-      }
       this.emitStats(true)
       const finalPositions = this.getPositions()
       this.drawLabels()

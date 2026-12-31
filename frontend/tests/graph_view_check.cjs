@@ -417,7 +417,7 @@ async function startFixtureServer() {
     fs.mkdirSync(panelOutDir, { recursive: true })
     assert.equal(await page.locator('.graph-view:not(.is-local) button[aria-label="Graph color groups"]').count(), 0, 'Separate Groups button should be removed')
     assert.equal(await page.locator('.graph-view:not(.is-local) .graph-toolbar').count(), 0, 'Standalone Global Graph toolbar should be removed')
-    assert.equal(await page.locator('.graph-view:not(.is-local) button', { hasText: 'Fit' }).isVisible(), true, 'Fit must stay directly accessible outside the panel')
+    assert.equal(await page.getByRole('button', { name: 'Fit graph to view', exact: true }).locator('svg').isVisible(), true, 'Fit must stay directly accessible outside the panel')
     await page.screenshot({ path: path.join(panelOutDir, 'collapsed-dark-1280.png') })
 
     await page.locator('button[aria-label="Graph display settings"]').click()

@@ -1,11 +1,9 @@
 // Static SVG paths from Lucide, Tabler and the custom new-note icon.
 export const icons = {
   'fit-view': '<path d="M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4m11-5v4a1 1 0 0 1-1 1h-4"/>',
-  'replace-next': '<rect x="3" y="3" width="8" height="7" rx="1"/><path d="M15 6h4v8m-3-3 3 3 3-3M3 16h8M3 20h8"/>',
-  'replace-all': '<rect x="3" y="3" width="8" height="6" rx="1"/><rect x="3" y="14" width="8" height="6" rx="1"/><path d="M15 6h4v8m-3-3 3 3 3-3M15 19h7"/>',
-  'match-case': '<path d="m3 17 4.2-10 4.2 10M4.5 13.5h5.4M15.5 12.5a3 2.5 0 0 1 5.5 1.5v3M21 14.5c-1.8 0-5.5.2-5.5 1.8 0 1.1 1 1.7 2.4 1.7 1.5 0 2.6-.7 3.1-1.7"/>',
-  'whole-word': '<path d="M3 16v2.5h18V16M7.5 12.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm2.5-5v5M14 5.5v7m0-2.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0Z"/>',
-  'regex': '<circle cx="6" cy="17.5" r="1.4" stroke="currentColor" fill="none"/><path d="M15 5v9M11.1 7.25l7.8 4.5M18.9 7.25l-7.8 4.5"/>',
+  'arrow-down': '<path d="M12 4v16m-7-7 7 7 7-7"/>',
+  'replace-next': '<path d="M3 6h12a5 5 0 0 1 0 10H5m4-4-4 4 4 4"/>',
+  'replace-all': '<path d="M3 4h10M3 8h7M3 12h5M15 8a5 5 0 0 1 0 10H5m3-3-3 3 3 3"/>',
   "check": "<path d=\"M20 6 9 17l-5-5\" />",
   "select-all": "<path d=\"M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 9h8M8 12h8M8 15h5\"/>",
   "copy": "<rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" />\n  <path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\" />",

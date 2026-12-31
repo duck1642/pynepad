@@ -48,6 +48,7 @@
     editorPreferences,
     showLineNumbers = true,
     wordWrap = false,
+    onToggleWrap,
     tabSize = 4,
     canGoBack = false,
     canGoForward = false,
@@ -69,6 +70,7 @@
     editorPreferences: EditorPreferences
     showLineNumbers?: boolean
     wordWrap?: boolean
+    onToggleWrap: () => void
     tabSize?: number
     canGoBack?: boolean
     canGoForward?: boolean
@@ -357,15 +359,16 @@
   <div class="note-toolbar">
     {#if session.path}
       <div class="note-toolbar-actions">
-        <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>
+        <button class="text-wrap-toggle" aria-pressed={wordWrap} title="Word wrap" aria-label="Word wrap" onclick={onToggleWrap}><Icon name="wrap-text" size={15} /></button>
         <details class="note-more-menu" bind:open={moreMenuOpen}>
           <summary aria-label="More file actions" title="More file actions"><Icon name="ellipsis" size={14} /></summary>
           <PopupMenu class="note-more-content">
             <button class="popup-menu-item note-more-compact-only" disabled={!canGoBack || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateBack?.() }}>Back</button>
             <button class="popup-menu-item note-more-compact-only" disabled={!canGoForward || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateForward?.() }}>Forward</button>
             <div class="popup-menu-divider note-more-compact-only"></div>
-            <button class="popup-menu-item note-more-compact-only" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
-            <div class="popup-menu-divider note-more-compact-only"></div>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={wordWrap} onclick={() => { moreMenuOpen = false; onToggleWrap() }}>Word wrap</button>
+            <button class="popup-menu-item" aria-label="Save" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
+            <div class="popup-menu-divider"></div>
             <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
             <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
           </PopupMenu>

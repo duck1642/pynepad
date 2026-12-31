@@ -28,7 +28,7 @@
     focused: boolean
     splitOpen: boolean
     tabsLocked: boolean
-    activeKind?: 'markdown' | 'text' | null
+    activeKind?: 'markdown' | 'text' | 'graph' | null
     onFocusPane: (pane: PaneId) => void
     onActivateTab: (key: string) => void
     onCloseTab: (key: string) => void
@@ -124,11 +124,6 @@
             <span class="document-tab-icon" aria-hidden="true"><Icon name="network" size={14} /></span>
           {/if}
           <span class="document-tab-title">{tab.title}</span>
-          {#if conflict}
-            <span class="tab-dirty-indicator conflict" title={dirty ? 'Unsaved changes and external conflict' : 'File changed externally'} aria-label={dirty ? 'Unsaved changes and external conflict' : 'External conflict'}>●</span>
-          {:else if dirty}
-            <span class="tab-dirty-indicator" title="Unsaved changes" aria-label="Unsaved changes">●</span>
-          {/if}
         </button>
         <button
           class="document-tab-close"
@@ -136,7 +131,14 @@
           aria-label={`Close ${tab.title}`}
           title={`Close ${tab.path}`}
           onclick={() => onCloseTab(tab.key)}
-        ><Icon name="x" size={14} /></button>
+        >
+          {#if conflict}
+            <span class="tab-dirty-indicator conflict" title={dirty ? 'Unsaved changes and external conflict' : 'File changed externally'} aria-label={dirty ? 'Unsaved changes and external conflict' : 'External conflict'}>●</span>
+          {:else if dirty}
+            <span class="tab-dirty-indicator" title="Unsaved changes" aria-label="Unsaved changes">●</span>
+          {/if}
+          <Icon name="x" size={14} />
+        </button>
       </div>
     {/each}
   </div>

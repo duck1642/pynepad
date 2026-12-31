@@ -32,9 +32,8 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await toggle.waitFor({ state: 'hidden' });
   assert.equal(await row.isVisible(), false);
   await page.setViewportSize({ width: 320, height: 700 });
-  await panel.locator('.pyne-find-more-toggle').click();
-  await panel.locator('.pyne-find-more-menu').waitFor();
-  assert.equal(await panel.locator('.pyne-find-menu-replace-toggle').isVisible(), false);
+  assert.equal(await toggle.isVisible(), false);
+  assert.equal(await row.isVisible(), false);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 760 });
   await changePreference(true);

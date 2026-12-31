@@ -453,6 +453,20 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     }
     const transitions = ['Source', 'Live', 'Read', 'Source', 'Read', 'Live'];
     for (const name of transitions) await checkModePosition(name);
+    // A wrapped paragraph crossing the top edge must not jump to align the list below.
+    const wrapped = 'Wrapped paragraph '.repeat(16);
+    await page.evaluate(text => window.external(('Before\n\n').repeat(35) + text + '\n\n- One\n- Two\n- Three\n\n' + 'After\n\n'.repeat(70)), wrapped);
+    for (const mode of ['Live', 'Source']) {
+      await switchMode(mode);
+      const paragraph = panel.locator('.cm-line').filter({hasText: 'Wrapped paragraph'}).first();
+      await paragraph.scrollIntoViewIfNeeded();
+      await paragraph.evaluate(el => {
+        const scroll = el.closest('.cm-scroller');
+        scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 5;
+      });
+      await checkModePosition('Read', 'Wrapped paragraph');
+    }
+    await switchMode('Live');
     await page.evaluate(() => window.external('# Table\n\n| Label | Item |\n| --- | --- |\n' +
       Array.from({ length: 180 }, (_, i) => '| Row-' + String(i).padStart(3, '0') + ' | Value |').join('\n')));
     const row = panel.locator('.cm-lp-table-block tbody tr').nth(90);
@@ -486,14 +500,14 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
         const close = el.querySelector('.pyne-find-close');
         return {
           padding: getComputedStyle(el).padding,
-          fonts: [el, el.querySelector('.pyne-find-input'), el.querySelector('.pyne-find-option'), close]
+          fonts: [el, el.querySelector('.pyne-find-input'), el.querySelector('.pyne-find-option span'), close]
             .map(node => getComputedStyle(node).fontSize),
           closeSize: [close.offsetWidth, close.offsetHeight],
         };
       });
-      assert.equal(metrics.padding, '6px');
-      assert.deepEqual(metrics.fonts, ['12px', '12px', '12px', '12px']);
-      assert.deepEqual(metrics.closeSize, [28, 28]);
+      assert.equal(metrics.padding, '7px 9px');
+      assert.deepEqual(metrics.fonts, ['13px', '13px', '14px', '13px']);
+      assert.deepEqual(metrics.closeSize, [26, 27]);
       await page.keyboard.press('Escape');
     }
     // Check tall valid and invalid YAML frontmatter preserve scroll position entering/leaving Read.

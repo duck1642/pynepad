@@ -36,7 +36,6 @@
 .workspace-option-name, .workspace-option-path { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-option-path { color: var(--ink-muted); font-size: var(--text-sm); font-weight: 400; }
 .workspace-picker-menu > button:hover:not(:disabled) { color: var(--ink); }
-.workspace-picker-menu > button.selected { color: var(--accent); }
 .workspace-picker-menu .empty-workspaces { margin: 7px 6px; color: var(--ink-muted); font-size: var(--text-md); }
 
 .tree-heading { flex: 0 0 var(--panel-header-h); height: var(--panel-header-h); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 var(--row-pad-x); }

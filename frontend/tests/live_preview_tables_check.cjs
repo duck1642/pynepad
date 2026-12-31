@@ -36,8 +36,9 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     assert.equal(tableMetrics.addRowOpacity, '0');
 
     // Edit first body cell and verify Save becomes enabled WHILE focus stays in cell
-    const saveBtn = panel.getByRole('button', { name: 'Save', exact: true });
+    const saveBtn = panel.locator('.note-more-menu button[aria-label="Save"]');
     if (!(await saveBtn.isDisabled())) {
+      await panel.locator('.note-more-menu > summary').click();
       await saveBtn.click();
       await page.waitForFunction(() => {
         const btn = document.querySelector('.note-panel[data-note-path="live.md"] button[aria-label="Save"]');
@@ -147,6 +148,7 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     );
 
     // Save the empty cell and row through the editor's Save action, then verify the persisted Markdown.
+    await panel.locator('.note-more-menu > summary').click();
     await saveBtn.click();
     await page.waitForFunction(() => {
       const btn = document.querySelector('.note-panel[data-note-path="live.md"] button[aria-label="Save"]');
@@ -294,7 +296,8 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await page.waitForFunction(() => document.activeElement?.matches('.cm-lp-table tbody td') && document.activeElement.textContent === 'C2');
     await page.keyboard.type('Caret');
     assert.equal(await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().textContent(), 'CaretC2');
-    await delPanel.getByRole('button', { name: 'Save', exact: true }).click();
+    await delPanel.locator('.note-more-menu > summary').click();
+    await delPanel.locator('.note-more-menu button[aria-label="Save"]').click();
     await page.waitForFunction(() => window.disk('table_delete.md')?.includes('| CaretC2 |'));
 
 

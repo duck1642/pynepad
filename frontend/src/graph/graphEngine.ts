@@ -291,8 +291,11 @@ export class GraphEngine {
       transitionDuration: 0,
       pointSamplingDistance: 84,
       onClick: (index, _pos, event) => {
-        if (this.destroyed || index === undefined || this.didDrag) return
-        if (event && event.button !== 0) return
+        if (this.destroyed || this.didDrag || (event && event.button !== 0)) return
+        if (index === undefined) {
+          if (event?.detail === 2) this.fitView(250)
+          return
+        }
         this.callbacks.onOpenNode(index)
       },
       onPointMouseOver: (index) => {

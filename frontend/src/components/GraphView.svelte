@@ -92,6 +92,7 @@
 
   let canvasHost = $state<HTMLDivElement | null>(null)
   let labelCanvas = $state<HTMLCanvasElement | null>(null)
+  let settingsPanel = $state<HTMLDivElement | null>(null)
   let popoverWrap = $state<HTMLDivElement | null>(null)
 
   let engine: GraphEngine | null = null
@@ -468,7 +469,7 @@
 
   function handleOutsidePointerDown(event: PointerEvent) {
     if (!(event.target instanceof Node)) return
-    if (settingsOpen && popoverWrap && !popoverWrap.contains(event.target)) {
+    if (settingsOpen && popoverWrap && !popoverWrap.contains(event.target) && !settingsPanel?.contains(event.target)) {
       settingsOpen = false
     }
   }
@@ -671,35 +672,33 @@
 </script>
 
 <section class="graph-view" class:is-local={isLocal} aria-label={isLocal ? 'Local graph' : 'Graph view'}>
-  <div class="graph-stage">
-    <div class="graph-canvas-host" bind:this={canvasHost}></div>
-    <canvas class="graph-label-layer" bind:this={labelCanvas} aria-hidden="true"></canvas>
-
-    {#if !isLocal}
-      <div class="graph-floating-controls">
-        <button
-          type="button"
-          class="graph-tool-button graph-float-btn"
-          title="Fit graph to view"
-          onclick={() => engine?.fitView(250)}
-        >Fit</button>
-
+  {#if !isLocal}
+    <div class="note-toolbar">
+      <div class="note-toolbar-actions">
+        <button type="button" aria-label="Fit graph to view" title="Fit graph to view" onclick={() => engine?.fitView(250)}>
+          <Icon name="fit-view" size={16} />
+        </button>
         <div class="graph-popover-anchor" bind:this={popoverWrap}>
           <button
             type="button"
-            class="graph-tool-button graph-tool-icon graph-float-btn"
-            class:active={settingsOpen}
+            class="graph-more"
             aria-label="Graph display settings"
             aria-expanded={settingsOpen}
             title="Graph settings"
             onclick={() => { settingsOpen = !settingsOpen }}
-          >
-            <Icon name="settings" size={15} />
-          </button>
+          ><Icon name="ellipsis" size={14} /></button>
+        </div>
+      </div>
+    </div>
+  {/if}
+  <div class="graph-stage">
+    <div class="graph-canvas-host" bind:this={canvasHost}></div>
+    <canvas class="graph-label-layer" bind:this={labelCanvas} aria-hidden="true"></canvas>
 
-          {#if settingsOpen}
+    {#if !isLocal && settingsOpen}
             <div
               class="graph-popover"
+              bind:this={settingsPanel}
               role="dialog"
               aria-label="Graph settings"
             >
@@ -860,9 +859,6 @@
                 </div>
               {/key}
             </div>
-          {/if}
-        </div>
-      </div>
     {/if}
 
     {#if webglError}

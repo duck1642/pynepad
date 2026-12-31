@@ -209,7 +209,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     await page.setViewportSize({ width: 1280, height: 820 });
 
     // Save button starts disabled and stays disabled during passive navigation
-    const saveBtn = fmPanel.getByRole('button', { name: 'Save', exact: true });
+    const saveBtn = fmPanel.locator('.note-more-menu button[aria-label="Save"]');
     assert.equal(await saveBtn.isDisabled(), true);
 
     // 1. Link color uses theme --link token

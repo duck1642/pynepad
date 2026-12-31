@@ -161,7 +161,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     }
     await page.locator('.cm-content').click();
     await page.keyboard.type(' + txt');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction(() => window.extTest.calls.saveText.length === 1);
     assert.equal(await page.evaluate(() => window.extTest.calls.saveText[0].filePath), 'sample.txt');
     assert.equal(await page.evaluate(() => window.extTest.calls.saveNote.length), 0);
@@ -174,7 +174,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.note-panel[data-editor-kind="markdown"][data-note-path="sample.md"]').waitFor();
     await page.locator('.cm-content').click();
     await page.keyboard.type(' + md');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction(() => window.extTest.calls.saveNote.length === 1);
     assert.equal(await page.evaluate(() => window.extTest.calls.saveNote[0].filePath), 'sample.md');
 
@@ -183,7 +183,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' UNSAVED_MD');
     await page.waitForTimeout(80);
-    assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false);
+    assert.equal(await page.locator('.note-panel:not(.inactive) .note-more-menu button[aria-label="Save"]').isDisabled(), false);
     const prevSaveNoteCount = await page.evaluate(() => window.extTest.calls.saveNote.length);
 
     // Failed move keeps buffer, dirty state, and original tab untouched.
@@ -203,7 +203,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.note-panel[data-editor-kind="text"][data-note-path="sample.txt"]').waitFor();
     assert.equal(await page.evaluate(() => window.extTest.calls.saveNote.length), prevSaveNoteCount, 'Must not save before rename');
     assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'), 'Unsaved text must survive extension swap');
-    assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false, 'Dirty state must survive extension swap');
+    assert.equal(await page.locator('.note-panel:not(.inactive) .note-more-menu button[aria-label="Save"]').isDisabled(), false, 'Dirty state must survive extension swap');
     await page.waitForFunction(() => window.extTest.calls.drafts.some((d) => d.op === 'save' && d.path === 'sample.txt' && d.text.includes('UNSAVED_MD')));
     // Undo works across the component swap!
     await page.locator('.cm-content').click();
@@ -213,7 +213,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.keyboard.press('Control+y');
     await page.waitForTimeout(80);
     assert.ok((await page.locator('.cm-content').innerText()).includes('UNSAVED_MD'), 'Redo history must transfer across swap');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction(() => window.extTest.calls.saveText.some((c) => c.filePath === 'sample.txt' && c.content.includes('UNSAVED_MD')));
 
     // Dirty .txt -> .md rename WITHOUT saving first preserves buffer & undo too.

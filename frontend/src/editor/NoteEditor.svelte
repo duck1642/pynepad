@@ -361,7 +361,11 @@
     const start = editor.documentTop - origin
     const block = editor.lineBlockAtHeight(-start)
     let line = doc.lineAt(block.from)
-    if (block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
+    // Keep a wrapped paragraph anchored when its first row is still visible.
+    // Skipping it anchors the next block, whose spacing changes in Read.
+    const keepFirstRow = mode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
+      block.top + start > -editor.defaultLineHeight
+    if (!keepFirstRow && block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
       line = doc.line(line.number + 1)
     while (!line.text.trim() && line.number < doc.lines) line = doc.line(line.number + 1)
     return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
@@ -1030,11 +1034,10 @@
     {#if session.path}
       <div class="note-toolbar-actions">
         <div class="note-mode-group" role="group" aria-label="Editor mode">
-          <button onclick={() => { mode = 'source'; lastEditMode = 'source' }} aria-pressed={mode === 'source'} aria-label="Source" title="Source mode (Ctrl+Shift+E)"><Icon name="source-code" size={14} /></button>
-          <button onclick={() => { mode = 'live'; lastEditMode = 'live' }} aria-pressed={mode === 'live'} aria-label="Live" title="Live preview (Ctrl+Shift+E)"><Icon name="rich-page" size={14} /></button>
-          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read mode (Ctrl+Shift+M)"><Icon name="book-open" size={14} /></button>
+          <button onclick={() => { mode = 'source'; lastEditMode = 'source' }} aria-pressed={mode === 'source'} aria-label="Source" title="Source mode (Ctrl+Shift+E)"><Icon name="source-code" size={16} /></button>
+          <button onclick={() => { mode = 'live'; lastEditMode = 'live' }} aria-pressed={mode === 'live'} aria-label="Live" title="Live preview (Ctrl+Shift+E)"><Icon name="rich-page" size={16} /></button>
+          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read mode (Ctrl+Shift+M)"><Icon name="book-open" size={16} /></button>
         </div>
-        <button onclick={() => session.save()} disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} aria-label="Save" title="Save"><Icon name="save" size={14} /></button>
         <details class="note-more-menu" bind:open={moreMenuOpen}>
           <summary aria-label="More note actions" title="More note actions"><Icon name="ellipsis" size={14} /></summary>
           <PopupMenu class="note-more-content">
@@ -1045,8 +1048,8 @@
             <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'live'} onclick={() => { moreMenuOpen = false; mode = 'live'; lastEditMode = 'live' }}>Live{#if mode === 'live'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
             <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'read'} onclick={() => { moreMenuOpen = false; mode = 'read' }}>Read{#if mode === 'read'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
             <div class="popup-menu-divider note-more-compact-only"></div>
-            <button class="popup-menu-item note-more-compact-only" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
-            <div class="popup-menu-divider note-more-compact-only"></div>
+            <button class="popup-menu-item" aria-label="Save" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
+            <div class="popup-menu-divider"></div>
             <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
             <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
             <div class="popup-menu-divider"></div>
@@ -1065,6 +1068,9 @@
       </div>
     {/if}
   </div>
+  {#if readSearchOpen && mode === 'read' && readSurfaceEl}
+    <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="note-scroll" onmousedown={handleSheetMousedown}>
     <div class="note-sheet">
@@ -1078,9 +1084,6 @@
       {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>
-  {#if readSearchOpen && mode === 'read' && readSurfaceEl}
-    <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
-  {/if}
   {#if session.message || session.error || session.historyFailure || missingLinkTarget || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">
       {#if session.message && !session.conflict}<p role="status" class="status-notice">{session.message}</p>{/if}

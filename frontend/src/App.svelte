@@ -2613,10 +2613,9 @@
           <details bind:this={workspacePicker} class="workspace-picker">
             <summary title={selectedWorkspace ?? 'Select workspace'}><span>{workspaceName || 'Select workspace'}</span><Icon name="chevron-down" size={16} /></summary>
             <PopupMenu class="workspace-picker-menu">
-              <strong>Workspaces</strong>
               {#if workspacesLoaded && workspaces.length === 0}<p class="empty-workspaces">No saved workspaces.</p>{/if}
               {#each workspaces as workspace}
-                <button class="popup-menu-item workspace-option" class:selected={selectedWorkspace === workspace} aria-label={workspace} aria-current={selectedWorkspace === workspace ? 'page' : undefined} onclick={() => selectWorkspace(workspace)} disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy} title={workspace}><span class="workspace-option-details"><span class="workspace-option-name">{workspaceLabel(workspace)}</span><span class="workspace-option-path">{workspace}</span></span>{#if selectedWorkspace === workspace}<span class="popup-menu-mark" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}</button>
+                <button class="popup-menu-item workspace-option" aria-label={workspace} aria-current={selectedWorkspace === workspace ? 'page' : undefined} onclick={() => selectWorkspace(workspace)} disabled={loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || workspaceListBusy} title={workspace}><span class="workspace-option-details"><span class="workspace-option-name">{workspaceLabel(workspace)}</span><span class="workspace-option-path">{workspace}</span></span>{#if selectedWorkspace === workspace}<span class="popup-menu-mark" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}</button>
               {/each}
               <div class="popup-menu-divider"></div>
               <button class="popup-menu-item" disabled={addWorkspaceDisabled} onclick={addWorkspace}>
@@ -2648,7 +2647,7 @@
             focused={focusedPane === 'left'}
             {splitOpen}
             {tabsLocked}
-            activeKind={graphTabActive ? null : leftActiveKind}
+            activeKind={graphTabActive ? 'graph' : leftActiveKind}
             onFocusPane={handleFocusPane}
             onActivateTab={handleActivatePaneTab}
             onCloseTab={handleClosePaneTab}
@@ -2798,6 +2797,7 @@
                   editorPreferences={appSettings.editorPreferences}
                   showLineNumbers={editorViewSettings.text.lineNumbers}
                   wordWrap={editorViewSettings.text.wordWrap}
+                  onToggleWrap={() => { editorViewSettings.text.wordWrap = !editorViewSettings.text.wordWrap }}
                   tabSize={appSettings.tabSize}
                   {canGoBack}
                   {canGoForward}

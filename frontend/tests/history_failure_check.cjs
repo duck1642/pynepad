@@ -148,7 +148,7 @@ fs.mkdirSync(screenshotDir, { recursive: true });
     await page.evaluate(() => { window.histUx.failMode = 'history_disk_full'; });
     await page.locator('.cm-content').click();
     await page.keyboard.type(' + edit1');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
 
     const alert = page.locator('.note-history-error');
     await alert.waitFor({ state: 'visible' });
@@ -186,7 +186,7 @@ fs.mkdirSync(screenshotDir, { recursive: true });
 
     await page.locator('.cm-content').click();
     await page.keyboard.type(' + edit2');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction(() => window.histUx.saveCalls.length === 3);
     calls = await page.evaluate(() => window.histUx.saveCalls);
     assert.equal(calls[2].skipHistory, false, 'Next save after bypass must capture history normally');
@@ -195,14 +195,14 @@ fs.mkdirSync(screenshotDir, { recursive: true });
     await page.evaluate(() => { window.histUx.failMode = 'workspace_write'; });
     await page.locator('.cm-content').click();
     await page.keyboard.type(' + wsfail');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.locator('.note-error').waitFor({ state: 'visible' });
     assert.equal(await page.locator('.note-history-error').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Save without history' }).count(), 0);
 
     // 4. Conflict NEVER shows Save without history.
     await page.evaluate(() => { window.histUx.failMode = 'conflict'; });
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.locator('.note-conflict').first().waitFor({ state: 'visible' });
     assert.equal(await page.locator('.note-history-error').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Save without history' }).count(), 0);
@@ -255,7 +255,7 @@ fs.mkdirSync(screenshotDir, { recursive: true });
 
     // Explicit manual save with working history succeeds and captures history normally.
     await page.evaluate(() => { window.histUx.failMode = 'none'; });
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction((n) => window.histUx.saveCalls.length === n, savesAfterFirstFailure + 1);
     const lastCall = await page.evaluate(() => window.histUx.saveCalls.at(-1));
     assert.equal(lastCall.skipHistory, false);

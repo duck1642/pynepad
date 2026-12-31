@@ -435,9 +435,9 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     const freshMdPanel = page.locator('.note-panel[data-note-path="note.md"]:not(.inactive)');
     await freshMdPanel.waitFor();
     await page.evaluate(() => window.rejectText('helper.py'));
-    await freshMdPanel.getByRole('button', { name: 'Navigate back' }).click();
+    await page.getByRole('button', { name: 'Navigate back' }).click();
     await page.locator('.workspace-notice-banner').waitFor();
-    assert.equal(await freshMdPanel.getByRole('button', { name: 'Navigate back' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Navigate back' }).isDisabled(), true);
 
     // 13. Bulk close surfaces clear error when set_open_files([]) fails (#16).
     await page.evaluate(() => window.failNextClearOpenFiles());
@@ -463,7 +463,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('button', { name: 'SCRIPT.PY', exact: true }).click();
     await draftEditor.getByText('# draft through restart').waitFor();
     assert.equal(await page.evaluate(() => window.savedTextCalls.length), 0);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.keyboard.press('Control+s');
     await page.waitForFunction(() => window.testDraft('SCRIPT.PY') && window.savedTextCalls.length === 1);
 
     // A changed disk version requires an explicit overwrite or discard decision.

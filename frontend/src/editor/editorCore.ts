@@ -68,11 +68,15 @@ const searchCount = ViewPlugin.fromClass(class {
   private refresh() {
     const panel = this.view.dom.querySelector<HTMLElement>('.cm-search')
     if (!panel) return
-    const counter = panel.querySelector<HTMLElement>('.cm-search-count')
-    if (!counter) return
+    const selectAll = panel.querySelector<HTMLButtonElement>('.pyne-find-select-all')
+    const counter = selectAll?.querySelector<HTMLElement>('.cm-search-count')
+    if (!counter || !selectAll) return
     const query = getSearchQuery(this.view.state)
-    if (!query.search) { counter.textContent = ''; return }
-    if (!query.valid) { counter.textContent = 'Invalid search'; return }
+    if (!query.search || !query.valid) {
+      counter.textContent = query.search ? 'Invalid regex' : 'No results'
+      selectAll.disabled = true
+      return
+    }
     if (!this.lastQuery?.eq(query) || this.lastDoc !== this.view.state.doc) {
       this.lastDoc = this.view.state.doc
       this.lastQuery = query
@@ -82,8 +86,12 @@ const searchCount = ViewPlugin.fromClass(class {
     }
     const selection = this.view.state.selection.main
     const total = this.matches.length
+    selectAll.disabled = !total
     const current = this.matches.findIndex(from => from >= selection.from) + 1
-    counter.textContent = total ? `${current || 1} of ${total}` : '0 results'
+    if (!total) { counter.textContent = 'No results'; return }
+    const index = document.createElement('b')
+    index.textContent = String(current || 1)
+    counter.replaceChildren(index, ` / ${total}`)
   }
   destroy() { clearTimeout(this.timer) }
 })
@@ -97,11 +105,6 @@ class CompactSearchPanel implements Panel {
   private readonly regexField: HTMLInputElement
   private readonly wordField: HTMLInputElement
   private readonly replaceToggle: HTMLButtonElement
-  private readonly menuReplaceToggle: HTMLButtonElement
-  private readonly menuPrevious: HTMLButtonElement
-  private readonly menuNext: HTMLButtonElement
-  private readonly moreToggle: HTMLButtonElement
-  private readonly moreMenu: HTMLDivElement
   private readonly replaceRow: HTMLDivElement
   private query: SearchQuery
   private showReplace = false
@@ -117,65 +120,41 @@ class CompactSearchPanel implements Panel {
 
     const mainRow = document.createElement('div')
     mainRow.className = 'pyne-find-main'
-    const queryControls = document.createElement('div')
-    queryControls.className = 'pyne-find-query-controls'
-    const actionControls = document.createElement('div')
-    actionControls.className = 'pyne-find-actions'
-    const toolRow = document.createElement('div')
-    toolRow.className = 'pyne-find-tools'
     this.replaceToggle = this.button('Show replace', 'chevron-right', () => this.toggleReplace())
     this.replaceToggle.classList.add('pyne-find-replace-toggle')
     this.replaceToggle.setAttribute('aria-expanded', 'false')
     this.searchField = document.createElement('input')
     this.searchField.type = 'search'
     this.searchField.name = 'search'
-    this.searchField.className = 'pyne-find-input'
+    this.searchField.className = 'pyne-find-input field'
     this.searchField.placeholder = 'Find'
     this.searchField.setAttribute('aria-label', 'Find in note')
     this.searchField.setAttribute('main-field', 'true')
     this.searchField.value = this.query.search
     const counter = document.createElement('span')
     counter.className = 'cm-search-count'
+    counter.textContent = 'No results'
     counter.setAttribute('role', 'status')
-    queryControls.append(this.replaceToggle, this.searchField, counter)
-    const previous = this.button('Previous match', 'chevron-down', () => findPrevious(view), 'pyne-find-previous')
-    const next = this.button('Next match', 'chevron-down', () => findNext(view), 'pyne-find-next')
+    const previous = this.button('Previous match', 'arrow-down', () => findPrevious(view), 'pyne-find-previous')
+    const next = this.button('Next match', 'arrow-down', () => findNext(view), 'pyne-find-next')
     const close = this.button('Close find', 'x', () => closeSearchPanel(view), 'pyne-find-close')
-    actionControls.append(previous, next, close)
 
     const options = document.createElement('div')
     options.className = 'pyne-find-options'
     options.setAttribute('role', 'group')
     options.setAttribute('aria-label', 'Find options')
-    this.caseField = this.option(options, 'Match case', 'match-case', this.query.caseSensitive)
-    this.wordField = this.option(options, 'Whole word', 'whole-word', this.query.wholeWord)
-    this.regexField = this.option(options, 'Use regular expression', 'regex', this.query.regexp)
-    const selectAll = this.button('Select all matches', 'select-all', () => selectMatches(view), 'pyne-find-select-all')
-    const more = document.createElement('div')
-    more.className = 'pyne-find-more'
-    this.moreToggle = this.button('More find options', 'ellipsis', () => this.toggleMenu(), 'pyne-find-more-toggle')
-    this.moreToggle.setAttribute('aria-expanded', 'false')
-    this.moreMenu = document.createElement('div')
-    this.moreMenu.className = 'pyne-find-more-menu'
-    this.moreMenu.id = `pyne-find-menu-${Math.random().toString(36).slice(2)}`
-    this.moreToggle.setAttribute('aria-controls', this.moreMenu.id)
-    this.menuReplaceToggle = this.button('Show replace', 'chevron-right', () => this.toggleReplace(), 'pyne-find-menu-replace-toggle')
-    this.menuPrevious = this.button('Previous match', 'chevron-down', () => findPrevious(view), 'pyne-find-menu-previous')
-    this.menuNext = this.button('Next match', 'chevron-down', () => findNext(view), 'pyne-find-menu-next')
-    const addActionLabel = (button: HTMLButtonElement, text: string) => {
-      const label = document.createElement('span')
-      label.className = 'pyne-find-action-label'
-      label.textContent = text
-      button.append(label)
-    }
-    addActionLabel(this.menuReplaceToggle, 'Replace')
-    addActionLabel(this.menuPrevious, 'Previous match')
-    addActionLabel(this.menuNext, 'Next match')
-    addActionLabel(selectAll, 'Select all matches')
-    this.moreMenu.append(this.menuReplaceToggle, this.menuPrevious, this.menuNext, options, selectAll)
-    more.append(this.moreToggle, this.moreMenu)
-    toolRow.append(more, actionControls)
-    mainRow.append(queryControls, toolRow)
+    this.caseField = this.option(options, 'Match case', 'Aa', this.query.caseSensitive)
+    this.wordField = this.option(options, 'Whole word', 'ab', this.query.wholeWord)
+    this.regexField = this.option(options, 'Use regular expression', '.*', this.query.regexp)
+    const selectAll = document.createElement('button')
+    selectAll.type = 'button'
+    selectAll.disabled = true
+    selectAll.className = 'pyne-find-select-all'
+    selectAll.title = 'Select all matches'
+    selectAll.setAttribute('aria-label', selectAll.title)
+    selectAll.append(counter)
+    selectAll.addEventListener('click', () => selectMatches(view))
+    mainRow.append(this.replaceToggle, this.searchField, options, selectAll, previous, next, close)
 
     this.replaceRow = document.createElement('div')
     this.replaceRow.className = 'pyne-find-replace-row'
@@ -183,7 +162,7 @@ class CompactSearchPanel implements Panel {
     this.replaceField = document.createElement('input')
     this.replaceField.type = 'text'
     this.replaceField.name = 'replace'
-    this.replaceField.className = 'pyne-find-input'
+    this.replaceField.className = 'pyne-find-input field'
     this.replaceField.placeholder = 'Replace'
     this.replaceField.setAttribute('aria-label', 'Replace in note')
     this.replaceField.value = this.query.replace
@@ -194,16 +173,8 @@ class CompactSearchPanel implements Panel {
     const replaceAllButton = this.button('Replace all matches', 'replace-all', () => {
       if (this.replaceEnabled && !view.state.readOnly) replaceAll(view)
     }, 'pyne-find-replace-all')
-    addActionLabel(replaceNextButton, 'Replace')
-    addActionLabel(replaceAllButton, 'Replace all')
     this.replaceRow.append(replaceNextButton, replaceAllButton)
     this.setQuery(this.query)
-    this.moreMenu.addEventListener('click', event => {
-      if (event.target instanceof Element && event.target.closest('button') && this.moreMenu.classList.contains('is-open')) {
-        this.toggleMenu()
-        if (this.moreMenu.contains(document.activeElement)) this.searchField.focus()
-      }
-    })
     this.syncReplaceVisibility(view.state.readOnly)
     this.dom.append(mainRow, this.replaceRow)
 
@@ -213,8 +184,6 @@ class CompactSearchPanel implements Panel {
     this.wordField.addEventListener('change', this.commit)
     this.regexField.addEventListener('change', this.commit)
     this.dom.addEventListener('keydown', this.keydown)
-    document.addEventListener('pointerdown', this.closeMenuOutside)
-    document.addEventListener('focusin', this.closeMenuOutside)
   }
 
   private icon(name: keyof typeof icons): SVGSVGElement {
@@ -224,7 +193,7 @@ class CompactSearchPanel implements Panel {
     svg.setAttribute('viewBox', '0 0 24 24')
     svg.setAttribute('fill', 'none')
     svg.setAttribute('stroke', 'currentColor')
-    svg.setAttribute('stroke-width', '1.9')
+    svg.setAttribute('stroke-width', '1.7')
     svg.setAttribute('stroke-linecap', 'round')
     svg.setAttribute('stroke-linejoin', 'round')
     svg.setAttribute('aria-hidden', 'true')
@@ -245,7 +214,7 @@ class CompactSearchPanel implements Panel {
     return button
   }
 
-  private option(parent: HTMLElement, label: string, icon: keyof typeof icons, checked: boolean): HTMLInputElement {
+  private option(parent: HTMLElement, label: string, symbol: string, checked: boolean): HTMLInputElement {
     const wrapper = document.createElement('label')
     wrapper.className = 'pyne-find-option'
     const field = document.createElement('input')
@@ -254,9 +223,9 @@ class CompactSearchPanel implements Panel {
     field.checked = checked
     wrapper.title = label
     const text = document.createElement('span')
-    text.className = 'pyne-find-option-label'
-    text.textContent = label
-    wrapper.append(field, this.icon(icon), text)
+    text.textContent = symbol
+    text.setAttribute('aria-hidden', 'true')
+    wrapper.append(field, text)
     parent.append(wrapper)
     return field
   }
@@ -270,30 +239,15 @@ class CompactSearchPanel implements Panel {
   private setReplaceOpen(open: boolean) {
     this.showReplace = open
     this.replaceRow.hidden = !open
-    for (const button of [this.replaceToggle, this.menuReplaceToggle]) {
-      button.setAttribute('aria-expanded', String(open))
-      button.title = open ? 'Hide replace' : 'Show replace'
-      button.setAttribute('aria-label', button.title)
-      button.querySelector('svg')?.replaceWith(this.icon(open ? 'chevron-down' : 'chevron-right'))
-    }
-  }
-
-  private toggleMenu() {
-    const open = !this.moreMenu.classList.contains('is-open')
-    this.moreMenu.classList.toggle('is-open', open)
-    this.moreToggle.setAttribute('aria-expanded', String(open))
-  }
-
-  private closeMenuOutside = (event: Event) => {
-    if (!this.moreMenu.classList.contains('is-open') || this.moreMenu.parentElement?.contains(event.target as Node)) return
-    this.moreMenu.classList.remove('is-open')
-    this.moreToggle.setAttribute('aria-expanded', 'false')
+    const button = this.replaceToggle
+    button.setAttribute('aria-expanded', String(open))
+    button.title = open ? 'Hide replace' : 'Show replace'
+    button.setAttribute('aria-label', button.title)
   }
 
   private syncReplaceVisibility(readOnly: boolean) {
     const unavailable = readOnly || !this.replaceEnabled
     this.replaceToggle.hidden = unavailable
-    this.menuReplaceToggle.hidden = unavailable
     if (unavailable && this.showReplace) this.setReplaceOpen(false)
   }
 
@@ -312,14 +266,6 @@ class CompactSearchPanel implements Panel {
   }
 
   private keydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && this.moreMenu.classList.contains('is-open')) {
-      event.preventDefault()
-      event.stopPropagation()
-      this.moreMenu.classList.remove('is-open')
-      this.moreToggle.setAttribute('aria-expanded', 'false')
-      this.moreToggle.focus()
-      return
-    }
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
       event.preventDefault()
       event.stopPropagation()
@@ -357,8 +303,6 @@ class CompactSearchPanel implements Panel {
     this.caseField.checked = query.caseSensitive
     this.wordField.checked = query.wholeWord
     this.regexField.checked = query.regexp
-    const active = query.caseSensitive || query.wholeWord || query.regexp
-    this.moreToggle.classList.toggle('has-active-options', active)
   }
 
   mount() { this.searchField.select() }
@@ -370,8 +314,6 @@ class CompactSearchPanel implements Panel {
     this.wordField.removeEventListener('change', this.commit)
     this.regexField.removeEventListener('change', this.commit)
     this.dom.removeEventListener('keydown', this.keydown)
-    document.removeEventListener('pointerdown', this.closeMenuOutside)
-    document.removeEventListener('focusin', this.closeMenuOutside)
   }
 }
 
@@ -470,6 +412,23 @@ export const pyneEditorTheme = EditorView.theme({
     marginLeft: '-0.6px',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: 'var(--bg-selection)',
+  },
+  '.cm-selectionBackground': {
+    borderRadius: 'var(--radius-sm)',
+  },
+  // CodeMirror measures glyphs. Center a single selection on the padded line box.
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground:only-child, .cm-selectionBackground:only-child': {
+    backgroundColor: 'transparent',
+  },
+  '.cm-selectionBackground:only-child::before': {
+    content: '""',
+    position: 'absolute',
+    insetInline: '0',
+    top: '50%',
+    transform: 'translateY(-50%)',
+    height: 'max(100%, calc(1lh + 2px))',
+    borderRadius: 'inherit',
     backgroundColor: 'var(--bg-selection)',
   },
   '.cm-activeLine': {

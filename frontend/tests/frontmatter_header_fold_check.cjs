@@ -158,7 +158,7 @@ async function openNote(page, name) {
     // === 1. Long CRLF note: Header, Wrap, Local Scroll, Copy, Comments, H1, Setext, HR, Dirty state ===
     const longPanel = await openNote(page, 'long.md');
     await longPanel.locator('.cm-lp-fm-frame').waitFor();
-    const saveBtn = longPanel.getByRole('button', { name: 'Save', exact: true });
+    const saveBtn = longPanel.locator('.note-more-menu button[aria-label="Save"]');
     assert.equal(await saveBtn.isDisabled(), true, 'Initial long.md must be clean');
 
     // Header text and actions

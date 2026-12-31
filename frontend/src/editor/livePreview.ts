@@ -31,6 +31,7 @@ import { isSupportedTextEmbedPath } from '../app/textEmbeds'
 import type { TextEmbedViewData } from './textEmbedView'
 import {
   extractFrontmatterPrefix,
+  frontmatterWrappedField,
   liveFrontmatterField,
 } from './frontmatterLive'
 import {
@@ -293,7 +294,7 @@ const freezeMousePlugin = ViewPlugin.fromClass(
       if (event.button !== 0 || this.view.state.readOnly) return
       const target = event.target
       if (!(target instanceof Node) || !this.view.contentDOM.contains(target)) return
-      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-codeblock-frame, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-text-embed, .cm-lp-note-embed, .cm-lp-link:not(.cm-lp-link-editing)')) return
+      if (target instanceof Element && target.closest('.cm-lp-checkbox, .cm-lp-codeblock-frame, .cm-lp-code-copy, .cm-lp-code-wrap, .cm-lp-table-block, .cm-lp-fm-frame, .cm-lp-fm-header-shell, .cm-lp-fm-line, .cm-lp-fm-invalid-banner, .cm-lp-attachment-link, .cm-lp-text-embed, .cm-lp-note-embed, .cm-lp-link:not(.cm-lp-link-editing)')) return
       if (this.releaseTimer !== null) {
         window.clearTimeout(this.releaseTimer)
         this.releaseTimer = null
@@ -1006,7 +1007,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const linkClickHandlers = EditorView.domEventHandlers({
     mousedown(event) {
       if (!(event.target instanceof Element)) return false
-      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href]')
+      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href], .cm-lp-fm-frame [data-lp-href]')
       if (fmLinkEl) {
         if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
           event.preventDefault()
@@ -1025,7 +1026,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     },
     click(event) {
       if (!(event.target instanceof Element)) return false
-      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href]')
+      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href], .cm-lp-fm-frame [data-lp-href]')
       if (fmLinkEl) {
         if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return false
         const href = fmLinkEl.getAttribute('data-lp-href') ?? ''
@@ -1046,7 +1047,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     },
     auxclick(event) {
       if (event.button !== 1 || !(event.target instanceof Element)) return false
-      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href]')
+      const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href], .cm-lp-fm-frame [data-lp-href]')
       if (fmLinkEl) {
         const href = fmLinkEl.getAttribute('data-lp-href') ?? ''
         if (!href) return false
@@ -1091,6 +1092,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     emptyFenceTransactionFilter,
     freezeMousePlugin,
     treeProgressPlugin,
+    frontmatterWrappedField,
     liveFrontmatterField,
     inlinePlugin,
     imageBlocksField,

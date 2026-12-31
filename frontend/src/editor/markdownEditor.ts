@@ -1,5 +1,6 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree, foldNodeProp, syntaxTree } from '@codemirror/language'
+import type { MarkdownExtension } from '@lezer/markdown'
 import { countColumn, EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, gutterLineClass, GutterMarker, keymap, ViewPlugin, type DecorationSet, type KeyBinding, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
@@ -728,11 +729,59 @@ function createSmartListKeymap(): KeyBinding[] {
   ]
 }
 
+const frontmatterMarkdownExtension: MarkdownExtension = {
+  defineNodes: [{ name: 'Frontmatter', block: true }],
+  props: [
+    foldNodeProp.add({
+      Frontmatter: (node, state) => {
+        const openLine = state.doc.lineAt(node.from)
+        return node.to > openLine.to ? { from: openLine.to, to: node.to } : null
+      },
+    }),
+  ],
+  parseBlock: [
+    {
+      name: 'Frontmatter',
+      before: 'HorizontalRule',
+      parse(cx, line) {
+        if (cx.lineStart !== 0 && cx.lineStart !== 1) return false
+        const input = (cx as unknown as { input?: { read(from: number, to: number): string; length: number } }).input
+        if (!input || typeof input.read !== 'function') return false
+        if (cx.lineStart === 1 && input.read(0, 1) !== '\uFEFF') return false
+        const openText = cx.lineStart === 0 && line.text.startsWith('\uFEFF') ? line.text.slice(1) : line.text
+        if (!/^---[ \t]*$/.test(openText)) return false
+
+        const openFrom = cx.lineStart === 0 && line.text.startsWith('\uFEFF') ? 1 : cx.lineStart
+        const maxScan = Math.min(input.length, openFrom + 65_536)
+        const slice = input.read(openFrom, maxScan)
+        const bounds = findFrontmatterBounds(slice)
+        if (!bounds) return false
+
+        const closeTo = openFrom + bounds.blockTo
+        const bodyStart = openFrom + bounds.bodyStart
+        cx.addElement(cx.elt('Frontmatter', openFrom, closeTo))
+        while (cx.lineStart < bodyStart) {
+          if (!cx.nextLine()) break
+        }
+        return true
+      },
+    },
+  ],
+}
+
 export function createMarkdownEditorExtensions(extra: Extension[]): Extension[] {
   return createBaseEditorExtensions(
     [
       // Keep structural folding while treating ordinary multiline paragraphs as text.
-      markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguage, extensions: [highlightMarkdown, { props: [foldNodeProp.add({ Paragraph: () => null })] }] }),
+      markdown({
+        base: markdownLanguage,
+        codeLanguages: resolveCodeLanguage,
+        extensions: [
+          frontmatterMarkdownExtension,
+          highlightMarkdown,
+          { props: [foldNodeProp.add({ Paragraph: () => null })] },
+        ],
+      }),
       Prec.highest(keymap.of(createSmartListKeymap())),
       markdownLineStyles,
       listWrapIndentField,

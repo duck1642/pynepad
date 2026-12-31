@@ -207,17 +207,42 @@ export function renderMarkdownHtml(
     table.parentNode?.insertBefore(wrap, table)
     wrap.appendChild(table)
   }
+  const makeReadFrontmatterHeader = (): HTMLElement => {
+    const bar = document.createElement('div')
+    bar.className = 'read-code-header read-fm-header'
+    const label = document.createElement('span')
+    label.className = 'read-code-lang'
+    label.textContent = 'Frontmatter'
+    const actions = document.createElement('span')
+    actions.className = 'read-code-actions'
+    const wrapBtn = document.createElement('button')
+    wrapBtn.type = 'button'
+    wrapBtn.className = 'read-code-wrap read-fm-wrap'
+    wrapBtn.setAttribute('aria-label', 'Toggle word wrap')
+    wrapBtn.setAttribute('aria-pressed', 'false')
+    wrapBtn.title = 'Toggle word wrap'
+    wrapBtn.appendChild(makeIconSvg('wrap-text', 14))
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = 'read-code-copy read-fm-copy'
+    copyBtn.setAttribute('aria-label', 'Copy frontmatter')
+    copyBtn.title = 'Copy'
+    copyBtn.appendChild(makeIconSvg('copy', 13))
+    actions.append(wrapBtn, copyBtn)
+    bar.append(label, actions)
+    return bar
+  }
+
   const fmEndOffset = fm && fm.kind !== 'none' ? content.slice(0, content.length - body.length).replace(/\r\n?/g, '\n').length : 0
   if (fm?.kind === 'valid') {
     const card = document.createElement('div')
     card.className = 'read-fm-card'
     card.dataset.notePos = '0'
     card.dataset.notePosEnd = String(fmEndOffset)
-    const label = document.createElement('span')
-    label.className = 'read-fm-label'
-    label.textContent = 'frontmatter'
-    card.appendChild(label)
+    card.appendChild(makeReadFrontmatterHeader())
 
+    const scroll = document.createElement('div')
+    scroll.className = 'read-fm-scroll'
     const grid = document.createElement('div')
     grid.className = 'read-fm-grid'
     const createReadValue = (val: FrontmatterValue): HTMLElement => {
@@ -266,21 +291,26 @@ export function renderMarkdownHtml(
       }
       grid.append(keyEl, valEl)
     }
-    card.appendChild(grid)
+    scroll.appendChild(grid)
+    card.appendChild(scroll)
     template.content.prepend(card)
   } else if (fm?.kind === 'invalid') {
     const invalidBox = document.createElement('div')
     invalidBox.className = 'read-fm-invalid'
     invalidBox.dataset.notePos = '0'
     invalidBox.dataset.notePosEnd = String(fmEndOffset)
+    invalidBox.appendChild(makeReadFrontmatterHeader())
     const notice = document.createElement('div')
     notice.className = 'read-fm-invalid-banner'
     notice.textContent = 'Invalid YAML'
     notice.title = fm.error
+    const scroll = document.createElement('div')
+    scroll.className = 'read-fm-scroll'
     const pre = document.createElement('pre')
     pre.className = 'read-fm-raw'
     pre.textContent = fm.rawBlock
-    invalidBox.append(notice, pre)
+    scroll.appendChild(pre)
+    invalidBox.append(notice, scroll)
     template.content.prepend(invalidBox)
   }
   return template.innerHTML

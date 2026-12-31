@@ -160,6 +160,11 @@ export function findFrontmatterBounds(text: string): FrontmatterBounds | null {
   }
 }
 
+export function extractRawFrontmatterBlock(text: string): string | null {
+  const bounds = findFrontmatterBounds(text)
+  return bounds ? text.slice(bounds.blockFrom, bounds.blockTo) : null
+}
+
 export function parseFrontmatter(text: string): FrontmatterParseResult {
   const bounds = findFrontmatterBounds(text)
   if (!bounds) {

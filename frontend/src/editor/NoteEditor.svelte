@@ -14,7 +14,7 @@
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect, refreshLinksEffect } from './livePreview'
-  import { parseFrontmatter } from './frontmatter'
+  import { extractRawFrontmatterBlock, parseFrontmatter } from './frontmatter'
   import { extractOutlineFromMarkdown } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
   import type { MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
@@ -680,6 +680,32 @@
 
   async function handleReadClick(event: MouseEvent) {
     const element = event.target as Element
+    const fmWrapButton = element.closest<HTMLButtonElement>('.read-fm-wrap')
+    if (fmWrapButton && event.type === 'click') {
+      event.preventDefault()
+      const card = fmWrapButton.closest('.read-fm-card, .read-fm-invalid')
+      const wrapped = card ? card.classList.toggle('wrapped') : false
+      fmWrapButton.classList.toggle('active', wrapped)
+      fmWrapButton.setAttribute('aria-pressed', String(wrapped))
+      return
+    }
+    const fmCopyButton = element.closest<HTMLButtonElement>('.read-fm-copy')
+    if (fmCopyButton && event.type === 'click') {
+      event.preventDefault()
+      const raw = extractRawFrontmatterBlock(session.text)
+      if (raw === null) return
+      try {
+        await navigator.clipboard.writeText(raw)
+        fmCopyButton.replaceChildren(makeIconSvg('check', 13))
+        fmCopyButton.classList.add('copied')
+        setTimeout(() => {
+          if (!fmCopyButton.isConnected) return
+          fmCopyButton.replaceChildren(makeIconSvg('copy', 13))
+          fmCopyButton.classList.remove('copied')
+        }, 1500)
+      } catch (reason) { console.error(reason) }
+      return
+    }
     const wrapButton = element.closest<HTMLButtonElement>('.read-code-wrap')
     if (wrapButton && event.type === 'click') {
       event.preventDefault()

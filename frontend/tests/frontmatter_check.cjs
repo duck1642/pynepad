@@ -146,7 +146,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     await page.getByRole('button', { name: 'fm.md', exact: true }).click();
 
     const fmPanel = page.locator('.note-panel[data-note-path="fm.md"]');
-    await fmPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await fmPanel.locator('.cm-lp-fm-frame').first().waitFor();
 
     // No old form card or controls should exist in Live Preview
     assert.equal(await fmPanel.locator('.cm-lp-fm-card').count(), 0);
@@ -158,9 +158,8 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     // 0. Initial selection in Live Preview starts below frontmatter
     const initialCaret = await fmPanel.evaluate((panel) => {
       const active = panel.querySelector('.cm-activeLine');
-      const fmLines = panel.querySelectorAll('.cm-lp-fm-line');
-      const lastFm = fmLines[fmLines.length - 1];
-      const fmRect = lastFm ? lastFm.getBoundingClientRect() : null;
+      const fmFrame = panel.querySelector('.cm-lp-fm-frame');
+      const fmRect = fmFrame ? fmFrame.getBoundingClientRect() : null;
       const activeRect = active ? active.getBoundingClientRect() : null;
       return {
         notInFm: Boolean(active && !active.classList.contains('cm-lp-fm-line')),
@@ -175,6 +174,8 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
 
     // The closing fence and the following blank line must not jump on reveal.
     await page.setViewportSize({ width: 864, height: 800 });
+    await fmPanel.locator('.cm-lp-fm-scroll').click();
+    await fmPanel.locator('.cm-lp-fm-line').first().waitFor();
     const fence = fmPanel.locator('.cm-lp-fm-bottom');
     const checkCaret = async (onFence) => {
       await fmPanel.locator('.cm-activeLine' + (onFence ? '.cm-lp-fm-bottom' : ':not(.cm-lp-fm-line)')).waitFor();
@@ -184,6 +185,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
       assert.ok(caret && line && Math.abs(caret.y + caret.height / 2 - line.y - line.height / 2) < 3,
         'Caret should be centered on the active line');
     };
+    await fmPanel.locator('.cm-lp-fm-wrap').click();
     await fence.click();
     await page.keyboard.press('End');
     await checkCaret(true);
@@ -193,6 +195,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     assert.ok(Math.abs((await fence.boundingBox()).height - activeFence.height) < 1);
     await page.keyboard.press('ArrowUp');
     await checkCaret(true);
+    await fmPanel.locator('.cm-lp-fm-wrap').click();
     for (const modeLabel of ['Source', 'Live']) {
       const inlineBtn = fmPanel.locator(`.note-mode-group button[aria-label="${modeLabel}"]`);
       if (await inlineBtn.isVisible()) {
@@ -333,7 +336,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     await noteLink.click({ modifiers: ['Control'] });
     await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
     await page.getByRole('button', { name: 'fm.md', exact: true }).click();
-    await fmPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await fmPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
 
     // Expanded link: plain click puts caret inside, then Ctrl+Click navigates
     await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).click();
@@ -342,13 +345,13 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).click({ modifiers: ['Control'] });
     await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
     await page.getByRole('button', { name: 'fm.md', exact: true }).click();
-    await fmPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await fmPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
 
     // Middle-click opens target note in new tab
     await fmPanel.locator('.cm-lp-fm-link', { hasText: 'Note' }).click({ button: 'middle' });
     await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
     await page.getByRole('button', { name: 'fm.md', exact: true }).click();
-    await fmPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await fmPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
 
     // 7. Contents outline excludes frontmatter keys, jumpToHeading works, and body Live Preview is active
     assert.deepEqual(await page.locator('.note-outline a').allInnerTexts(), ['Heading One']);
@@ -372,10 +375,10 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
       await page.waitForTimeout(80);
     }
 
-    // 9. Read mode keeps compact card + plain left-click navigation
+    // 9. Read mode keeps compact card + approved Frontmatter header + plain left-click navigation
     await fmPanel.getByRole('button', { name: 'Read', exact: true }).click();
     await fmPanel.locator('.read-fm-card').waitFor();
-    assert.equal(await fmPanel.locator('.read-fm-label').textContent(), 'frontmatter');
+    assert.equal(await fmPanel.locator('.read-fm-header .read-code-lang').textContent(), 'Frontmatter');
     await fmPanel.locator('.read-fm-link', { hasText: 'Note' }).click();
     await page.locator('.note-panel[data-note-path="types/note.md"]:not(.inactive)').waitFor();
 
@@ -389,7 +392,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     // 11. Unicode / CRLF note renders cleanly and does not inherit SetextHeading2 bold styles
     await page.getByRole('button', { name: 'unicode.md', exact: true }).click();
     const uniPanel = page.locator('.note-panel[data-note-path="unicode.md"]');
-    await uniPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await uniPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
     assert.ok((await uniPanel.locator('.cm-lp-fm-link', { hasText: 'Kümeler' }).count()) === 1);
     const uniKeyStyle = await uniPanel.locator('.cm-lp-fm-key', { hasText: 'title' }).first().evaluate((el) => {
       const target = el.querySelector('span') ?? el;
@@ -421,7 +424,9 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
       await uniPanel.getByRole('button', { name: mode, exact: true }).click();
       const yaml = uniPanel.locator(mode === 'Read'
         ? '.read-fm-key, .read-fm-val, .read-fm-val *'
-        : '.cm-yaml-line, .cm-yaml-line span');
+        : mode === 'Live'
+          ? '.cm-lp-fm-scroll-line, .cm-lp-fm-scroll-line span, .cm-yaml-line, .cm-yaml-line span'
+          : '.cm-yaml-line, .cm-yaml-line span');
       await yaml.first().waitFor();
       const sizes = await yaml.evaluateAll(nodes => [...new Set(nodes.map(n => getComputedStyle(n).fontSize))]);
       assert.deepEqual(sizes, [mode === 'Source' ? '14px' : mode === 'Live' ? '14px' : '16px'], mode);
@@ -449,14 +454,14 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     // 14. Regression: YAML comment innermost span styling + stable font size on temporary invalid YAML (default & custom sizes)
     await page.getByRole('button', { name: 'comments.md', exact: true }).click();
     const commentsPanel = page.locator('.note-panel[data-note-path="comments.md"]');
-    await commentsPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await commentsPanel.locator('.cm-lp-fm-frame, .cm-lp-fm-line').first().waitFor();
     const inspectCommentStyles = () => commentsPanel.evaluate((root) => {
       const probe = document.createElement('span');
       probe.style.color = 'var(--ink-faint)';
       document.body.appendChild(probe);
       const faintColor = getComputedStyle(probe).color;
       probe.remove();
-      const lines = Array.from(root.querySelectorAll('.cm-lp-fm-line'));
+      const lines = Array.from(root.querySelectorAll('.cm-lp-fm-line, .cm-lp-fm-scroll-line'));
       const innermost = (line, needle) => {
         if (!line) return null;
         const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -499,7 +504,9 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     assert.equal(commentCheck.titleFontSize, '14px', 'Valid Live YAML must follow editor mono size (14px default)');
 
     // Break YAML temporarily, verify Live font size stays at editor mono size, then undo
-    await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
+    await commentsPanel.locator('.cm-lp-fm-line, .cm-lp-fm-scroll-line').filter({ hasText: 'title:' }).first().click();
+    await commentsPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await page.keyboard.press('End');
     await page.keyboard.press('End');
     await page.keyboard.type(': broken: value');
     await page.waitForTimeout(100);
@@ -519,7 +526,9 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
     });
     const customValid = await inspectCommentStyles();
     assert.equal(customValid.titleFontSize, '13px', 'Valid Live YAML must follow --font-size-mono (13px)');
-    await commentsPanel.locator('.cm-lp-fm-line').filter({ hasText: 'title:' }).first().click();
+    await commentsPanel.locator('.cm-lp-fm-line, .cm-lp-fm-scroll-line').filter({ hasText: 'title:' }).first().click();
+    await commentsPanel.locator('.cm-lp-fm-line').first().waitFor();
+    await page.keyboard.press('End');
     await page.keyboard.press('End');
     await page.keyboard.type(': broken: value');
     await page.waitForTimeout(100);

@@ -40,7 +40,39 @@ async function clickCharInCode(page, targetSubstr, offsetInSubstr) {
 }
 
 async function isTabDirty(page) {
-  return page.locator('.document-tab-dirty').count().then((n) => n > 0);
+  return page.evaluate(() => {
+    const activeTab = document.querySelector('.document-tab.active');
+    return Boolean(activeTab?.classList.contains('dirty') || activeTab?.querySelector('.tab-dirty-indicator'));
+  });
+}
+
+async function pasteText(page, text) {
+  await page.evaluate((payload) => {
+    const target = document.activeElement || document.querySelector('.cm-content');
+    const data = new DataTransfer();
+    data.setData('text/plain', payload);
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+  }, text);
+}
+
+async function getEditorState(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector('.cm-content');
+    const view = content?.cmView?.view ?? content?.cmTile?.view;
+    if (view) {
+      return {
+        text: view.state.doc.toString(),
+        head: view.state.selection.main.head,
+        anchor: view.state.selection.main.anchor,
+      };
+    }
+    return {
+      text: content?.innerText ?? '',
+      head: null,
+      anchor: null,
+    };
+  });
 }
 
 withNoteCheckPage(async ({ page, notePanel }) => {
@@ -216,7 +248,107 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), 'Start\n\n```js\nhi\n```');
 
-  // 7. Drag selection inside <pre> must keep widget collapsed-free and preserve selected text
+  // 7. Empty zero-line fence: multiline paste without trailing LF (between paragraphs and at EOF)
+  for (const [label, doc, expected] of [
+    ['mid-no-lf', 'Start\n\n```js\n```\n\nAfter', 'Start\n\n```js\none\ntwo\n```\n\nAfter'],
+    ['eof-no-lf', 'Start\n\n```js\n```', 'Start\n\n```js\none\ntwo\n```'],
+    ['eof-with-lf', 'Start\n\n```js\n```', 'Start\n\n```js\none\ntwo\n```'],
+  ]) {
+    await page.setViewportSize({ width: 1200, height: 680 });
+    await loadAndWaitWidget(page, doc);
+    await page.locator('.cm-lp-codeblock-frame pre').click();
+    await page.waitForTimeout(150);
+    assert.equal(await isTabDirty(page), false, `${label}: click-only must not dirty active tab`);
+    const beforeState = await getEditorState(page);
+    if (beforeState.head !== null) {
+      assert.equal(beforeState.text, doc, `${label}: click-only must preserve raw doc`);
+    }
+    await pasteText(page, label === 'eof-with-lf' ? 'one\ntwo\n' : 'one\ntwo');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(200);
+    const saved = await page.evaluate(() => window.savedNotes.at(-1)?.content);
+    assert.equal(saved, expected, `${label}: unexpected paste payload:\n${saved}`);
+  }
+
+  // 8. Empty zero-line fence: type a -> Ctrl+Z -> type b (4 cases including extra redo/undo)
+  for (const [label, doc, extraCycle, expected] of [
+    ['retry-mid', 'Start 0\n\n```js\n```\n\nAfter', false, 'Start 0\n\n```js\nb\n```\n\nAfter'],
+    ['retry-eof', 'Start 1\n\n```js\n```', false, 'Start 1\n\n```js\nb\n```'],
+    ['retry-mid-redo-undo', 'Start 2\n\n```js\n```\n\nAfter', true, 'Start 2\n\n```js\nb\n```\n\nAfter'],
+    ['retry-eof-redo-undo', 'Start 3\n\n```js\n```', true, 'Start 3\n\n```js\nb\n```'],
+  ]) {
+    await page.setViewportSize({ width: 1200, height: 680 });
+    await loadAndWaitWidget(page, doc);
+    await page.locator('.cm-lp-codeblock-frame pre').click();
+    await page.waitForTimeout(150);
+    assert.equal(await isTabDirty(page), false, `${label}: click-only must not dirty active tab`);
+    await page.keyboard.type('a');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(100);
+    if (extraCycle) {
+      await page.keyboard.press('Control+y');
+      await page.waitForTimeout(100);
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(100);
+    }
+    const undone = await getEditorState(page);
+    if (undone.head !== null) {
+      assert.equal(undone.text, doc, `${label}: undo should restore original text`);
+      assert.equal(undone.head, 15, `${label}: undo should restore caret to closeLineFrom (15)`);
+    }
+    await page.keyboard.type('b');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(200);
+    const saved = await page.evaluate(() => window.savedNotes.at(-1)?.content);
+    assert.equal(saved, expected, `${label}: retry after undo broke fence:\n${saved}`);
+  }
+
+  // 9. Empty zero-line fence: type a -> Ctrl+Z -> Ctrl+Y -> type b (check exact redo caret!)
+  for (const [label, doc, expected] of [
+    ['redo-mid', 'Start 0\n\n```js\n```\n\nAfter', 'Start 0\n\n```js\nab\n```\n\nAfter'],
+    ['redo-eof', 'Start 1\n\n```js\n```', 'Start 1\n\n```js\nab\n```'],
+  ]) {
+    await page.setViewportSize({ width: 1200, height: 680 });
+    await loadAndWaitWidget(page, doc);
+    await page.locator('.cm-lp-codeblock-frame pre').click();
+    await page.waitForTimeout(150);
+    await page.keyboard.type('a');
+    await page.waitForTimeout(100);
+    const afterA = await getEditorState(page);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+y');
+    await page.waitForTimeout(100);
+    const afterRedo = await getEditorState(page);
+    if (afterRedo.head !== null) {
+      assert.equal(afterRedo.text, afterA.text, `${label}: redo should restore text`);
+      assert.equal(afterRedo.head, 16, `${label}: redo caret must be 16 (before newline), got ${afterRedo.head}`);
+    }
+    await page.keyboard.type('b');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(200);
+    const saved = await page.evaluate(() => window.savedNotes.at(-1)?.content);
+    assert.equal(saved, expected, `${label}: typing after redo broke fence:\n${saved}`);
+  }
+
+  // 10. Unrelated edit outside empty fence stays unaffected
+  const unrelatedDoc = 'Start\n\n```js\n```';
+  await loadAndWaitWidget(page, unrelatedDoc);
+  await page.locator('.cm-lp-codeblock-frame pre').click();
+  await page.waitForTimeout(150);
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('X');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.type('Y');
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.savedNotes.at(-1)?.content), 'YStart\n\n```js\n```');
+
+  // 11. Drag selection inside <pre> must keep widget collapsed-free and preserve selected text
   await page.setViewportSize({ width: 1200, height: 680 });
   const dragDoc = 'Lead\n\n```js\nconst dragTarget = 42;\n```\n\nTrail';
   await loadAndWaitWidget(page, dragDoc);

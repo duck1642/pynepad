@@ -273,7 +273,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_italic": False,
                 "strike_completed": True,
                 "table_striped": False,
-                "frontmatter_font": "ui",
+                "frontmatter_font": "mono",
             },
         )
         del appearance["markdown"]
@@ -294,7 +294,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_italic": False,
                 "strike_completed": True,
                 "table_striped": False,
-                "frontmatter_font": "ui",
+                "frontmatter_font": "mono",
             },
         )
 
@@ -313,7 +313,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
                 "blockquote_italic": False,
                 "strike_completed": True,
                 "table_striped": False,
-                "frontmatter_font": "ui",
+                "frontmatter_font": "mono",
             },
         )
 

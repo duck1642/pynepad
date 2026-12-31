@@ -17,7 +17,7 @@ export const defaultMarkdownAppearance: MarkdownAppearance = {
   blockquote_italic: false,
   strike_completed: true,
   table_striped: false,
-  frontmatter_font: 'ui',
+  frontmatter_font: 'mono',
 }
 
 export const defaultAppearance: AppearanceState = {
@@ -196,9 +196,9 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
       blockquote_italic: typeof value.markdown?.blockquote_italic === 'boolean' ? value.markdown.blockquote_italic : false,
       table_striped: typeof value.markdown?.table_striped === 'boolean' ? value.markdown.table_striped : false,
       frontmatter_font:
-        value.markdown?.frontmatter_font === 'body' || value.markdown?.frontmatter_font === 'mono'
+        value.markdown?.frontmatter_font === 'ui' || value.markdown?.frontmatter_font === 'body'
           ? value.markdown.frontmatter_font
-          : 'ui',
+          : 'mono',
     },
     file_icons: value.file_icons,
   }

@@ -114,7 +114,7 @@ def default_workspace_appearance() -> dict[str, object]:
             "blockquote_italic": False,
             "strike_completed": True,
             "table_striped": False,
-            "frontmatter_font": "ui",
+            "frontmatter_font": "mono",
         },
         "theme_overrides": {},
         "custom_themes": {},

@@ -353,7 +353,7 @@
         blockquote_italic: false,
         strike_completed: true,
         table_striped: false,
-        frontmatter_font: 'ui',
+        frontmatter_font: 'mono',
       },
     })
   }
@@ -433,7 +433,7 @@
     { value: 'mono', label: 'Editor font' },
   ]
   let frontmatterFontLabel = $derived(
-    frontmatterFontOptions.find((option) => option.value === appearance.markdown.frontmatter_font)?.label ?? 'Interface font',
+    frontmatterFontOptions.find((option) => option.value === appearance.markdown.frontmatter_font)?.label ?? 'Editor font',
   )
   let appearanceDisabled = $derived(!workspaceId || appearanceSaving)
   let currentThemeLabel = $derived(themeOptions.find((option) => option.value === appearance.theme)?.label ?? appearance.theme)
@@ -447,7 +447,7 @@
     || appearance.markdown.blockquote_italic
     || !appearance.markdown.strike_completed
     || appearance.markdown.table_striped
-    || appearance.markdown.frontmatter_font !== 'ui',
+    || appearance.markdown.frontmatter_font !== 'mono',
   )
   let blockedList = $derived(blockedExtensions.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean))
   let normalizedQuery = $derived(query.trim().toLowerCase())
@@ -788,7 +788,7 @@
     || appearance.markdown.blockquote_italic,
   )
   let modTables = $derived(appearance.markdown.table_striped)
-  let modFrontmatterFont = $derived(appearance.markdown.frontmatter_font !== 'ui')
+  let modFrontmatterFont = $derived(appearance.markdown.frontmatter_font !== 'mono')
   let modCreationFolder = $derived(creationFolderInput.trim() !== '' && creationFolderInput.trim() !== '.')
   let modDefaultNoteMode = $derived(defaultNoteMode !== 'live')
   let modDeletionMode = $derived(deletionMode !== 'recycle_bin')
@@ -1256,8 +1256,8 @@
                     class="text-button text-button-compact"
                     type="button"
                     aria-label="Reset frontmatter font"
-                    disabled={appearanceDisabled || appearance.markdown.frontmatter_font === 'ui'}
-                    onclick={() => updateMarkdown({ frontmatter_font: 'ui' })}
+                    disabled={appearanceDisabled || appearance.markdown.frontmatter_font === 'mono'}
+                    onclick={() => updateMarkdown({ frontmatter_font: 'mono' })}
                   >Reset</button>
                 </div>
               </div>

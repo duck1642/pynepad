@@ -210,7 +210,7 @@ async function startFixtureServer() {
           blockquote_italic: false,
           strike_completed: true,
           table_striped: false,
-          frontmatter_font: 'ui',
+          frontmatter_font: 'mono',
         },
         file_icons: { set: 'default', extensions: {} },
       }

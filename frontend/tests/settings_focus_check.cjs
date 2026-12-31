@@ -40,6 +40,20 @@ withNoteCheckPage(async ({ page }) => {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => document.querySelector('.settings-modal')?.scrollTop ?? -1), 0);
 
+  // Measure the text itself, since a stretched flex item can hide a large gap.
+  const footer = page.locator('.shortcuts-table-footer');
+  for (const width of [1150, 480]) {
+    await page.setViewportSize({ width, height: 740 });
+    await footer.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    const gap = await footer.evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el.querySelector('.setting-desc'));
+      return el.querySelector('button').getBoundingClientRect().top - text.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 6 && gap <= 16, `Reset button gap at ${width}px: ${gap}`);
+  }
+  await page.setViewportSize({ width: 1150, height: 740 });
+
   // 4. Escape closes Settings and restores editor focus
   await page.keyboard.press('Escape');
   await page.locator('.settings-modal').waitFor({ state: 'detached' });

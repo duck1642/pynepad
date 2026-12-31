@@ -674,12 +674,7 @@
 }
 .shortcuts-table-footer {
   border-top: 0;
-  gap: 8px 12px;
-  flex-wrap: wrap;
-}
-.shortcuts-table-footer > .setting-desc {
-  flex: 1 1 200px;
-  min-width: 0;
+  gap: 8px;
 }
 .shortcuts-table-wrap + .shortcuts-table-footer {
   padding-top: 10px;

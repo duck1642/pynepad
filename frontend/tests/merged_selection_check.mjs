@@ -160,6 +160,68 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
     await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-light-editor.png') })
   }
 
+  const frontmatterProbe = await panel.evaluate(async root => {
+    const content = root.querySelector('.cm-content')
+    let tile = content?.cmTile ?? null
+    while (tile?.parent) tile = tile.parent
+    const view = tile?.view
+    if (!view) throw new Error('CodeMirror view unavailable')
+
+    const doc = '---\ntitle: Sample Note\ntags: [alpha, beta]\n---\n\n# Heading\nBody paragraph text'
+    const from = doc.indexOf('title: Sample Note')
+    const to = doc.indexOf('Body paragraph text') + 'Body paragraph text'.length
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } })
+    view.dispatch({ selection: { anchor: from, head: from } })
+    view.focus()
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+    view.dispatch({ selection: { anchor: from, head: to } })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+    const scrollRect = view.scrollDOM.getBoundingClientRect()
+    const baseLeft = scrollRect.left - view.scrollDOM.scrollLeft * view.scaleX
+    const contentRect = view.contentDOM.getBoundingClientRect()
+    const fmLine = root.querySelector('.cm-lp-fm-line')
+    const proseLine = root.querySelector('.cm-line:not(.cm-lp-fm-line):not(.cm-lp-codeblock)')
+    const proseStyle = proseLine ? getComputedStyle(proseLine) : null
+    const fmStyle = fmLine ? getComputedStyle(fmLine) : null
+    const proseLeft = proseStyle
+      ? contentRect.left + (Number.parseFloat(proseStyle.paddingLeft) || 0) - baseLeft
+      : contentRect.left + 1 - baseLeft
+    const proseRight = proseStyle
+      ? contentRect.right - (Number.parseFloat(proseStyle.paddingRight) || 0) - baseLeft
+      : contentRect.right - 1 - baseLeft
+    const fmPaddingLeft = fmStyle ? Number.parseFloat(fmStyle.paddingLeft) || 0 : 0
+    const shape = root.querySelector('.cm-merged-selection-shape')
+    const shapeLeft = shape ? Number.parseFloat(shape.style.left) : NaN
+    const shapeWidth = shape ? Number.parseFloat(shape.style.width) : NaN
+    const shapeRight = shapeLeft + shapeWidth
+
+    return {
+      fmLineCount: root.querySelectorAll('.cm-lp-fm-line').length,
+      fmPaddingLeft,
+      hasProseLine: Boolean(proseLine),
+      proseLeft,
+      proseRight,
+      shapeLeft,
+      shapeRight,
+      clipPath: shape?.style.clipPath ?? '',
+      datasetPath: shape?.dataset.selectionPath ?? '',
+    }
+  })
+  assert.ok(frontmatterProbe.fmLineCount > 0, 'frontmatter lines are rendered in editable mode')
+  assert.ok(frontmatterProbe.fmPaddingLeft >= 10, 'frontmatter lines have horizontal box padding')
+  assert.equal(frontmatterProbe.hasProseLine, true, 'prose line exists below frontmatter')
+  assert.ok(
+    Math.abs(frontmatterProbe.shapeLeft - frontmatterProbe.proseLeft) <= 1.5,
+    `frontmatter-to-body selection left (${frontmatterProbe.shapeLeft}) should align with prose left (${frontmatterProbe.proseLeft})`,
+  )
+  assert.ok(
+    Math.abs(frontmatterProbe.shapeRight - frontmatterProbe.proseRight) <= 1.5,
+    `frontmatter-to-body selection right (${frontmatterProbe.shapeRight}) should align with prose right (${frontmatterProbe.proseRight})`,
+  )
+  assert.match(frontmatterProbe.clipPath, /^path\(/, 'frontmatter-to-body selection uses a merged CSS clip path')
+
   const cleared = await panel.evaluate(async root => {
     const content = root.querySelector('.cm-content')
     let tile = content?.cmTile ?? null

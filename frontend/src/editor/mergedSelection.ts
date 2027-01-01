@@ -334,21 +334,39 @@ class MergedSelectionMarker implements LayerMarker {
   }
 }
 
-function getTextLineSides(view: EditorView): { leftSide: number; rightSide: number } | null {
+interface TextLineSides {
+  cmLeftSide: number
+  cmRightSide: number
+  leftSide: number
+  rightSide: number
+}
+
+function getTextLineSides(view: EditorView): TextLineSides | null {
   const scrollRect = view.scrollDOM.getBoundingClientRect()
   const baseLeft = (view.textDirection === 0
     ? scrollRect.left
     : scrollRect.right - view.scrollDOM.clientWidth * view.scaleX) - view.scrollDOM.scrollLeft * view.scaleX
   const contentRect = view.contentDOM.getBoundingClientRect()
-  const lineEl = view.contentDOM.querySelector('.cm-line')
-  const lineStyle = lineEl ? window.getComputedStyle(lineEl) : null
-  const paddingLeft = lineStyle ? Number.parseFloat(lineStyle.paddingLeft) || 0 : 0
-  const paddingRight = lineStyle ? Number.parseFloat(lineStyle.paddingRight) || 0 : 0
-  const textIndent = lineStyle ? Math.min(0, Number.parseFloat(lineStyle.textIndent) || 0) : 0
-  return {
-    leftSide: contentRect.left + paddingLeft + textIndent - baseLeft,
-    rightSide: contentRect.right - paddingRight - baseLeft,
-  }
+
+  const cmLineEl = view.contentDOM.querySelector('.cm-line')
+  const cmLineStyle = cmLineEl ? window.getComputedStyle(cmLineEl) : null
+  const cmPaddingLeft = cmLineStyle ? Number.parseFloat(cmLineStyle.paddingLeft) || 0 : 0
+  const cmPaddingRight = cmLineStyle ? Number.parseFloat(cmLineStyle.paddingRight) || 0 : 0
+  const cmTextIndent = cmLineStyle ? Math.min(0, Number.parseFloat(cmLineStyle.textIndent) || 0) : 0
+  const cmLeftSide = contentRect.left + cmPaddingLeft + cmTextIndent - baseLeft
+  const cmRightSide = contentRect.right - cmPaddingRight - baseLeft
+
+  const proseLineEl = view.contentDOM.querySelector('.cm-line:not(.cm-lp-fm-line):not(.cm-lp-codeblock)')
+  const proseLineStyle = proseLineEl ? window.getComputedStyle(proseLineEl) : null
+  const leftSide = proseLineStyle
+    ? contentRect.left + (Number.parseFloat(proseLineStyle.paddingLeft) || 0)
+      + Math.min(0, Number.parseFloat(proseLineStyle.textIndent) || 0) - baseLeft
+    : contentRect.left + 1 - baseLeft
+  const rightSide = proseLineStyle
+    ? contentRect.right - (Number.parseFloat(proseLineStyle.paddingRight) || 0) - baseLeft
+    : contentRect.right - 1 - baseLeft
+
+  return { cmLeftSide, cmRightSide, leftSide, rightSide }
 }
 
 interface TextChunk {
@@ -361,6 +379,12 @@ interface TextChunk {
  * block widgets (such as `.cm-lp-table-block`) are excluded from the painted
  * selection fill instead of receiving CM6's full-height `between` slab.
  */
+function isReplacedBlock(block: EditorView['viewportLineBlocks'][number]): boolean {
+  if (block.type === BlockType.Text) return false
+  if (Array.isArray(block.type)) return !block.type.some((sub) => sub.type === BlockType.Text)
+  return true
+}
+
 function textChunksForRange(view: EditorView, range: EditorView['state']['selection']['main']): TextChunk[] {
   const clampedFrom = Math.max(range.from, view.viewport.from)
   const clampedTo = Math.min(range.to, view.viewport.to)
@@ -371,7 +395,7 @@ function textChunksForRange(view: EditorView, range: EditorView['state']['select
   for (const block of blocks) {
     if (block.to < clampedFrom) continue
     if (block.from > clampedTo) break
-    if (block.type !== BlockType.Text && block.to > clampedFrom && block.from < clampedTo) {
+    if (isReplacedBlock(block) && block.to > clampedFrom && block.from < clampedTo) {
       hasWidgetBreak = true
       break
     }
@@ -411,7 +435,7 @@ function textChunksForRange(view: EditorView, range: EditorView['state']['select
   for (const block of blocks) {
     if (block.to < clampedFrom) continue
     if (block.from > clampedTo) break
-    if (block.type !== BlockType.Text) {
+    if (isReplacedBlock(block)) {
       if (block.to > clampedFrom && block.from < clampedTo) flush(true)
       continue
     }
@@ -438,7 +462,13 @@ function measureSelectionRects(view: EditorView, range: EditorView['state']['sel
       'cm-merged-selection-measure',
       EditorSelection.range(chunk.from, chunk.to),
     )
-    for (const marker of measured) {
+    const startLine = view.state.doc.lineAt(chunk.from)
+    const endLine = view.state.doc.lineAt(chunk.to)
+    const startsAtLineStart = chunk.from === startLine.from
+    const isMultiLine = startLine.number < endLine.number || measured.length > 1
+    const lastIndex = measured.length - 1
+    for (let index = 0; index < measured.length; index++) {
+      const marker = measured[index]
       if (marker.width == null) continue
       let left = marker.left
       let right = marker.left + marker.width
@@ -446,6 +476,26 @@ function measureSelectionRects(view: EditorView, range: EditorView['state']['sel
       const bottom = marker.top + marker.height
       if (right - left <= EPS || bottom - top <= EPS) continue
       if (sides) {
+        if (isMultiLine) {
+          const isFirst = index === 0
+          const isLast = index === lastIndex
+          const isBetween = !isFirst && !isLast
+          const isLineStartFirst = isFirst && startsAtLineStart
+          const isContinuationLast = isLast && !isFirst
+          if (isLineStartFirst) {
+            left = sides.leftSide
+          } else if ((isBetween || isContinuationLast)
+            && (Math.abs(left - sides.cmLeftSide) <= EDGE_SNAP_TOLERANCE
+              || Math.abs(left - sides.leftSide) <= EDGE_SNAP_TOLERANCE)) {
+            left = sides.leftSide
+          }
+          const crossesLineEnd = isBetween || (isFirst && !isLast)
+          if (crossesLineEnd
+            && (Math.abs(right - sides.cmRightSide) <= EDGE_SNAP_TOLERANCE
+              || Math.abs(right - sides.rightSide) <= EDGE_SNAP_TOLERANCE)) {
+            right = sides.rightSide
+          }
+        }
         if (Math.abs(left - sides.leftSide) <= EDGE_SNAP_TOLERANCE) left = sides.leftSide
         if (Math.abs(right - sides.rightSide) <= EDGE_SNAP_TOLERANCE) right = sides.rightSide
       }

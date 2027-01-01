@@ -470,13 +470,15 @@ export class GraphEngine {
       }
     }
     const allCached = subgraph.nodeCount > 0 && cachedHits === subgraph.nodeCount
+    const mostlyCached = subgraph.nodeCount > 0 && cachedHits / subgraph.nodeCount >= 0.85
     const shouldReheat = options?.reheat ?? !allCached
+    const reheatAlpha = options?.reheat === true ? 0.85 : (mostlyCached ? 0.2 : 0.85)
     this.pendingFit = options?.fit ?? true
     this.pendingReheat = shouldReheat
     this.pendingAllCached = allCached
 
     if (this.graph && this.ready) {
-      this.uploadSubgraph(subgraph, initialPositions, this.pendingFit, shouldReheat, allCached)
+      this.uploadSubgraph(subgraph, initialPositions, this.pendingFit, shouldReheat, allCached, reheatAlpha)
     }
   }
 
@@ -486,6 +488,7 @@ export class GraphEngine {
     fit: boolean,
     reheat = true,
     allCached = false,
+    reheatAlpha = 0.85,
   ) {
     const graph = this.graph
     if (!graph || this.destroyed) return
@@ -517,13 +520,13 @@ export class GraphEngine {
       graph.pause()
       graph.renderOneFrame()
     } else {
-      const alpha = reheat ? 0.85 : 0.08
+      const alpha = reheat ? reheatAlpha : 0.08
       this.settleEmitted = false
       this.simActive = true
       graph.render(alpha, 0)
       graph.unpause()
-      // Render one immediate frame so bounds and buffers exist before fitting.
-      graph.renderOneFrame()
+      // Only force a pre-fit frame when we are about to fit immediately.
+      if (fit) graph.renderOneFrame()
     }
 
     if (fit) {

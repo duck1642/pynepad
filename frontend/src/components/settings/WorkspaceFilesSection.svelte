@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import Icon from '../Icon.svelte'
   import PopupMenu from '../PopupMenu.svelte'
-  import SettingsList from '../SettingsList.svelte'
   import type {
     DeletionMode,
     LinkUpdateScope,
@@ -318,25 +317,15 @@
   <section class="settings-group" data-settings-group="exclusions">
     <div class="settings-group-header">
       <h2>Exclusions</h2>
-      <span class="settings-group-scope">{searching ? 'Workspace · Coming soon' : 'Coming soon'}</span>
+      {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
     </div>
     <div class="settings-group-items">
-      <div class="setting-row setting-row-stack">
+      <div class="setting-row">
         <div class="setting-info">
-          <span class="setting-desc">Hide matching paths from the file tree and workspace search.</span>
+          <span class="setting-label">Ignore rules</span>
+          <span class="setting-desc">Ignore rules are configured via <code>.pynepadignore</code> in your workspace root.</span>
         </div>
-        <SettingsList items={[]} label="Excluded paths" addLabel="Add pattern"
-          inputId="settings-excluded-paths" placeholder="archive/2024" disabled />
       </div>
-      <label class="setting-row setting-row-toggle setting-row-disabled">
-        <div class="setting-info">
-          <span class="setting-label">Separate index exclusions</span>
-          <span class="setting-desc">Configure files excluded from indexing separately from file-tree visibility.</span>
-        </div>
-        <div class="setting-control">
-          <input class="setting-switch" type="checkbox" checked disabled title="Not available yet" />
-        </div>
-      </label>
     </div>
   </section>
 {/if}

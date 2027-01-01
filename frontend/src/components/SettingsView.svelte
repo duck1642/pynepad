@@ -259,7 +259,7 @@
   let showThemeColors = $derived(matches('theme colors', 'color overrides', 'colors', 'accent', 'paper', 'canvas', 'palette', 'swatch'))
   let showThemeColorsGroup = $derived((searching || scope === 'workspace') && showThemeColors)
 
-  let showExclusions = $derived(matches('exclusions', 'excluded files', 'excluded folders', 'hide', 'ignore', 'index'))
+  let showExclusions = $derived(matches('exclusions', 'excluded files', 'excluded folders', 'hide', 'ignore', 'pynepadignore', '.pynepadignore'))
   let showExclusionsGroup = $derived((searching || scope === 'workspace') && showExclusions)
 
   let showAutosave = $derived(matches('autosave', 'save changes automatically', 'editor'))
@@ -333,7 +333,7 @@
       { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 6 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
       { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showAttachmentFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
-      { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 2 : 0, visible: showExclusionsGroup, level: 1 },
+      { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 1 : 0, visible: showExclusionsGroup, level: 1 },
       { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showSelectionToolbar ? 1 : 0) + (showHighlightColors ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },

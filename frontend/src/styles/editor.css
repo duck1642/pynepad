@@ -424,9 +424,9 @@
   .read-search-controls { display: contents; }
   .read-search-controls .field { grid-column: 1 / -1; }
 }
-.note-content .cm-editor { min-height: 100%; max-width: 100%; cursor: text; }
-.note-content .cm-content { cursor: text; }
-.note-content .cm-scroller { overflow-x: auto; overflow-y: hidden; }
+.note-content > .cm-editor { min-height: 100%; max-width: 100%; cursor: text; }
+.note-content > .cm-editor > .cm-scroller > .cm-content { cursor: text; }
+.note-content > .cm-editor > .cm-scroller { overflow-x: auto; overflow-y: hidden; }
 .note-content:not(.note-read) > .cm-editor { height: 100%; }
 .note-content:not(.note-read) > .cm-editor > .cm-scroller { overflow: auto; padding: 0; }
 .note-content:not(.note-read) .cm-panels:not(:has(.pyne-find-panel)) { margin: 8px 12px 0; }

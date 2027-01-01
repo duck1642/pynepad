@@ -419,7 +419,7 @@ export const pyneEditorTheme = EditorView.theme({
     borderLeftWidth: '1.2px',
     marginLeft: '-0.6px',
   },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': {
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-content ::selection': {
     backgroundColor: 'var(--bg-selection)',
   },
   '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {

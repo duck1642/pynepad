@@ -273,6 +273,9 @@
   font-size: 0.9231rem;
   color: var(--ink-muted);
 }
+.note-content.live-preview:not(.read-mode) :is(.cm-lp-text-embed-header, .cm-lp-note-embed-header) {
+  cursor: pointer;
+}
 .note-content.live-preview .cm-lp-text-embed-heading {
   display: flex;
   align-items: baseline;

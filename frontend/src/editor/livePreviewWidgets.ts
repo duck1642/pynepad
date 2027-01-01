@@ -677,6 +677,25 @@ export class AttachmentLinkWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+function attachHeaderEditClick(view: EditorView, wrapper: HTMLElement, headerSelector: string): void {
+  const header = wrapper.querySelector<HTMLElement>(headerSelector)
+  if (!header) return
+  header.addEventListener('click', (event) => {
+    if (view.state.readOnly || event.button !== 0 || event.defaultPrevented) return
+    const target = event.target as Element | null
+    if (target?.closest('button, a')) return
+    let pos: number
+    try {
+      pos = view.posAtDOM(wrapper, 0)
+    } catch {
+      return
+    }
+    const line = view.state.doc.lineAt(Math.min(pos, view.state.doc.length))
+    view.dispatch({ selection: { anchor: line.from } })
+    view.focus()
+  })
+}
+
 export class TextEmbedWidget extends WidgetType {
   constructor(
     readonly source: string,
@@ -705,6 +724,7 @@ export class TextEmbedWidget extends WidgetType {
     void this.load().then((result) => {
       if (!wrapper.isConnected) return
       wrapper.replaceChildren(createTextEmbedView(result, 'live', this.onOpen))
+      attachHeaderEditClick(view, wrapper, '.cm-lp-text-embed-header')
       view.requestMeasure()
     }).catch(() => {
       if (!wrapper.isConnected) return
@@ -760,6 +780,7 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
       const view = this.render(result)
       wrapper.replaceChildren(view)
       this.cleanup = this.onMounted(view) ?? null
+      attachHeaderEditClick(editorView, wrapper, '.cm-lp-note-embed-header')
       editorView.requestMeasure()
     }).catch(() => {
       if (!wrapper.isConnected) return
@@ -770,6 +791,7 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
       })
       wrapper.replaceChildren(view)
       this.cleanup = this.onMounted(view) ?? null
+      attachHeaderEditClick(editorView, wrapper, '.cm-lp-note-embed-header')
       editorView.requestMeasure()
     })
     return wrapper

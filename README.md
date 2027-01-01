@@ -12,16 +12,16 @@
 - Filename search, `ripgrep`-backed literal and regex workspace content search (including unsaved editor buffers), metadata filters, and guarded Replace All.
 - Background SQLite and Rust (`pulldown-cmark`) Markdown backlink index, a workspace graph and a local graph for the current note.
 - Workspace-scoped templates (`{{title}}`, `{{date}}`, `{{time}}`) and local attachments/embeds (images, audio, video, bounded text/code, and 1-level Markdown notes; PDF attachments open externally until inline preview is added).
-- Application settings for the interface font, highlight palette, shortcuts, search prefixes and blocked file types. Each workspace has its own theme, reading and code fonts, Markdown styles and exclusions.
+- Application settings for the interface font, highlight palette, shortcuts, search prefixes and blocked file types. Each workspace has its own theme, reading and code fonts, Markdown styles and `.pynepadignore` rules.
 
 ## Right sidebar
 
 Open a Markdown note and use the top-right sidebar button to show **Contents**, **Links** and **Graph**. The sidebar remembers the arrangement of its tabs and panes.
 
 - Drag a tab along a header to reorder it or move it into another group. Drop it in the middle of another pane to join that group, or near the top or bottom edge of the pane body to split it. Press `Esc` to cancel.
-- Drag the divider between panes to resize them. Open **⋯** to collapse or expand a pane, or choose **Reset layout** to restore a single group.
+- Drag the divider between panes to resize them. Right-click a pane tab/header to collapse or expand it, or choose **View → Reset inspector layout** to restore a single group.
 - With a tab focused, use `Alt+Shift+Left/Right` to reorder it. `Alt+Shift+Up/Down` splits a grouped tab above or below its pane, or merges a single-tab pane with its neighbor.
-- In **Graph**, choose **⋯ → Depth** to show notes one, two or three links away. Use the **Fit local graph to view** icon to frame the graph. In narrow groups, Fit moves into **⋯**.
+- In **Graph**, use the toolbar **Depth** control (`1`, `2`, `3`) to show notes one, two or three links away, and use the **Fit local graph to view** icon to frame the graph.
 
 The desktop window has a configured minimum size of 480 × 360. Expanded sidebar panes keep at least 120 px of height when space permits. In shorter windows they shrink proportionally without changing the saved arrangement.
 
@@ -55,7 +55,9 @@ python start.py
 
 On Linux, activate the virtual environment with `source .venv/bin/activate` and use `cd` instead of `Push-Location` / `Pop-Location`.
 
-For manual testing with an isolated test workspace and settings under `tmp/interface-iteration`, run `python start_test.py` (or `start-test.bat` on Windows) from the repository root; existing test files are preserved.
+Run `python start_test.py` (or `start-test.bat` on Windows) from the repository root for manual testing. Test settings and a scratch workspace live under `tmp/interface-iteration`. Existing test files are preserved. The workspace picker also includes `tests/example_workspace`. Edits there change the repository's example files.
+
+Use `python start_test.py --editor-diagnostics` to record caret measurements under `tmp/editor-diagnostics/`. Use `--editor-diagnostics-overlay` to also show the DOM position in green and the drawn cursor in red.
 
 ## Windows Package
 

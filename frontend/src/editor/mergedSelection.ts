@@ -1,5 +1,5 @@
-import { EditorSelection } from '@codemirror/state'
-import { BlockType, layer, RectangleMarker, type EditorView, type LayerMarker, type ViewUpdate } from '@codemirror/view'
+import { EditorSelection, type Extension } from '@codemirror/state'
+import { BlockType, EditorView, layer, RectangleMarker, ViewPlugin, type LayerMarker, type ViewUpdate } from '@codemirror/view'
 
 export interface SelectionRect {
   left: number
@@ -375,14 +375,31 @@ interface TextChunk {
 }
 
 /**
+ * Flatten composite CodeMirror line blocks (e.g. `[Text, WidgetAfter]` on an
+ * embed line) so individual widget sub-blocks are inspected independently and
+ * excluded from painted text selection rects.
+ */
+function flattenLineBlocks(blocks: EditorView['viewportLineBlocks']): EditorView['viewportLineBlocks'] {
+  const flat: EditorView['viewportLineBlocks'] = []
+  const push = (block: EditorView['viewportLineBlocks'][number]) => {
+    if (Array.isArray(block.type)) {
+      for (const sub of block.type) push(sub)
+    } else {
+      flat.push(block)
+    }
+  }
+  for (const block of blocks) push(block)
+  return flat
+}
+
+/**
  * Split a selection range into contiguous runs of text blocks so replaced
- * block widgets (such as `.cm-lp-table-block`) are excluded from the painted
+ * block widgets (such as `.cm-lp-table-block`) and attached `WidgetBefore` /
+ * `WidgetAfter` blocks (such as embed cards) are excluded from the painted
  * selection fill instead of receiving CM6's full-height `between` slab.
  */
 function isReplacedBlock(block: EditorView['viewportLineBlocks'][number]): boolean {
-  if (block.type === BlockType.Text) return false
-  if (Array.isArray(block.type)) return !block.type.some((sub) => sub.type === BlockType.Text)
-  return true
+  return block.type !== BlockType.Text
 }
 
 function textChunksForRange(view: EditorView, range: EditorView['state']['selection']['main']): TextChunk[] {
@@ -390,7 +407,7 @@ function textChunksForRange(view: EditorView, range: EditorView['state']['select
   const clampedTo = Math.min(range.to, view.viewport.to)
   if (clampedTo <= clampedFrom) return []
 
-  const blocks = view.viewportLineBlocks
+  const blocks = flattenLineBlocks(view.viewportLineBlocks)
   let hasWidgetBreak = false
   for (const block of blocks) {
     if (block.to < clampedFrom) continue
@@ -436,7 +453,7 @@ function textChunksForRange(view: EditorView, range: EditorView['state']['select
     if (block.to < clampedFrom) continue
     if (block.from > clampedTo) break
     if (isReplacedBlock(block)) {
-      if (block.to > clampedFrom && block.from < clampedTo) flush(true)
+      if (block.to >= clampedFrom && block.from <= clampedTo) flush(true)
       continue
     }
     const intersects = block.from === block.to
@@ -521,15 +538,64 @@ function selectionLayerNeedsUpdate(update: ViewUpdate): boolean {
     || update.focusChanged
 }
 
-export function mergedSelection() {
-  return layer({
-    above: false,
-    class: 'cm-merged-selection-layer',
-    markers(view) {
-      return view.state.selection.ranges
-        .map(range => selectionMarker(view, range))
-        .filter((marker): marker is LayerMarker => marker !== null)
-    },
-    update: selectionLayerNeedsUpdate,
-  })
+const EMBED_SHELL_SELECTOR = '.cm-lp-text-embed-shell, .cm-lp-note-embed-shell, .cm-lp-image-block, .cm-lp-media-block'
+const OUTER_SELECTION_ATTR = 'data-cm-outer-selection'
+
+const embedSelectionSuppressTheme = EditorView.theme({
+  [`[${OUTER_SELECTION_ATTR}="true"]::selection, [${OUTER_SELECTION_ATTR}="true"] *::selection`]: {
+    backgroundColor: 'transparent',
+  },
+})
+
+function syncEmbedOuterSelectionMarkers(view: EditorView): void {
+  const shells = view.contentDOM.querySelectorAll<HTMLElement>(EMBED_SHELL_SELECTOR)
+  if (shells.length === 0) return
+  const ranges = view.state.selection.ranges.filter(range => !range.empty)
+  for (const shell of shells) {
+    let crossed = false
+    if (ranges.length > 0) {
+      try {
+        const pos = view.posAtDOM(shell)
+        crossed = ranges.some(range => range.from < pos && range.to > pos)
+      } catch {
+        crossed = false
+      }
+    }
+    if (crossed) {
+      if (shell.getAttribute(OUTER_SELECTION_ATTR) !== 'true') {
+        shell.setAttribute(OUTER_SELECTION_ATTR, 'true')
+      }
+    } else if (shell.hasAttribute(OUTER_SELECTION_ATTR)) {
+      shell.removeAttribute(OUTER_SELECTION_ATTR)
+    }
+  }
+}
+
+const embedSelectionSuppressPlugin = ViewPlugin.fromClass(class {
+  constructor(view: EditorView) {
+    syncEmbedOuterSelectionMarkers(view)
+  }
+
+  update(update: ViewUpdate) {
+    if (selectionLayerNeedsUpdate(update)) {
+      syncEmbedOuterSelectionMarkers(update.view)
+    }
+  }
+})
+
+export function mergedSelection(): Extension {
+  return [
+    layer({
+      above: false,
+      class: 'cm-merged-selection-layer',
+      markers(view) {
+        return view.state.selection.ranges
+          .map(range => selectionMarker(view, range))
+          .filter((marker): marker is LayerMarker => marker !== null)
+      },
+      update: selectionLayerNeedsUpdate,
+    }),
+    embedSelectionSuppressPlugin,
+    embedSelectionSuppressTheme,
+  ]
 }

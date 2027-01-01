@@ -58,7 +58,8 @@
   border-radius: 8px;
   background: var(--bg-block);
   overflow: hidden;
-  margin: 4px 0;
+  /* Avoid vertical margins on replaced CM6 block widgets: they drift fold chevrons. */
+  margin: 0;
 }
 .note-content.live-preview .cm-lp-codeblock-frame .cm-lp-code-header {
   box-sizing: border-box;

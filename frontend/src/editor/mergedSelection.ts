@@ -395,7 +395,7 @@ function textChunksForRange(view: EditorView, range: EditorView['state']['select
   for (const block of blocks) {
     if (block.to < clampedFrom) continue
     if (block.from > clampedTo) break
-    if (isReplacedBlock(block) && block.to > clampedFrom && block.from < clampedTo) {
+    if (isReplacedBlock(block) && block.to >= clampedFrom && block.from <= clampedTo) {
       hasWidgetBreak = true
       break
     }

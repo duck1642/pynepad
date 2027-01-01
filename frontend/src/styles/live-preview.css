@@ -316,8 +316,8 @@
 }
 .note-content.live-preview .cm-lp-codeblock-scroll::selection,
 .note-content.live-preview .cm-lp-codeblock-scroll *::selection {
-  background: var(--bg-selection);
-  color: inherit;
+  background-color: var(--bg-selection) !important;
+  color: inherit !important;
 }
 .note-content.live-preview .cm-lp-codeblock-scroll code {
   display: block;
@@ -666,10 +666,14 @@
   overflow-wrap: anywhere;
   overflow-x: hidden;
 }
+.note-content.live-preview .cm-foldGutter .cm-gutter-frontmatter {
+  visibility: hidden;
+  pointer-events: none;
+}
 .note-content.live-preview .cm-lp-fm-scroll::selection,
 .note-content.live-preview .cm-lp-fm-scroll *::selection {
-  background: var(--bg-selection);
-  color: inherit;
+  background-color: var(--bg-selection) !important;
+  color: inherit !important;
 }
 .note-content.live-preview .cm-lp-fm-scroll .cm-lp-fm-key { color: var(--ink-muted); }
 .note-content.live-preview .cm-lp-fm-scroll .cm-lp-fm-punct { color: var(--ink-faint); }

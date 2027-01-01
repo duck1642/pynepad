@@ -135,6 +135,12 @@ class HeadingGutterMarker extends GutterMarker {
   }
 }
 
+class FrontmatterGutterMarker extends GutterMarker {
+  elementClass = 'cm-gutter-frontmatter'
+}
+
+const frontmatterGutterMarker = new FrontmatterGutterMarker()
+
 const headingGutterMarkers: Record<1 | 2 | 3, HeadingGutterMarker> = {
   1: new HeadingGutterMarker(1),
   2: new HeadingGutterMarker(2),
@@ -162,14 +168,17 @@ function buildMarkdownLineStyles(state: EditorState) {
   const fm = findFrontmatterBounds(state.doc.toString())
   const styleRanges: Range<Decoration>[] = []
   const listContentStarts = new Map<number, number>()
+  let lastLineFrom = -1
   if (fm) {
+    const firstFrom = state.doc.line(1).from
+    builder.add(firstFrom, firstFrom, frontmatterGutterMarker)
+    lastLineFrom = firstFrom
     const last = state.doc.lineAt(fm.closeFrom).number
     for (let n = 1; n <= last; n++) {
       const { from } = state.doc.line(n)
       styleRanges.push(yamlLine.range(from))
     }
   }
-  let lastLineFrom = -1
   const styledListLines = new Set<number>()
   const listLineNumbers = new Set<number>()
   const ancestorColsByLine = new Map<number, { cols: number[]; indent: number }>()

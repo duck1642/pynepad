@@ -111,9 +111,8 @@
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header.cm-lp-fm-top {
   border-top: 0;
   border-radius: 0;
-  padding-right: 2px;
+  padding-right: 14px;
   padding-top: 1px;
-  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border);
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header.cm-lp-fm-top::after {
   content: none;
@@ -127,15 +126,11 @@
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header.cm-lp-fm-bottom {
   border-radius: 0 0 8px 8px;
   padding-bottom: 1px;
-  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border);
 }
 .note-content.live-preview .cm-lp-fm-line {
   background: transparent;
-  /* Keep padding-inline equal to base .cm-line (2px) so CodeMirror's
-     drawSelection computes leftSide/rightSide accurately across the document. */
-  border-inline: 12px solid transparent;
-  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border);
-  padding: 1px 2px;
+  border-inline: 1px solid var(--border);
+  padding: 1px 14px;
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--font-size-mono, 14px);
@@ -159,16 +154,15 @@
    Vertical margins on CM lines also interfere with hit testing. */
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-top {
   position: relative;
-  border-top: 0;
+  border-top: 1px solid var(--border);
   border-radius: 7px 7px 0 0;
-  padding-right: 2px;
+  padding-right: 92px;
   padding-top: 4px;
-  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 1px 0 var(--border);
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-top::after {
   content: 'frontmatter';
   position: absolute;
-  right: 2px;
+  right: 14px;
   top: 6px;
   color: var(--ink-faint);
   font-family: var(--font-ui);
@@ -178,9 +172,8 @@
   user-select: none;
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-bottom {
-  border-bottom: 0;
+  border-bottom: 1px solid var(--border);
   border-radius: 0 0 7px 7px;
-  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border);
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-active-line {
   background: var(--bg-hover);

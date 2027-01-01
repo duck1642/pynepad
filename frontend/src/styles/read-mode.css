@@ -401,7 +401,7 @@
   font: inherit;
   text-align: left;
   text-decoration: var(--md-link-decoration, underline);
-  text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
+  text-decoration-thickness: 1px;
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;
   cursor: pointer;
@@ -421,9 +421,6 @@
   font-family: var(--font-ui);
   font-size: 0.8462rem;
   font-weight: 600;
-}
-.read-fm-invalid {
-  margin: 0 0 18px;
 }
 .note-read .read-fm-raw {
   margin: 0;

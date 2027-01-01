@@ -8,6 +8,7 @@
   border-radius: 0;
   background: transparent;
   font-family: var(--font-ui);
+  container-type: inline-size;
 }
 
 .inspector-stack {
@@ -128,9 +129,6 @@
   transition: translate 205ms cubic-bezier(.18,.76,.2,1), clip-path 205ms cubic-bezier(.18,.76,.2,1), opacity 95ms;
 }
 .dock-dragging [data-dock-tab] { transition: translate 150ms cubic-bezier(.18,.76,.2,1); }
-.dock-dragging .inserting { visibility: hidden; }
-.receiving-tab .outline-header-actions { display: none; }
-.receiving-tab .outline-header { overflow: clip; }
 .inspector-drop-overlay {
   position: absolute;
   z-index: var(--z-sticky);
@@ -163,8 +161,8 @@
 /* Flat dock header: tabs only (tools live inside each tab's toolbar row) */
 .outline-header {
   position: relative;
-  flex: 0 0 36px;
-  height: 36px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -327,10 +325,10 @@
 .outline-header-btn.active { background: var(--bg-hover); color: var(--ink); }
 .outline-header-btn:disabled { opacity: 0.35; }
 
-/* Consistent 36px per-tab toolbar inside inspector pane */
+/* Consistent per-tab toolbar inside inspector pane */
 .outline-panel-toolbar {
-  flex: 0 0 36px;
-  height: 36px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -612,7 +610,6 @@
   overflow: hidden;
 }
 
-.note-outline { container-type: inline-size; }
 @container (max-width: 240px) {
   .outline-header { padding: 0 6px; gap: 3px; }
   .dock-tab-strip { gap: 2px; }

@@ -47,8 +47,6 @@
 .workspace-picker-menu { right: 0; bottom: calc(100% + 7px); left: 0; max-height: min(360px, 60vh); overflow: auto; }
 .workspace-picker-menu > .workspace-option { min-width: 0; }
 .workspace-option + .workspace-option { margin-top: 2px; }
-.workspace-list-info { min-width: 0; }
-.workspace-list-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-option-details { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; }
 .workspace-option-name, .workspace-option-path { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-option-path { color: var(--ink-muted); font-size: var(--text-sm); font-weight: 400; }
@@ -159,16 +157,4 @@
 }
 .tree-inline-input:disabled {
   opacity: 0.6;
-}
-
-@media (max-width: 720px) {
-  .file-tree { grid-column: 2; grid-row: 1; min-height: 0; padding: 0 var(--panel-pad-x) var(--panel-pad-x); }
-  .tree-entry,
-  .tree-row,
-  .tree-status { height: 28px; }
-}
-
-@media (max-width: 420px) {
-  .sidebar-footer { padding-top: 5px; }
-  .workspace-picker > summary { padding: 4px var(--row-pad-x); }
 }

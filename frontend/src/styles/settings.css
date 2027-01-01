@@ -313,6 +313,8 @@
   font-size: var(--text-md);
   line-height: 1.45;
 }
+.workspace-list-info { min-width: 0; }
+.workspace-list-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setting-feedback {
   margin-top: 2px;
   color: var(--accent);
@@ -495,7 +497,6 @@
 }
 .setting-input:hover:not(:disabled) { border-color: var(--border-strong); }
 .setting-input:focus { border-color: var(--border-focus); }
-.setting-ext-input { width: 110px; }
 
 .color-token-list {
   display: flex;

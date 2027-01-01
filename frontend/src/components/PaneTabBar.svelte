@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import Icon from './Icon.svelte'
   import type { FileIconId } from './fileIcons'
   import type { PaneId } from '../app/splitLayout'
@@ -56,6 +57,10 @@
     dropTargetPane = false
     dropInsertIndex = null
   }
+
+  onDestroy(() => {
+    if (dragSelfKey !== null && draggingTabKey === dragSelfKey) draggingTabKey = null
+  })
 
   function handleTabDragStart(event: DragEvent, key: string) {
     if (tabsLocked || !onMoveTab) {

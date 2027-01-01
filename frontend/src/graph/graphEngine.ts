@@ -92,7 +92,7 @@ export function readGraphThemeFromDom(): GraphTheme {
     isDark,
     bgApp: read('--bg-app', isDark ? '#141210' : '#ebe5d9'),
     bgPaper: read('--bg-paper', isDark ? '#211e1a' : '#fcfaf5'),
-    bgElevated: read('--bg-elevated', isDark ? '#2a2621' : '#f3eee4'),
+    bgElevated: read('--bg-panel', isDark ? '#2a2621' : '#f3eee4'),
     ink: read('--ink', isDark ? '#eae4d8' : '#26221c'),
     inkMuted: read('--ink-muted', isDark ? '#a89f91' : '#6d655a'),
     accent: read('--accent', isDark ? '#84ba93' : '#2d6a4d'),
@@ -475,7 +475,8 @@ export class GraphEngine {
       linkDefaultArrows: this.showArrows,
     })
 
-    if (!reheat && allCached) {
+    const alreadyRendered = !reheat && allCached
+    if (alreadyRendered) {
       this.settleEmitted = true
       this.simActive = false
       graph.render(0, 0)
@@ -498,7 +499,11 @@ export class GraphEngine {
 
     this.emitStats(!this.simActive)
     this.refreshPositions(true)
-    this.wake(true)
+    if (alreadyRendered) {
+      this.drawLabels()
+    } else {
+      this.wake(true)
+    }
   }
 
   public setColorGroups(groups: GraphColorGroup[]) {

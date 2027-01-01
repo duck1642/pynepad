@@ -32,7 +32,6 @@
   let ranges: Range[] = []
   const owner = {}
   const scroll = untrack(() => surface.closest<HTMLElement>('.note-scroll'))
-  const initialTop = scroll?.scrollTop ?? 0
 
   function clearHighlights() {
     publishRanges(owner, [])
@@ -106,11 +105,12 @@
   }
 
   function close() {
+    const currentTop = scroll?.scrollTop ?? 0
     clearHighlights()
     onclose()
     surface.focus({ preventScroll: true })
     void tick().then(() => {
-      if (scroll && surface.isConnected) scroll.scrollTop = initialTop
+      if (scroll && surface.isConnected) scroll.scrollTop = currentTop
     })
   }
   function keydown(event: KeyboardEvent) {

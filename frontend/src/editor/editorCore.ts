@@ -107,6 +107,8 @@ class CompactSearchPanel implements Panel {
   private readonly wordField: HTMLInputElement
   private readonly replaceToggle: HTMLButtonElement
   private readonly replaceRow: HTMLDivElement
+  private readonly selectAllButton: HTMLButtonElement
+  private readonly selectAllHandler: () => void
   private query: SearchQuery
   private showReplace = false
   private replaceEnabled: boolean
@@ -154,7 +156,9 @@ class CompactSearchPanel implements Panel {
     selectAll.title = 'Select all matches'
     selectAll.setAttribute('aria-label', selectAll.title)
     selectAll.append(counter)
-    selectAll.addEventListener('click', () => selectMatches(view))
+    this.selectAllButton = selectAll
+    this.selectAllHandler = () => { selectMatches(view) }
+    this.selectAllButton.addEventListener('click', this.selectAllHandler)
     mainRow.append(this.replaceToggle, this.searchField, options, selectAll, previous, next, close)
 
     this.replaceRow = document.createElement('div')
@@ -314,6 +318,7 @@ class CompactSearchPanel implements Panel {
     this.caseField.removeEventListener('change', this.commit)
     this.wordField.removeEventListener('change', this.commit)
     this.regexField.removeEventListener('change', this.commit)
+    this.selectAllButton.removeEventListener('click', this.selectAllHandler)
     this.dom.removeEventListener('keydown', this.keydown)
   }
 }

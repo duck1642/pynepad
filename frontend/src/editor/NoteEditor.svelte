@@ -196,7 +196,7 @@
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
-  let rendered = $derived(renderMarkdown(session.text, session.path, effectiveMediaUrl))
+  let rendered = $derived(mode === 'read' ? renderMarkdown(session.text, session.path, effectiveMediaUrl) : '')
 
   function refreshOutlineNow(text: string) {
     if (outlineTimer !== undefined) {

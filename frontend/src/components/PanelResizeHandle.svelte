@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   let { side, width, onresize }: { side: 'left' | 'right'; width: number; onresize: (width: number) => void } = $props()
   let drag: { pointer: number; startX: number; startWidth: number } | null = null
   let dragging = $state(false)
@@ -41,6 +42,13 @@
     drag = null
     dragging = false
   }
+
+  onDestroy(() => {
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+  })
 </script>
 
 <div class="panel-resize-handle" class:right-handle={side === 'right'} class:dragging role="separator" aria-orientation="vertical" aria-label={side === 'left' ? 'Resize files panel' : 'Resize contents panel'} onpointerdown={start} onpointermove={move} onpointerup={stop} onpointercancel={stop} onlostpointercapture={stop}></div>

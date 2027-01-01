@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { onDestroy, type Snippet } from 'svelte'
   import Icon from './Icon.svelte'
   import PopupMenu from './PopupMenu.svelte'
   import type { DocumentKind, EditorViewSettings } from '../sharedTypes'
@@ -135,6 +135,8 @@
     }
   }
 
+  onDestroy(cancelCloseFlyouts)
+
   function scheduleCloseFlyouts() {
     cancelCloseFlyouts()
     closeFlyoutsTimer = setTimeout(() => {
@@ -210,7 +212,6 @@
     }
   }
 
-  let barWidth = $state(0)
   let leftWidth = $state(0)
   let catWidths = $state<number[]>([0, 0, 0, 0, 0])
   const menuKeys: Array<'file' | 'edit' | 'view' | 'navigate' | 'help'> = ['file', 'edit', 'view', 'navigate', 'help']
@@ -499,7 +500,7 @@
   {/if}
 {/snippet}
 
-<header bind:clientWidth={barWidth} class="top-bar" class:compact aria-label="Application menu" {inert}>
+<header class="top-bar" class:compact aria-label="Application menu" {inert}>
   <div class="top-bar-left menu-items" aria-label="Menus" bind:this={menuContainer} bind:clientWidth={leftWidth}>
     <button
       class="menu-sidebar-toggle"

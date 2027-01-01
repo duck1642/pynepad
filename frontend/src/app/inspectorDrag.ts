@@ -61,13 +61,11 @@ export function startDockDrag(
 
   function clearPreview() {
     for (const p of panes) {
-      p.el.classList.remove('receiving-tab')
       p.el.style.removeProperty('translate')
       p.el.style.removeProperty('clip-path')
       p.el.style.removeProperty('opacity')
       for (const t of p.tabs) t.el.style.removeProperty('translate')
     }
-    button.classList.remove('inserting')
   }
 
   function show(target: DockTarget | null) {
@@ -127,7 +125,7 @@ export function startDockDrag(
         else top = pane.rect.bottom - height
       }
     }
-    overlay.dataset.position = index === undefined ? position : 'insert'
+    overlay.dataset.position = position
     Object.assign(overlay.style, {
       top: top - bounds.top + 3 + 'px', left: left - bounds.left + 3 + 'px',
       width: Math.max(0, w - 6) + 'px', height: Math.max(0, height - 6) + 'px',

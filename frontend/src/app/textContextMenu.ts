@@ -37,6 +37,59 @@ async function readClipboard(): Promise<string | null> {
   }
 }
 
+type EditMenuHandlers = {
+  cutDisabled?: boolean
+  copyDisabled?: boolean
+  pasteDisabled?: boolean
+  selectAllDisabled?: boolean
+  onCut: () => void
+  onCopy: () => void
+  onPaste: () => void
+  onSelectAll: () => void
+}
+
+function buildEditMenuItems(handlers: EditMenuHandlers): ContextMenuItem[] {
+  return [
+    {
+      kind: 'action',
+      id: 'text-cut',
+      label: 'Cut',
+      icon: 'scissors',
+      shortcut: 'Ctrl+X',
+      disabled: handlers.cutDisabled,
+      onSelect: handlers.onCut,
+    },
+    {
+      kind: 'action',
+      id: 'text-copy',
+      label: 'Copy',
+      icon: 'copy',
+      shortcut: 'Ctrl+C',
+      disabled: handlers.copyDisabled,
+      onSelect: handlers.onCopy,
+    },
+    {
+      kind: 'action',
+      id: 'text-paste',
+      label: 'Paste',
+      icon: 'clipboard',
+      shortcut: 'Ctrl+V',
+      disabled: handlers.pasteDisabled,
+      onSelect: handlers.onPaste,
+    },
+    { kind: 'divider' },
+    {
+      kind: 'action',
+      id: 'text-select-all',
+      label: 'Select all',
+      icon: 'select-all',
+      shortcut: 'Ctrl+A',
+      disabled: handlers.selectAllDisabled,
+      onSelect: handlers.onSelectAll,
+    },
+  ]
+}
+
 function buildCodeMirrorMenu(cmContent: HTMLElement): TextContextMenuSpec | null {
   const view = EditorView.findFromDOM(cmContent)
   if (!view) return null
@@ -50,81 +103,65 @@ function buildCodeMirrorMenu(cmContent: HTMLElement): TextContextMenuSpec | null
   const hasSelection = selectedText.length > 0
   const hasDoc = view.state.doc.length > 0
 
-  const restoreSelection = () => {
+  const restoreSelection = (): boolean => {
     view.focus()
     try {
       view.dispatch({ selection: selectionSnapshot })
+      return true
     } catch {
       // Document may have changed while the menu was open.
+      return false
     }
   }
 
   return {
     label: 'Editor actions',
     trigger: view.contentDOM,
-    items: [
-      {
-        kind: 'action',
-        id: 'text-cut',
-        label: 'Cut',
-        icon: 'scissors',
-        shortcut: 'Ctrl+X',
-        disabled: readonly || !hasSelection,
-        onSelect: () => {
-          void (async () => {
-            const ok = await writeClipboard(selectedText)
-            if (!ok) return
-            restoreSelection()
-            view.dispatch({ ...view.state.replaceSelection(''), scrollIntoView: true })
-          })()
-        },
+    items: buildEditMenuItems({
+      cutDisabled: readonly || !hasSelection,
+      copyDisabled: !hasSelection,
+      pasteDisabled: readonly,
+      selectAllDisabled: !hasDoc,
+      onCut: () => {
+        void (async () => {
+          const ok = await writeClipboard(selectedText)
+          if (!ok || !restoreSelection()) return
+          view.dispatch({ ...view.state.replaceSelection(''), scrollIntoView: true })
+        })()
       },
-      {
-        kind: 'action',
-        id: 'text-copy',
-        label: 'Copy',
-        icon: 'copy',
-        shortcut: 'Ctrl+C',
-        disabled: !hasSelection,
-        onSelect: () => {
-          restoreSelection()
-          void writeClipboard(selectedText)
-        },
+      onCopy: () => {
+        restoreSelection()
+        void writeClipboard(selectedText)
       },
-      {
-        kind: 'action',
-        id: 'text-paste',
-        label: 'Paste',
-        icon: 'clipboard',
-        shortcut: 'Ctrl+V',
-        disabled: readonly,
-        onSelect: () => {
-          void (async () => {
-            const text = await readClipboard()
-            if (!text) {
-              view.focus()
-              return
-            }
-            restoreSelection()
-            view.dispatch({ ...view.state.replaceSelection(text), scrollIntoView: true })
-          })()
-        },
+      onPaste: () => {
+        void (async () => {
+          const text = await readClipboard()
+          if (text === null) {
+            view.focus()
+            return
+          }
+          // Empty clipboard text should not silently wipe the current selection.
+          if (text.length === 0) {
+            view.focus()
+            return
+          }
+          if (!restoreSelection()) return
+          view.dispatch({ ...view.state.replaceSelection(text), scrollIntoView: true })
+        })()
       },
-      { kind: 'divider' },
-      {
-        kind: 'action',
-        id: 'text-select-all',
-        label: 'Select all',
-        icon: 'select-all',
-        shortcut: 'Ctrl+A',
-        disabled: !hasDoc,
-        onSelect: () => {
-          view.focus()
-          selectAll(view)
-        },
+      onSelectAll: () => {
+        view.focus()
+        selectAll(view)
       },
-    ],
+    }),
   }
+}
+
+function clampInputRange(el: HTMLInputElement | HTMLTextAreaElement, start: number, end: number): [number, number] {
+  const max = el.value.length
+  const clampedStart = Math.max(0, Math.min(start, max))
+  const clampedEnd = Math.max(clampedStart, Math.min(end, max))
+  return [clampedStart, clampedEnd]
 }
 
 function replaceNativeSelection(
@@ -133,9 +170,10 @@ function replaceNativeSelection(
   end: number,
   text: string,
 ) {
+  const [clampedStart, clampedEnd] = clampInputRange(el, start, end)
   el.focus()
   try {
-    el.setSelectionRange(start, end)
+    el.setSelectionRange(clampedStart, clampedEnd)
   } catch {
     // Ignore unsupported selection operations.
   }
@@ -144,7 +182,7 @@ function replaceNativeSelection(
     : document.execCommand('insertText', false, text)
   if (!ok) {
     try {
-      el.setRangeText(text, start, end, 'end')
+      el.setRangeText(text, clampedStart, clampedEnd, 'end')
     } catch {
       return
     }
@@ -161,9 +199,10 @@ function buildInputMenu(el: HTMLInputElement | HTMLTextAreaElement): TextContext
   const selectedText = hasSelection ? el.value.slice(start, end) : ''
 
   const restoreFocus = () => {
+    const [clampedStart, clampedEnd] = clampInputRange(el, start, end)
     el.focus()
     try {
-      el.setSelectionRange(start, end)
+      el.setSelectionRange(clampedStart, clampedEnd)
     } catch {
       // Ignore unsupported selection operations.
     }
@@ -172,66 +211,42 @@ function buildInputMenu(el: HTMLInputElement | HTMLTextAreaElement): TextContext
   return {
     label: 'Text actions',
     trigger: el,
-    items: [
-      {
-        kind: 'action',
-        id: 'text-cut',
-        label: 'Cut',
-        icon: 'scissors',
-        shortcut: 'Ctrl+X',
-        disabled: readonly || isPassword || !hasSelection,
-        onSelect: () => {
-          void (async () => {
-            const ok = await writeClipboard(selectedText)
-            if (!ok) return
-            replaceNativeSelection(el, start, end, '')
-          })()
-        },
+    items: buildEditMenuItems({
+      cutDisabled: readonly || isPassword || !hasSelection,
+      copyDisabled: isPassword || !hasSelection,
+      pasteDisabled: readonly,
+      selectAllDisabled: el.value.length === 0,
+      onCut: () => {
+        void (async () => {
+          const ok = await writeClipboard(selectedText)
+          if (!ok) return
+          replaceNativeSelection(el, start, end, '')
+        })()
       },
-      {
-        kind: 'action',
-        id: 'text-copy',
-        label: 'Copy',
-        icon: 'copy',
-        shortcut: 'Ctrl+C',
-        disabled: isPassword || !hasSelection,
-        onSelect: () => {
-          restoreFocus()
-          void writeClipboard(selectedText)
-        },
+      onCopy: () => {
+        restoreFocus()
+        void writeClipboard(selectedText)
       },
-      {
-        kind: 'action',
-        id: 'text-paste',
-        label: 'Paste',
-        icon: 'clipboard',
-        shortcut: 'Ctrl+V',
-        disabled: readonly,
-        onSelect: () => {
-          void (async () => {
-            const text = await readClipboard()
-            if (!text) {
-              el.focus()
-              return
-            }
-            replaceNativeSelection(el, start, end, text)
-          })()
-        },
+      onPaste: () => {
+        void (async () => {
+          const text = await readClipboard()
+          if (text === null) {
+            el.focus()
+            return
+          }
+          // Empty clipboard text should not silently wipe the current selection.
+          if (text.length === 0) {
+            el.focus()
+            return
+          }
+          replaceNativeSelection(el, start, end, text)
+        })()
       },
-      { kind: 'divider' },
-      {
-        kind: 'action',
-        id: 'text-select-all',
-        label: 'Select all',
-        icon: 'select-all',
-        shortcut: 'Ctrl+A',
-        disabled: el.value.length === 0,
-        onSelect: () => {
-          el.focus()
-          el.select()
-        },
+      onSelectAll: () => {
+        el.focus()
+        el.select()
       },
-    ],
+    }),
   }
 }
 
@@ -261,66 +276,42 @@ function buildContentEditableMenu(el: HTMLElement): TextContextMenuSpec {
   return {
     label: 'Text actions',
     trigger: el,
-    items: [
-      {
-        kind: 'action',
-        id: 'text-cut',
-        label: 'Cut',
-        icon: 'scissors',
-        shortcut: 'Ctrl+X',
-        disabled: !hasSelection,
-        onSelect: () => {
-          void (async () => {
-            const ok = await writeClipboard(selectedText)
-            if (!ok) return
-            restoreSelection()
-            document.execCommand('delete')
-          })()
-        },
-      },
-      {
-        kind: 'action',
-        id: 'text-copy',
-        label: 'Copy',
-        icon: 'copy',
-        shortcut: 'Ctrl+C',
-        disabled: !hasSelection,
-        onSelect: () => {
+    items: buildEditMenuItems({
+      cutDisabled: !hasSelection,
+      copyDisabled: !hasSelection,
+      onCut: () => {
+        void (async () => {
+          const ok = await writeClipboard(selectedText)
+          if (!ok) return
           restoreSelection()
-          void writeClipboard(selectedText)
-        },
+          document.execCommand('delete')
+        })()
       },
-      {
-        kind: 'action',
-        id: 'text-paste',
-        label: 'Paste',
-        icon: 'clipboard',
-        shortcut: 'Ctrl+V',
-        onSelect: () => {
-          void (async () => {
-            const text = await readClipboard()
-            if (!text) {
-              el.focus()
-              return
-            }
-            restoreSelection()
-            document.execCommand('insertText', false, text)
-          })()
-        },
+      onCopy: () => {
+        restoreSelection()
+        void writeClipboard(selectedText)
       },
-      { kind: 'divider' },
-      {
-        kind: 'action',
-        id: 'text-select-all',
-        label: 'Select all',
-        icon: 'select-all',
-        shortcut: 'Ctrl+A',
-        onSelect: () => {
-          el.focus()
-          document.execCommand('selectAll')
-        },
+      onPaste: () => {
+        void (async () => {
+          const text = await readClipboard()
+          if (text === null) {
+            el.focus()
+            return
+          }
+          // Empty clipboard text should not silently wipe the current selection.
+          if (text.length === 0) {
+            el.focus()
+            return
+          }
+          restoreSelection()
+          document.execCommand('insertText', false, text)
+        })()
       },
-    ],
+      onSelectAll: () => {
+        el.focus()
+        document.execCommand('selectAll')
+      },
+    }),
   }
 }
 
@@ -335,8 +326,11 @@ export function buildTextContextMenu(event: MouseEvent): TextContextMenuSpec | n
 
   if (isEditableInput(target)) return buildInputMenu(target)
 
-  if (target instanceof HTMLElement && target.isContentEditable) {
-    return buildContentEditableMenu(target)
+  const editableEl = target instanceof HTMLElement
+    ? target
+    : target.closest<HTMLElement>('[contenteditable]')
+  if (editableEl?.isContentEditable) {
+    return buildContentEditableMenu(editableEl)
   }
 
   const selection = window.getSelection()

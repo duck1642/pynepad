@@ -6,6 +6,16 @@ import { getFencedCodeInfo, isCursorInRange, wrappedCodeBlocksField } from './li
 import type { LivePreviewOptions } from './livePreview'
 
 const WRAPPED_CODE_LINE_DECO = Decoration.line({ class: 'cm-lp-codeblock-wrapped' })
+const PLAIN_PRE_RE = /^<pre(?:\s[^>]*)?>([\s\S]*?)<\/pre>\s*$/i
+
+function parsePlainPreHtmlBlock(raw: string): { body: string; bodyStartOffset: number; bodyEndOffset: number } | null {
+  const match = PLAIN_PRE_RE.exec(raw)
+  if (!match) return null
+  const body = match[1] ?? ''
+  if (body.includes('<')) return null
+  const bodyStartOffset = raw.indexOf('>') + 1
+  return { body, bodyStartOffset, bodyEndOffset: bodyStartOffset + body.length }
+}
 
 class DefaultWrappedCodeBlockWidget extends CodeBlockWidget {
   readonly wrapped = true
@@ -41,6 +51,48 @@ export function buildCodeBlocks(
       if (fmBlockTo > 0) {
         if (to <= fmBlockTo) return false
         if (from < fmBlockTo && name !== 'Document') return false
+      }
+      if (name === 'HTMLBlock') {
+        if (node.parent && node.parent.name !== 'Document') return false
+        const parsed = parsePlainPreHtmlBlock(state.sliceDoc(from, to))
+        if (!parsed) return false
+        if (isCursorInRange(state, from, to)) return false
+        const isWrapped = !(toggled?.has(from) ?? false)
+        const bodyStart = from + parsed.bodyStartOffset
+        const bodyEnd = from + parsed.bodyEndOffset
+        const firstLine = state.doc.lineAt(bodyStart)
+        const lastLine = state.doc.lineAt(Math.max(bodyStart, bodyEnd - 1))
+        const bodyLineCount = Math.max(1, lastLine.number - firstLine.number + 1)
+        const widget = isWrapped
+          ? new DefaultWrappedCodeBlockWidget(
+            '',
+            parsed.body,
+            from,
+            bodyStart,
+            bodyEnd,
+            firstLine.number,
+            bodyLineCount,
+            true,
+            options.onHighlightCode,
+          )
+          : new CodeBlockWidget(
+            '',
+            parsed.body,
+            from,
+            bodyStart,
+            bodyEnd,
+            firstLine.number,
+            bodyLineCount,
+            true,
+            options.onHighlightCode,
+          )
+        ranges.push(
+          Decoration.replace({
+            block: true,
+            widget,
+          }).range(from, to),
+        )
+        return false
       }
       if (name !== 'FencedCode') return
       if (node.parent && node.parent.name !== 'Document') return false

@@ -90,7 +90,7 @@
 .note-content.live-preview .cm-lp-syntax.cm-lp-highlight-syntax {
   color: var(--ink-muted);
 }
-.note-content.live-preview .cm-lp-heading span:not(.cm-lp-inline-code):not(.cm-lp-syntax) {
+.note-content.live-preview .cm-lp-heading span:not(.cm-lp-inline-code):not(.cm-lp-syntax):not(.cm-foldPlaceholder) {
   font-size: inherit;
   line-height: inherit;
 }

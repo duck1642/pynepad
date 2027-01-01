@@ -147,6 +147,31 @@
   border-radius: 0 0 8px 8px;
   padding-bottom: 8px;
 }
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header)) {
+  position: relative;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 0;
+}
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header)) .cm-lp-syntax {
+  font-family: inherit;
+}
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header))::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  pointer-events: none;
+}
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start.cm-lp-codeblock-end:not(:has(.cm-lp-code-header))::before {
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px;
+}
 .note-content.live-preview .cm-lp-codeblock-end-hidden {
   height: 10px;
   min-height: 10px;

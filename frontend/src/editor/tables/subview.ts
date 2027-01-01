@@ -40,6 +40,7 @@ export const tableSubviewTheme = EditorView.theme({
   '.cm-line': {
     padding: '0',
   },
+  // Table cell subview owns its caret and selection styling (marginLeft: '0' prevents left-edge clipping, #22).
   '.cm-cursor, .cm-dropCursor': {
     borderLeftColor: 'var(--caret-color, var(--ink))',
     borderLeftWidth: '1.2px',

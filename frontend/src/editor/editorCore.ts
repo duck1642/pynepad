@@ -412,6 +412,8 @@ export const pyneEditorTheme = EditorView.theme({
   '.cm-line': {
     padding: '1px 2px',
   },
+  // Main editor only: scope caret and selection layer rules to direct children
+  // so they do not leak into nested table cell subviews (see #17, #22).
   '& > .cm-scroller > .cm-cursorLayer .cm-cursor, & > .cm-scroller > .cm-dropCursor': {
     borderLeftColor: 'var(--caret-color, var(--ink))',
     borderLeftWidth: '1.2px',

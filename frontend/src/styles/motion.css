@@ -28,6 +28,7 @@
   }
 }
 
+/* Do not use 0.01ms here: implicit transition-property: all makes CodeMirror measure stale geometry (#19). */
 @media (prefers-reduced-motion: reduce) {
   *:not(.cm-cursorLayer),
   *::before,

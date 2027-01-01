@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -9,6 +10,8 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
+
+MAX_SPLIT_TREE_DEPTH = 16
 
 
 class _SessionPane(TypedDict):
@@ -21,13 +24,45 @@ class _SessionPanes(TypedDict):
     right: _SessionPane
 
 
-class WorkspaceSession(TypedDict):
-    """Open-file and pane state saved for a workspace."""
+class LegacyWorkspaceSession(TypedDict):
+    """Legacy v1 two-pane open-file and pane state saved for a workspace."""
 
     panes: _SessionPanes
     splitOpen: bool
     focusedPane: Literal["left", "right"]
     splitRatio: NotRequired[float]
+
+
+class SplitTreeLeaf(TypedDict):
+    """A single editor pane leaf in a recursive split tree."""
+
+    type: Literal["leaf"]
+    id: str
+    paths: list[str]
+    activePath: str | None
+
+
+class SplitTreeBranch(TypedDict):
+    """A horizontal or vertical split container in a recursive split tree."""
+
+    type: Literal["branch"]
+    id: str
+    direction: Literal["horizontal", "vertical"]
+    sizes: list[float]
+    nodes: list["SplitTreeNode"]
+
+
+SplitTreeNode = SplitTreeBranch | SplitTreeLeaf
+
+
+class SplitTreeWorkspaceSession(TypedDict):
+    """Open-file and recursive split-tree state saved for a workspace."""
+
+    root: SplitTreeNode
+    focusedPane: str
+
+
+WorkspaceSession = LegacyWorkspaceSession | SplitTreeWorkspaceSession
 
 
 class RecoveryDraft(TypedDict):
@@ -89,7 +124,11 @@ def previous_file(value: str) -> str:
 
 
 def _string_keyed_object(
-    value: object, *, name: str, required_keys: set[str]
+    value: object,
+    *,
+    name: str,
+    required_keys: set[str],
+    allowed_keys: set[str] | None = None,
 ) -> dict[str, object]:
     """Validate an object has required string-keyed fields and return its values."""
     if not isinstance(value, dict):
@@ -102,7 +141,115 @@ def _string_keyed_object(
         result[key] = item
     if not required_keys.issubset(result):
         raise ValueError(f"{name} is missing required fields")
+    if allowed_keys is not None:
+        unexpected = set(result) - allowed_keys
+        if unexpected:
+            raise ValueError(
+                f"{name} contains unexpected fields: {', '.join(sorted(unexpected))}"
+            )
     return result
+
+
+def _validate_node_id(value: object, *, name: str, seen_ids: set[str]) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name}.id must be a string")
+    if not value or not value.strip():
+        raise ValueError(f"{name}.id must be a non-empty string")
+    if value in seen_ids:
+        raise ValueError(f"{name}.id must be unique")
+    seen_ids.add(value)
+    return value
+
+
+def _validate_split_tree_node(
+    value: object,
+    *,
+    name: str,
+    depth: int,
+    seen_ids: set[str],
+    leaf_ids: set[str],
+    seen_paths: set[str],
+) -> SplitTreeNode:
+    if depth > MAX_SPLIT_TREE_DEPTH:
+        raise ValueError(
+            f"{name} exceeds maximum split-tree depth of {MAX_SPLIT_TREE_DEPTH}"
+        )
+    node = _string_keyed_object(value, name=name, required_keys={"type", "id"})
+    node_type = node["type"]
+    if node_type == "leaf":
+        leaf = _string_keyed_object(
+            node,
+            name=name,
+            required_keys={"type", "id", "paths", "activePath"},
+            allowed_keys={"type", "id", "paths", "activePath"},
+        )
+        node_id = _validate_node_id(leaf["id"], name=name, seen_ids=seen_ids)
+        pane = _validate_pane(
+            {"paths": leaf["paths"], "activePath": leaf["activePath"]},
+            name=name,
+        )
+        for path in pane["paths"]:
+            identity = _path_identity(path)
+            if identity in seen_paths:
+                raise ValueError("session.root leaves must not share paths")
+            seen_paths.add(identity)
+        leaf_ids.add(node_id)
+        return {
+            "type": "leaf",
+            "id": node_id,
+            "paths": pane["paths"],
+            "activePath": pane["activePath"],
+        }
+    if node_type == "branch":
+        branch = _string_keyed_object(
+            node,
+            name=name,
+            required_keys={"type", "id", "direction", "sizes", "nodes"},
+            allowed_keys={"type", "id", "direction", "sizes", "nodes"},
+        )
+        node_id = _validate_node_id(branch["id"], name=name, seen_ids=seen_ids)
+        direction = branch["direction"]
+        if direction not in ("horizontal", "vertical"):
+            raise ValueError(f"{name}.direction must be horizontal or vertical")
+        raw_nodes = branch["nodes"]
+        if not isinstance(raw_nodes, list):
+            raise TypeError(f"{name}.nodes must be a list")
+        if len(raw_nodes) < 2:
+            raise ValueError(f"{name}.nodes must contain at least 2 nodes")
+        raw_sizes = branch["sizes"]
+        if not isinstance(raw_sizes, list):
+            raise TypeError(f"{name}.sizes must be a list")
+        if len(raw_sizes) != len(raw_nodes):
+            raise ValueError(f"{name}.sizes must match the length of {name}.nodes")
+        sizes: list[float] = []
+        for idx, raw_size in enumerate(cast(list[object], raw_sizes)):
+            if isinstance(raw_size, bool) or not isinstance(raw_size, (int, float)):
+                raise TypeError(f"{name}.sizes[{idx}] must be a finite positive number")
+            size = float(raw_size)
+            if not math.isfinite(size) or size <= 0:
+                raise ValueError(
+                    f"{name}.sizes[{idx}] must be a finite positive number"
+                )
+            sizes.append(size)
+        nodes = [
+            _validate_split_tree_node(
+                child,
+                name=f"{name}.nodes[{idx}]",
+                depth=depth + 1,
+                seen_ids=seen_ids,
+                leaf_ids=leaf_ids,
+                seen_paths=seen_paths,
+            )
+            for idx, child in enumerate(cast(list[object], raw_nodes))
+        ]
+        return {
+            "type": "branch",
+            "id": node_id,
+            "direction": direction,
+            "sizes": sizes,
+            "nodes": nodes,
+        }
+    raise ValueError(f"{name}.type must be branch or leaf")
 
 
 def _validate_pane(value: object, *, name: str) -> _SessionPane:
@@ -127,8 +274,37 @@ def _validate_pane(value: object, *, name: str) -> _SessionPane:
 
 
 def _validate_session(value: object) -> WorkspaceSession:
+    raw_session = _string_keyed_object(value, name="session", required_keys=set())
+    if "root" in raw_session:
+        session = _string_keyed_object(
+            raw_session,
+            name="session",
+            required_keys={"root", "focusedPane"},
+            allowed_keys={"root", "focusedPane"},
+        )
+        seen_ids: set[str] = set()
+        leaf_ids: set[str] = set()
+        seen_paths: set[str] = set()
+        root = _validate_split_tree_node(
+            session["root"],
+            name="session.root",
+            depth=0,
+            seen_ids=seen_ids,
+            leaf_ids=leaf_ids,
+            seen_paths=seen_paths,
+        )
+        focused_pane = session["focusedPane"]
+        if not isinstance(focused_pane, str):
+            raise TypeError("session.focusedPane must be a string")
+        if focused_pane not in leaf_ids:
+            raise ValueError("session.focusedPane must reference a leaf id")
+        return {
+            "root": root,
+            "focusedPane": focused_pane,
+        }
+
     session = _string_keyed_object(
-        value,
+        raw_session,
         name="session",
         required_keys={"panes", "splitOpen", "focusedPane"},
     )
@@ -149,7 +325,7 @@ def _validate_session(value: object) -> WorkspaceSession:
     focused_pane = session["focusedPane"]
     if focused_pane not in ("left", "right"):
         raise ValueError("session.focusedPane must be left or right")
-    validated: WorkspaceSession = {
+    validated: LegacyWorkspaceSession = {
         "panes": panes,
         "splitOpen": split_open,
         "focusedPane": focused_pane,
@@ -258,7 +434,12 @@ def load_session(data_dir: Path, workspace_root: Path) -> WorkspaceSession | Non
         )
         if stored["workspaceIdentity"] != identity:
             return None
-        return _validate_session(stored)
+        session_payload = {
+            key: item
+            for key, item in stored.items()
+            if key != "workspaceIdentity"
+        }
+        return _validate_session(session_payload)
     except (TypeError, ValueError):
         return None
 

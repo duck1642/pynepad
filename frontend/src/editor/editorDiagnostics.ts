@@ -99,6 +99,7 @@ export interface DiagnosticRecord {
   zoom?: number
   viewport_w?: number
   viewport_h?: number
+  prefers_reduced_motion?: boolean
   webview_ua?: string
   fonts?: string[]
   app_version?: string
@@ -813,6 +814,7 @@ export function attachEditorDiagnostics(
     zoom: round3(window.visualViewport?.scale ?? 1),
     viewport_w: window.innerWidth,
     viewport_h: window.innerHeight,
+    prefers_reduced_motion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
     mode: context.getMode(),
     surface: context.getSurface(),
     fonts: collectLoadedFonts(),

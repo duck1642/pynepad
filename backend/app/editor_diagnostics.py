@@ -80,6 +80,7 @@ _ALLOWED_RECORD_KEYS = frozenset(
         "zoom",
         "viewport_w",
         "viewport_h",
+        "prefers_reduced_motion",
         "webview_ua",
         "fonts",
         "app_version",

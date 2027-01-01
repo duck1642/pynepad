@@ -140,7 +140,11 @@ async function runMode(reducedMotion) {
     await page.waitForTimeout(500);
     const afterEnter500 = await measureCaretVsRange(page);
     for (const [label, m] of [['3f', afterEnter], ['500ms', afterEnter500]]) {
-      if (m.error) continue; // empty line after Enter has no text node
+      if (m.error === 'no text node in activeLine') continue; // empty line after Enter has no text node
+      if (m.error) {
+        failures.push(`${reducedMotion} enter-after-h1 @${label}: ${m.error}`);
+        continue;
+      }
       if (Math.abs(m.dx) > 2 || Math.abs(m.dtop) > 2) {
         failures.push(`${reducedMotion} enter-after-h1 @${label}: dx=${m.dx} dtop=${m.dtop}`);
       }

@@ -44,9 +44,11 @@
   font-size: var(--font-size-mono, 14px);
   line-height: 1.62;
   background: transparent;
-  border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  padding: 2px 14px;
+  /* Keep padding-inline equal to base .cm-line (2px) so CodeMirror's
+     drawSelection computes leftSide/rightSide accurately across the document. */
+  border-inline: 12px solid transparent;
+  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border);
+  padding: 2px 2px;
   white-space: pre;
 }
 .note-content.live-preview .cm-lp-codeblock.cm-lp-codeblock-wrapped {
@@ -125,9 +127,10 @@
 .note-read pre code .tok-invalid,
 .note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-invalid { color: var(--error); }
 .note-content.live-preview .cm-lp-codeblock-start {
-  border-top: 1px solid var(--border);
+  border-top: 0;
   border-radius: 8px 8px 0 0;
   padding-top: 6px;
+  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 1px 0 var(--border);
 }
 .note-content.live-preview .cm-lp-codeblock-start:has(.cm-lp-code-header) {
   display: flex;
@@ -142,9 +145,10 @@
   padding-top: 6px;
 }
 .note-content.live-preview .cm-lp-codeblock-end {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   border-radius: 0 0 8px 8px;
   padding-bottom: 8px;
+  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border);
 }
 .note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header)) {
   position: relative;

@@ -427,7 +427,7 @@ export const pyneEditorTheme = EditorView.theme({
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',
-    borderRadius: '3px',
+    borderRadius: '0',
   },
   '.cm-gutters': {
     backgroundColor: 'var(--bg-paper)',

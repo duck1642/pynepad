@@ -436,6 +436,11 @@
   padding: 0;
   min-height: 0;
 }
+.note-content.live-preview .cm-lp-note-embed-cm > .cm-editor > .cm-scroller > .cm-gutters {
+  background: transparent;
+  border-right: 0;
+  margin-right: 4px;
+}
 .note-content.live-preview .cm-lp-note-embed-body > :first-child { margin-top: 0; }
 .note-content.live-preview .cm-lp-note-embed-body > :last-child { margin-bottom: 0; }
 .note-content.live-preview .cm-lp-note-embed-body img { max-width: 100%; height: auto; border-radius: 4px; }

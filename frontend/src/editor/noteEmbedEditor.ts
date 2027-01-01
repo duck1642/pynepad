@@ -1,10 +1,11 @@
+import { foldGutter } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { EditorState, Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { HighlightColor } from './highlightSyntax'
 import type { TextEmbedViewData } from './textEmbedView'
-import { pyneEditorTheme } from './editorCore'
+import { createFoldMarker, pyneEditorTheme } from './editorCore'
 import { createLivePreviewExtensions, extractFrontmatterPrefix } from './livePreview'
 import { readModeFacet } from './readModeState'
 
@@ -42,6 +43,7 @@ export function mountNoteEmbedEditor(container: HTMLElement, options: MountNoteE
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       EditorView.lineWrapping,
+      foldGutter({ markerDOM: createFoldMarker }),
       createLivePreviewExtensions({
         resolveImageSrc: (src) => options.resolveImageSrc(src, options.notePath),
         getMediaUrl: options.getMediaUrl,

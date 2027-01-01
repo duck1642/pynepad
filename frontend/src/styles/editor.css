@@ -528,7 +528,8 @@
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
-.note-conflict > :first-child { margin-left: auto; }
+.note-conflict > span { margin-right: auto; }
+.note-conflict > button:first-of-type { margin-left: auto; }
 
 @media (max-width: 900px) {
   .document-tab { max-width: min(100%, 205px); }

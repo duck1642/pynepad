@@ -456,13 +456,11 @@
       effects.unshift(livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []))
     }
     currentView.dispatch({ effects })
-    // Flush CodeMirror's pending layout before the browser paints the new mode.
-    currentView.requestMeasure()
     const scroll = currentView.scrollDOM
     // scrollIntoView aligns the text cursor, which can be inset from the line box.
     if (anchor) {
-      // Measuring a virtualized heading above a table can change its height. Let
-      // CodeMirror finish its own scroll compensation before applying our offset.
+      // Force layout once after dispatch so block heights reflect the new mode,
+      // then apply a single scroll compensation instead of double-measuring.
       const alignAnchor = () => {
         currentView.lineBlockAtHeight(0)
         const row = renderedRow(currentView, pos)
@@ -474,8 +472,19 @@
         if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
       }
       alignAnchor()
-      currentView.requestMeasure()
-      alignAnchor()
+      currentView.requestMeasure({
+        read() {
+          const row = renderedRow(currentView, pos)
+          const block = currentView.lineBlockAt(pos)
+          const top = row?.getBoundingClientRect().top ?? currentView.documentTop + block.top
+          const height = row?.getBoundingClientRect().height ?? block.height
+          const targetTop = anchor.center ? Math.max(0, (scroll.clientHeight - height) / 2) : anchor.top
+          return top - scroll.getBoundingClientRect().top - targetTop
+        },
+        write(delta) {
+          if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
+        },
+      })
     } else {
       currentView.lineBlockAtHeight(0)
       scroll.scrollTop = 0
@@ -1119,7 +1128,7 @@
           <p>Choose a Markdown file from the workspace tree.</p>
         </div>
       {/if}
-      <div class="note-content" class:live-preview={mode === 'live'} hidden={!session.path || mode === 'read'} bind:this={host}></div>
+      <div class="note-content" class:live-preview={mode === 'live'} class:mode-kept-hidden={mode === 'read'} aria-hidden={!session.path || mode === 'read'} hidden={!session.path} bind:this={host}></div>
       {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} use:linkHandler={rendered}>{@html rendered}</article>{/if}
     </div>
   </div>

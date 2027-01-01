@@ -283,6 +283,7 @@
   background: var(--bg-app);
 }
 .note-sheet {
+  position: relative;
   --note-measure: var(--page-width, 96ch);
   --inset: calc(var(--frame) + var(--sheet-border));
   width: 100%;
@@ -305,7 +306,7 @@
 :root[data-surface='seamless'] .note-sheet { border-radius: 0; box-shadow: none; }
 
 .note-content { min-width: 0; min-height: 0; max-width: 100%; cursor: text; }
-.note-sheet > .note-content:not([hidden]) { flex: 1; }
+.note-sheet > .note-content:not([hidden]):not(.mode-kept-hidden) { flex: 1; }
 .note-content[hidden] { display: none; }
 ::highlight(pynepad-read-search) { background-color: var(--read-search-bg); color: inherit; }
 ::highlight(pynepad-read-search-active) { background-color: var(--read-search-active-bg); color: inherit; }
@@ -440,13 +441,13 @@
 .note-content .cm-content { cursor: text; }
 .note-content .cm-scroller { overflow-x: auto; overflow-y: hidden; }
 /* Source mode is always full-pane seamless so scrollbars sit on viewport edges and line numbers/no-wrap never fight a card border. Framed surface applies to Read mode. */
-.note-scroll:has(.note-content:not([hidden]):not(.note-read)) {
+.note-scroll:has(.note-content:not([hidden]):not(.mode-kept-hidden):not(.note-read)) {
   overflow: hidden;
   padding: 0;
   background: var(--bg-paper);
   cursor: text;
 }
-.note-sheet:has(.note-content:not([hidden]):not(.note-read)) {
+.note-sheet:has(.note-content:not([hidden]):not(.mode-kept-hidden):not(.note-read)) {
   max-width: none;
   height: 100%;
   padding: 0;
@@ -457,6 +458,13 @@
   overflow: hidden;
 }
 .note-content:not(.note-read) > .cm-editor { height: 100%; }
+.note-content.mode-kept-hidden {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
 .note-content:not(.note-read) > .cm-editor > .cm-scroller { overflow: auto; padding: 0; }
 .note-content:not(.note-read) .cm-panels:not(:has(.pyne-find-panel)) { margin: 8px 12px 0; }
 .note-content:not(.note-read) > .cm-editor > .cm-scroller:has(> .cm-content.cm-lineWrapping) {

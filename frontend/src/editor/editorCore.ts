@@ -364,10 +364,10 @@ export function createFoldMarker(open: boolean): HTMLElement {
 }
 
 export const pyneHighlightStyle = HighlightStyle.define([
-  { tag: tags.heading1, color: 'var(--ink)', fontWeight: '700', fontSize: 'var(--live-h1-size, 1.58em)', lineHeight: '1.375' },
-  { tag: tags.heading2, color: 'var(--ink)', fontWeight: '700', fontSize: 'var(--live-h2-size, 1.3em)', lineHeight: '1.4' },
-  { tag: tags.heading3, color: 'var(--ink)', fontWeight: '650', fontSize: 'var(--live-h3-size, 1.14em)', lineHeight: '1.45' },
-  { tag: [tags.heading4, tags.heading5, tags.heading6, tags.heading], color: 'var(--ink-muted)', fontWeight: '650', fontSize: '1.04em' },
+  { tag: tags.heading1, color: 'var(--ink)', fontWeight: '700' },
+  { tag: tags.heading2, color: 'var(--ink)', fontWeight: '700' },
+  { tag: tags.heading3, color: 'var(--ink)', fontWeight: '650' },
+  { tag: [tags.heading4, tags.heading5, tags.heading6, tags.heading], color: 'var(--ink-muted)', fontWeight: '650' },
   { tag: tags.strong, color: 'var(--ink)', fontWeight: '700' },
   { tag: tags.emphasis, color: 'var(--ink)', fontStyle: 'italic' },
   { tag: tags.strikethrough, color: 'var(--ink-muted)', textDecoration: 'line-through' },

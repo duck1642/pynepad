@@ -467,7 +467,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       // Start sampling before the click so a one-frame jump cannot escape the check.
       await panel.evaluate((root, row) => {
         const origin = root.querySelector('.note-scroll').getBoundingClientRect().top;
-        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, h1, tbody tr)')];
+        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
         const first = blocks().find(el => row ? el.textContent.includes(row) :
           el.textContent.startsWith('Paragraph') && el.getBoundingClientRect().top >= origin);
         const label = row || first.textContent;

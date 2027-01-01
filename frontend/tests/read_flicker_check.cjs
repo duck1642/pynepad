@@ -97,7 +97,7 @@ async function runForSurface(surface) {
         const scroller = isRead ? root.querySelector('.note-scroll') : root.querySelector('.cm-scroller');
         if (!scroller) return;
         const sr = scroller.getBoundingClientRect();
-        const blocks = [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, h1, tbody tr)')];
+        const blocks = [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
         const el = blocks.find((b) => (b.textContent || '').includes(args.needle));
         if (el) {
           scroller.scrollTop += (el.getBoundingClientRect().top - sr.top) - args.topOffset;
@@ -135,7 +135,7 @@ async function runForSurface(surface) {
         const findTop = (scroller) => {
           if (!scroller) return null;
           const sr = scroller.getBoundingClientRect();
-          const blocks = [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, p, h1, tbody tr)')];
+          const blocks = [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
           const el = blocks.find((b) => (b.textContent || '').includes(args.needle));
           if (!el) return null;
           return el.getBoundingClientRect().top - sr.top;

@@ -405,10 +405,11 @@ export const pyneEditorTheme = EditorView.theme({
     fontWeight: 'inherit',
     lineHeight: 'inherit',
   },
-  '.cm-content': {
+  // Keep nested editors isolated without outranking Markdown line styles.
+  '& > :where(.cm-scroller) > .cm-content': {
     padding: '2px 0 96px',
   },
-  '& > .cm-scroller > .cm-content > .cm-line': {
+  '& > :where(.cm-scroller) > :where(.cm-content) > .cm-line': {
     padding: '1px 2px',
   },
   // Main editor only: scope caret and selection layer rules to direct children
@@ -426,7 +427,7 @@ export const pyneEditorTheme = EditorView.theme({
   '& > .cm-scroller > .cm-content::selection, & > .cm-scroller > .cm-content ::selection': {
     backgroundColor: 'var(--bg-selection) !important',
   },
-  '& > .cm-scroller > .cm-content > .cm-activeLine': {
+  '& > :where(.cm-scroller) > :where(.cm-content) > .cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',
     borderRadius: '0',
   },

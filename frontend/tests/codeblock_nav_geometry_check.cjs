@@ -112,6 +112,29 @@ withNoteCheckPage(async ({ page, notePanel }) => {
     assert.equal(after.beforeBorderTop, '1px', `${label}: opening fence visual ::before border should be 1px`);
   }
 
+  // The base line theme must not override Markdown-specific insets.
+  const examples = [
+    ['ts', 'export function label() {}'],
+    ['python', 'def summarize():\n    pass'],
+  ];
+  for (const [lang, body] of examples) {
+    const text = ['```' + lang, body, '```', '', '> quote'].join('\n');
+    await setDocAndCursor(page, text, text.indexOf(body));
+    const rows = await panel.locator('.cm-line.cm-lp-codeblock').evaluateAll(lines =>
+      lines.map(line => {
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        return { x: range.getClientRects()[0].left, padding: getComputedStyle(line).paddingLeft };
+      }),
+    );
+    assert.equal(rows.length, body.split('\n').length + 2);
+    for (const row of rows) {
+      assert.equal(row.padding, '14px', lang + ' code inset');
+      assert.ok(Math.abs(row.x - rows[0].x) <= 1, lang + ' fence and body alignment');
+    }
+    assert.equal(await panel.locator('.cm-lp-blockquote').first().evaluate(el => getComputedStyle(el).paddingLeft), '13px');
+  }
+
   // =========================================================================
   // Passive card design remains intact
   // =========================================================================

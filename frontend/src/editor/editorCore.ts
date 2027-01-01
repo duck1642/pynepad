@@ -43,6 +43,7 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { icons } from '../components/icons'
+import { mergedSelection } from './mergedSelection'
 
 const inNoteReplaceFacet = Facet.define<boolean, boolean>({
   combine: (values) => values.length ? values[values.length - 1] : true,
@@ -415,21 +416,32 @@ export const pyneEditorTheme = EditorView.theme({
     backgroundColor: 'var(--bg-selection)',
   },
   '.cm-selectionBackground': {
-    borderRadius: 'var(--radius-sm)',
+    borderRadius: '0',
   },
-  // CodeMirror measures glyphs. Center a single selection on the padded line box.
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground:only-child, .cm-selectionBackground:only-child': {
+  '&.cm-has-merged-selection > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-has-merged-selection .cm-selectionBackground': {
     backgroundColor: 'transparent',
   },
-  '.cm-selectionBackground:only-child::before': {
-    content: '""',
+  '.cm-merged-selection-layer': {
     position: 'absolute',
-    insetInline: '0',
-    top: '50%',
-    transform: 'translateY(-50%)',
-    height: 'max(100%, calc(1lh + 2px))',
-    borderRadius: 'inherit',
-    backgroundColor: 'var(--bg-selection)',
+    inset: '0',
+    overflow: 'visible',
+    pointerEvents: 'none',
+    transformOrigin: 'top left',
+  },
+  '.cm-merged-selection-svg': {
+    position: 'absolute',
+    top: '0',
+    left: '0',
+    width: '1px',
+    height: '1px',
+    overflow: 'visible',
+    pointerEvents: 'none',
+  },
+  '.cm-merged-selection-path': {
+    fill: 'var(--bg-selection)',
+  },
+  '&:not(.cm-has-merged-selection) .cm-selectionBackground:only-child': {
+    borderRadius: 'var(--radius-sm)',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',
@@ -826,6 +838,7 @@ export function createBaseEditorExtensions(
   return [
     history(),
     drawSelection(),
+    mergedSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
     EditorView.clickAddsSelectionRange.of(

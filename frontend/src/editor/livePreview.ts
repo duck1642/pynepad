@@ -682,8 +682,20 @@ function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): 
 
         if (name === 'InlineCode') {
           const active = isCursorInRange(state, from, to)
+          const marks = node.getChildren('CodeMark')
+          if (marks.length >= 2) {
+            const openMark = marks[0]
+            const closeMark = marks[marks.length - 1]
+            if (openMark.to < closeMark.from) {
+              // Keep backticks outside the pill so partial selections never leave a dark trailing cap inside its border.
+              addHideOrSyntax(openMark.from, openMark.to, active)
+              ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(openMark.to, closeMark.from))
+              addHideOrSyntax(closeMark.from, closeMark.to, active)
+              return
+            }
+          }
           ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(from, to))
-          for (const mark of node.getChildren('CodeMark')) {
+          for (const mark of marks) {
             addHideOrSyntax(mark.from, mark.to, active)
           }
           return

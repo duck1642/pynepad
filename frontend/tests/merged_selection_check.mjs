@@ -148,6 +148,18 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
     await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-inline-editor.png') })
   }
 
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'warm-paper' })
+  const light = await panel.locator('.cm-merged-selection-shape').evaluate(el => ({
+    color: getComputedStyle(el).backgroundColor,
+    clip: getComputedStyle(el).clipPath,
+  }))
+  assert.notEqual(light.color, 'rgba(0, 0, 0, 0)', 'selection remains visible in the light theme')
+  assert.match(light.clip, /^path\(/, 'light theme retains selection geometry')
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, 'merged-selection-light-full.png'), fullPage: true })
+    await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-light-editor.png') })
+  }
+
   const cleared = await panel.evaluate(async root => {
     const content = root.querySelector('.cm-content')
     let tile = content?.cmTile ?? null

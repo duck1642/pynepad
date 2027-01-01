@@ -463,7 +463,7 @@ const listHangingIndentPlugin = ViewPlugin.fromClass(class {
   }
 })
 
-const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({
+export const markdownLineStyles = StateField.define<ReturnType<typeof buildMarkdownLineStyles>>({
   create: buildMarkdownLineStyles,
   update(value, tr) {
     const lineChanged = tr.selection !== undefined

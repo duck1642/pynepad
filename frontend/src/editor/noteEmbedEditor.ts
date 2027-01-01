@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view'
 import type { HighlightColor } from './highlightSyntax'
 import type { TextEmbedViewData } from './textEmbedView'
 import { createFoldMarker, pyneEditorTheme } from './editorCore'
+import { markdownLineStyles } from './markdownEditor'
 import { createLivePreviewExtensions, extractFrontmatterPrefix } from './livePreview'
 import { readModeFacet } from './readModeState'
 
@@ -44,6 +45,7 @@ export function mountNoteEmbedEditor(container: HTMLElement, options: MountNoteE
       EditorView.editable.of(false),
       EditorView.lineWrapping,
       foldGutter({ markerDOM: createFoldMarker }),
+      markdownLineStyles,
       createLivePreviewExtensions({
         resolveImageSrc: (src) => options.resolveImageSrc(src, options.notePath),
         getMediaUrl: options.getMediaUrl,

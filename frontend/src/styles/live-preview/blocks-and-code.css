@@ -338,6 +338,19 @@
   font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-note-embed-shell { display: inline-block; width: 100%; max-width: 100%; vertical-align: top; padding: 10px 0; }
+.note-content.live-preview :is(.cm-lp-text-embed-shell, .cm-lp-note-embed-shell).cm-lp-embed-selected :is(.cm-lp-text-embed, .cm-lp-note-embed),
+.note-content.live-preview .cm-lp-image-block.cm-lp-embed-selected img,
+.note-content.live-preview .cm-lp-media-block.cm-lp-embed-selected .cm-lp-video {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.note-content.live-preview :is(.cm-lp-text-embed-shell, .cm-lp-note-embed-shell).cm-lp-embed-selected :is(.cm-lp-text-embed-header, .cm-lp-note-embed-header) {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-block));
+}
+.note-content.live-preview .cm-lp-note-embed-shell.cm-lp-embed-selected .cm-lp-note-embed-body,
+.note-content.live-preview .cm-lp-text-embed-shell.cm-lp-embed-selected .cm-lp-text-embed-code {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-paper));
+}
 .note-content.live-preview .cm-lp-note-embed {
   display: block;
   max-width: 100%;

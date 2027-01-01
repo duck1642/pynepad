@@ -1,5 +1,5 @@
 import { foldedRanges } from '@codemirror/language'
-import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
+import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view'
 import type { Range, Transaction } from '@codemirror/state'
 import { isPdfAttachmentPath } from '../app/attachments'
 import { localMediaKind } from '../app/media'
@@ -140,5 +140,37 @@ export function changeAffectsImages(tr: Transaction, existing: DecorationSet): b
   })
   return affected
 }
+
+const EMBED_SHELL_SELECTOR = '.cm-lp-text-embed-shell, .cm-lp-note-embed-shell, .cm-lp-image-block, .cm-lp-media-block'
+
+function syncEmbedSelectionClasses(view: EditorView): void {
+  const shells = view.contentDOM.querySelectorAll<HTMLElement>(EMBED_SHELL_SELECTOR)
+  if (shells.length === 0) return
+  const ranges = view.state.selection.ranges.filter((range) => !range.empty)
+  for (const shell of shells) {
+    let selected = false
+    if (ranges.length > 0) {
+      try {
+        const pos = view.posAtDOM(shell)
+        selected = ranges.some((range) => range.from < pos && range.to > pos)
+      } catch {
+        selected = false
+      }
+    }
+    shell.classList.toggle('cm-lp-embed-selected', selected)
+  }
+}
+
+export const embedSelectionPlugin = ViewPlugin.fromClass(class {
+  constructor(view: EditorView) {
+    syncEmbedSelectionClasses(view)
+  }
+
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
+      syncEmbedSelectionClasses(update.view)
+    }
+  }
+})
 
 

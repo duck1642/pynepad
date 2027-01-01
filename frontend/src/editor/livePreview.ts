@@ -1,5 +1,5 @@
 import { ambiguousSetextLinesField } from './livePreviewBlocks'
-import { buildImageBlocks, changeAffectsImages } from './livePreviewImages'
+import { buildImageBlocks, changeAffectsImages, embedSelectionPlugin } from './livePreviewImages'
 import { livePreviewBackdropLayer } from './livePreviewBackdrop'
 import { buildCodeBlocks } from './livePreviewCode'
 import { createLinkHandlers } from './livePreviewLinks'
@@ -354,6 +354,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     ambiguousSetextLinesField,
     inlinePlugin,
     imageBlocksField,
+    embedSelectionPlugin,
     tableBlocksField,
     tableSelectionPlugin(),
     codeBlocksField,

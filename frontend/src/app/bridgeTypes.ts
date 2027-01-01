@@ -154,6 +154,7 @@ export type TreeApi = {
   ping: () => Promise<string>
   get_settings: () => Promise<{
     workspaces: string[]
+    last_workspace?: string | null
     blocked_extensions: string[]
     debug?: boolean
     zoom?: number
@@ -169,6 +170,8 @@ export type TreeApi = {
   set_debug: (enabled: boolean) => Promise<void>
   get_startup_mode: () => Promise<StartupMode>
   set_startup_mode: (mode: StartupMode) => Promise<StartupMode>
+  get_last_workspace?: () => Promise<string | null>
+  set_last_workspace?: (workspaceRoot: string | null) => Promise<string | null>
   get_window_state?: () => Promise<Record<string, unknown> | null>
   set_window_state?: (state: Record<string, unknown> | null) => Promise<Record<string, unknown> | null>
   set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>

@@ -713,7 +713,12 @@
         try {
           const mode = await api.get_startup_mode()
           if (mode === 'last' && !selectedWorkspace && !loadingWorkspace && workspaces.length > 0) {
-            void selectWorkspace(workspaces[workspaces.length - 1])
+            const last = await api.get_last_workspace?.() ?? null
+            if (last && !selectedWorkspace && !loadingWorkspace && workspaces.length > 0) {
+              const lastKey = notePathKey(last)
+              const matched = workspaces.find((entry) => notePathKey(entry) === lastKey)
+              if (matched) void selectWorkspace(matched)
+            }
           }
         } catch (error) {
           console.error(error)
@@ -772,46 +777,58 @@
     pendingRemoveWorkspace = null
     const api = window.pywebview?.api
     if (!path || !api || workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
-    const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
-    if (isActive) {
-      const previousId = workspaceId
-      const previousSession = previousId ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
-      sessionPersistencePaused = true
-      const closed = await closeAllTabsInMutation()
-      if (!closed) {
-        sessionPersistencePaused = false
+    await serializeTabAction(async () => {
+      if (workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
+      const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
+      if (isActive) {
+        const previousId = workspaceId
+        const previousSession = previousId ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
+        sessionPersistencePaused = true
+        workspaceListBusy = true
+        try {
+          const closed = await closeAllTabsInMutation()
+          if (!closed) return
+          if (previousId && previousSession) await writeSessionSnapshot(previousId, previousSession)
+          workspaces = await api.remove_workspace(path)
+          unopenableFile = null
+          settingsMessage = ''
+          selectedWorkspace = null
+          workspaceId = null
+          workspaceMediaUrl = ''
+          workspaceFileReadUrl = ''
+          sessionReadyWorkspaceId = null
+          indexRevision = 0
+          links.resetAll()
+          navHistory = []
+          navIndex = -1
+          latestRevision = -1
+          directories = {}
+          expandedFolders = []
+          inlineCreate = null
+          wsSettings.reset()
+          templates.reset()
+          sortMode = 'alphabetic'
+          splitRatio = 0.5
+          if (workspacePicker) workspacePicker.open = false
+          setWorkspaceMessage('Workspace removed from the list.', 'info')
+        } catch (error) {
+          setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
+        } finally {
+          sessionPersistencePaused = false
+          workspaceListBusy = false
+        }
         return
       }
-      if (previousId && previousSession) await writeSessionSnapshot(previousId, previousSession)
-    }
-    workspaceListBusy = true
-    try {
-      workspaces = await api.remove_workspace(path)
-      if (isActive) {
-        selectedWorkspace = null
-        workspaceId = null
-        sessionReadyWorkspaceId = null
-        indexRevision = 0
-        links.resetAll()
-        navHistory = []
-        navIndex = -1
-        latestRevision = -1
-        directories = {}
-        expandedFolders = []
-        inlineCreate = null
-        wsSettings.reset()
-        templates.reset()
-        sortMode = 'alphabetic'
-        splitRatio = 0.5
-        if (workspacePicker) workspacePicker.open = false
+      workspaceListBusy = true
+      try {
+        workspaces = await api.remove_workspace(path)
+        setWorkspaceMessage('Workspace removed from the list.', 'info')
+      } catch (error) {
+        setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
+      } finally {
+        workspaceListBusy = false
       }
-      setWorkspaceMessage('Workspace removed from the list.', 'info')
-    } catch (error) {
-      setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
-    } finally {
-      if (isActive) sessionPersistencePaused = false
-      workspaceListBusy = false
-    }
+    })
   }
 
   function serializeTabAction<T>(action: () => Promise<T>): Promise<T> {

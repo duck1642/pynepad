@@ -467,7 +467,7 @@
     return createMarkdownNoteEmbedView(data, embedMode, {
       getMediaUrl: () => effectiveMediaUrl,
       renderHtml: renderMarkdown,
-      onOpenFile,
+      onOpenFile: (path: string) => onOpenFile(path, undefined, { newTab: true }),
       onOpenLink: openNoteOrExternalLink,
       onCodeAction: handleEmbedCodeAction,
     })
@@ -477,7 +477,7 @@
     loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
     loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
     createNoteEmbedView: makeMarkdownNoteEmbedView,
-    onOpenFile: (path: string) => onOpenFile(path),
+    onOpenFile: (path: string) => onOpenFile(path, undefined, { newTab: true }),
   }
 
   let missingLinkTarget = $state<MissingLinkTarget | null>(null)
@@ -661,7 +661,7 @@
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
       loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
-      onOpenTextFile: (path) => onOpenFile(path),
+      onOpenTextFile: (path) => onOpenFile(path, undefined, { newTab: true }),
       loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
       renderMarkdownNoteEmbed: (data) => makeMarkdownNoteEmbedView(data, 'live'),
       onMarkdownNoteEmbedMounted: (node) => {

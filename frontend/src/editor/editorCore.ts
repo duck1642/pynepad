@@ -419,11 +419,12 @@ export const pyneEditorTheme = EditorView.theme({
     marginLeft: '-0.6px',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-    backgroundColor: 'var(--bg-selection)',
-    borderRadius: '0',
-  },
-  '& > .cm-scroller > .cm-content ::selection': {
     backgroundColor: 'transparent',
+  },
+  // Override drawSelection's internal `transparent !important` so the main editor
+  // uses Obsidian-style text-hugging native ::selection (table subviews stay isolated).
+  '& > .cm-scroller > .cm-content::selection, & > .cm-scroller > .cm-content ::selection': {
+    backgroundColor: 'var(--bg-selection) !important',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',

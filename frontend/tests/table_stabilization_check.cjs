@@ -466,15 +466,18 @@ async function savePanel(page, panel, notePath) {
       await nextFrame();
       const filledCount = root.querySelectorAll('.note-content > .cm-editor > .cm-scroller > .cm-cursorLayer .cm-cursor').length;
 
-      // Main editor selection layer uses native rectangular drawSelection
+      // Main editor uses Obsidian-style native ::selection (selectionLayer stays transparent)
       const mainSelBgEl = root.querySelector('.note-content > .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground');
       const mainSelBg = mainSelBgEl ? getComputedStyle(mainSelBgEl).backgroundColor : null;
+      const lineEl = root.querySelector('.note-content > .cm-editor > .cm-scroller > .cm-content .cm-line');
+      const mainNativeSelBg = lineEl ? getComputedStyle(lineEl, '::selection').backgroundColor : null;
 
-      return { emptyCount, filledCount, mainSelBg };
+      return { emptyCount, filledCount, mainSelBg, mainNativeSelBg };
     });
     assert.equal(caretCounts.emptyCount, 1, 'Empty selection draws 1 caret');
     assert.equal(caretCounts.filledCount, 0, 'Non-empty selection draws 0 carets (drawRangeCursor: false)');
-    assert.notEqual(caretCounts.mainSelBg, 'rgba(0, 0, 0, 0)', 'Main editor selectionBackground renders native theme selection');
+    assert.equal(caretCounts.mainSelBg, 'rgba(0, 0, 0, 0)', 'Main editor selectionBackground stays transparent');
+    assert.notEqual(caretCounts.mainNativeSelBg, 'rgba(0, 0, 0, 0)', 'Main editor native ::selection renders theme selection');
 
     // Multi-cursor: 1 empty + 1 filled range
     const multiCount = await selPanel.evaluate(async (root) => {

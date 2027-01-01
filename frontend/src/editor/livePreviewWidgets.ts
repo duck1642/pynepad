@@ -694,7 +694,7 @@ export class TextEmbedWidget extends WidgetType {
 
   override get estimatedHeight(): number { return 190 }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-lp-text-embed-shell'
     const loading = document.createElement('div')
@@ -705,6 +705,7 @@ export class TextEmbedWidget extends WidgetType {
     void this.load().then((result) => {
       if (!wrapper.isConnected) return
       wrapper.replaceChildren(createTextEmbedView(result, 'live', this.onOpen))
+      view.requestMeasure()
     }).catch(() => {
       if (!wrapper.isConnected) return
       wrapper.replaceChildren(createTextEmbedView({
@@ -712,6 +713,7 @@ export class TextEmbedWidget extends WidgetType {
         label: this.label,
         message: 'Could not load this text preview.',
       }, 'live', this.onOpen))
+      view.requestMeasure()
     })
     return wrapper
   }
@@ -745,7 +747,7 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
 
   override get estimatedHeight(): number { return 260 }
 
-  toDOM(): HTMLElement {
+  toDOM(editorView: EditorView): HTMLElement {
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-lp-note-embed-shell'
     const loading = document.createElement('div')
@@ -758,6 +760,7 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
       const view = this.render(result)
       wrapper.replaceChildren(view)
       this.cleanup = this.onMounted(view) ?? null
+      editorView.requestMeasure()
     }).catch(() => {
       if (!wrapper.isConnected) return
       const view = this.render({
@@ -767,6 +770,7 @@ export class MarkdownNoteEmbedWidget extends WidgetType {
       })
       wrapper.replaceChildren(view)
       this.cleanup = this.onMounted(view) ?? null
+      editorView.requestMeasure()
     })
     return wrapper
   }

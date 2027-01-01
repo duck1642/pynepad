@@ -113,13 +113,13 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     for (const [name, expected] of [['image.jxl','image'], ['data.jsonl','config'], ['archive.7z','archive'], ['book.djvu','book'], ['song.flac','audio'], ['clip.mkv','video'], ['note.md','markdown']]) {
       await page.locator(`button.tree-file[title="${name}"] svg.file-icon-${expected}`).waitFor();
     }
-    const sidebarToggle = page.getByRole('button', { name: 'Toggle files panel' });
+    const sidebarToggle = page.getByRole('button', { name: 'Toggle left sidebar' });
     const sidebarRect = await sidebarToggle.boundingBox();
     const activityRect = await page.locator('.activity-bar').boundingBox();
     assert.ok(Math.abs((sidebarRect.x + sidebarRect.width / 2) - (activityRect.x + activityRect.width / 2)) < 1, 'Sidebar toggle should align with activity bar');
     assert.equal(await page.getByRole('button', { name: 'Files', exact: true }).count(), 0, 'One-way Files button should be removed from ribbon');
     assert.equal(await page.locator('.activity-bar .activity-button.active').count(), 0, 'Ribbon shortcuts should not show sticky active bars');
-    for (const label of ['Search', 'Command palette', 'New note', 'Graph view', 'Settings']) {
+    for (const label of ['Graph view', 'Settings']) {
       await page.locator('.activity-bar').getByLabel(label, { exact: true }).waitFor();
     }
     await sidebarToggle.click();

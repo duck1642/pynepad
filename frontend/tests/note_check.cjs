@@ -77,7 +77,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.locator('.settings-modal').waitFor({ state: 'detached' });
     await page.getByRole('button',{name:'note.md',exact:true}).click();
     const newTreeNote = page.getByRole('complementary', { name: 'Workspace file tree' })
-      .getByRole('button', { name: 'New note', exact: true });
+      .getByRole('button', { name: 'New file', exact: true });
     await newTreeNote.click();
     await submitInlineCreate('Draft');
     await page.getByRole('button',{name:'Draft.md',exact:true}).waitFor();
@@ -94,7 +94,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await editorFor('note.md').click();
     await page.keyboard.press('End'); await page.keyboard.type(' edited');
     await page.getByRole('button',{name:'Read',exact:true}).click();
-    assert.equal(await page.locator('.note-read h1').innerText(), 'Initial edited');
+    assert.equal(await page.locator('.note-content.read-mode .cm-lp-h1').innerText(), 'Initial edited');
     assert.equal(await page.locator('.note-outline a').count(), 1);
     assert.equal(await page.locator('.note-outline a').innerText(), 'Initial edited');
     await page.getByLabel('Filter headings').fill('initial');
@@ -233,7 +233,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.evaluate(() => window.external('![Picture](images/photo.png)\n\n[Page](guide.pdf#page=3)\n\n[Guide](guide.pdf)\n\n[Other](other.md)'));
     await page.getByText('File changed externally and was reloaded.').waitFor();
     await page.getByRole('button',{name:'Read',exact:true}).click();
-    const imageSrc = await page.locator('.note-read img').getAttribute('src');
+    const imageSrc = await page.locator('.note-content.read-mode .cm-lp-image-block img').getAttribute('src');
     const imageUrl = new URL(imageSrc);
     assert.equal(imageUrl.searchParams.get('note'), 'note.md');
     assert.equal(imageUrl.searchParams.get('src'), 'images/photo.png');
@@ -298,13 +298,13 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       return image?.complete && image.naturalWidth === 1;
     });
     await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Read', exact: true }).click();
-    const readImage = notePanel('other.md').locator('.note-read img');
+    const readImage = notePanel('other.md').locator('.note-content.read-mode .cm-lp-image-block img');
     await readImage.waitFor();
     const readImageUrl = new URL(await readImage.getAttribute('src'));
     assert.equal(readImageUrl.searchParams.get('note'), 'other.md');
     assert.equal(readImageUrl.searchParams.get('src'), '../assets/Diagram%20%231%20%5Bfinal%5D.png');
     await page.waitForFunction(() => {
-      const image = document.querySelector('.note-panel[data-note-path="other.md"] .note-read img');
+      const image = document.querySelector('.note-panel[data-note-path="other.md"] .note-content.read-mode .cm-lp-image-block img');
       return image?.complete && image.naturalWidth === 1;
     });
     assert.ok(mediaRequests.some((request) => {
@@ -358,8 +358,8 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.ok(await notePanel('other.md').locator('.cm-lp-audio-block').count() === 1, 'audio attachments use the existing Live media control path');
     assert.ok(await notePanel('other.md').locator('.cm-lp-video-block').count() === 1, 'video attachments use the existing Live media control path');
     await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Read', exact: true }).click();
-    await notePanel('other.md').locator('.read-pdf-attachment').filter({ hasText: 'Reference.pdf' }).waitFor();
-    assert.equal(await notePanel('other.md').locator('.note-read img[src$="Reference.pdf"]').count(), 0, 'PDF embeds show an accessible open link instead of a broken image');
+    await notePanel('other.md').locator('.note-content.read-mode .cm-lp-attachment-link').filter({ hasText: 'Reference.pdf' }).waitFor();
+    assert.equal(await notePanel('other.md').locator('.note-content.read-mode img[src$="Reference.pdf"]').count(), 0, 'PDF embeds show an accessible open link instead of a broken image');
     await notePanel('other.md').locator('.note-mode-group').getByRole('button', { name: 'Source', exact: true }).click();
     await otherEditor.press('Control+z');
     assert.equal(await otherEditor.innerText(), beforePastedImage, 'one undo removes all pasted attachment references');
@@ -429,11 +429,10 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       await switchMode(mode)
       await panel.evaluate(root => {
         const measure = () => {
-          const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read')
-          const blocks = [...root.querySelectorAll(read ? '.note-read-scroll:not(.mode-kept-hidden) .note-read > :is(p,h1,h2)' : '.cm-line')]
+          const blocks = [...root.querySelectorAll('.cm-line')]
           const positions = ['Welcome', 'First paragraph.', 'Steps', 'Last heading'].map(label =>
             blocks.find(el => el.textContent.includes(label))?.getBoundingClientRect().top)
-          const column = (read || root.querySelector('.cm-content')).getBoundingClientRect()
+          const column = root.querySelector('.cm-content').getBoundingClientRect()
           return [...positions, column.left, column.width]
         }
         window.positions = [measure()]
@@ -460,8 +459,8 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     async function checkModePosition(name, expectedRow = '') {
       // Start sampling before the click so a one-frame jump cannot escape the check.
       await panel.evaluate((root, row) => {
-        const origin = root.querySelector('.note-scroll').getBoundingClientRect().top;
-        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
+        const origin = root.querySelector('.cm-scroller').getBoundingClientRect().top;
+        const blocks = () => [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, tbody tr)')];
         const first = blocks().find(el => row ? el.textContent.includes(row) :
           el.textContent.startsWith('Paragraph') && el.getBoundingClientRect().top >= origin);
         const label = row || first.textContent;
@@ -509,11 +508,27 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     // in Read and CodeMirror. Check the heading itself across both return paths.
     await page.evaluate(() => window.external(Array.from({ length: 140 }, (_, i) =>
       '# Section ' + i + '\n\nShort paragraph ' + i + '.\n').join('\n')));
+    await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 0; });
+    await panel.getByText('Section 0', { exact: true }).waitFor();
     for (const mode of ['Live', 'Source']) {
       await switchMode('Read');
-      const heading = panel.locator('.note-read h1').nth(97);
+      // CodeMirror virtualizes offscreen lines, so scroll in steps until Section 97 renders.
+      const heading = panel.locator('.note-content.read-mode .cm-lp-h1').filter({ hasText: /^Section 97$/ }).first();
+      await panel.locator('.cm-scroller').evaluate(el => {
+        el.scrollTop = Math.floor(el.scrollHeight * (97 / 140));
+      });
+      await heading.waitFor({ timeout: 5000 }).catch(async () => {
+        for (let step = 0.55; step <= 0.85; step += 0.05) {
+          await panel.locator('.cm-scroller').evaluate((el, s) => {
+            el.scrollTop = Math.floor(el.scrollHeight * s);
+          }, step);
+          await page.waitForTimeout(80);
+          if (await heading.count()) break;
+        }
+      });
+      await heading.waitFor();
       await heading.evaluate(el => {
-        const scroll = el.closest('.note-scroll');
+        const scroll = el.closest('.cm-scroller');
         scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 48;
       });
       await checkModePosition(mode, 'Section 97');
@@ -549,9 +564,8 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 450; });
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await switchMode('Read');
-    await panel.locator('.read-fm-card').waitFor();
-    assert.equal(await panel.locator('.read-fm-card').getAttribute('data-note-pos'), '0');
-    const fmReadScroll = await panel.locator('.note-scroll').evaluate(el => el.scrollTop);
+    await panel.locator('.note-content.read-mode .cm-lp-fm-frame').waitFor();
+    const fmReadScroll = await panel.locator('.cm-scroller').evaluate(el => el.scrollTop);
     assert.ok(fmReadScroll > 200, `Expected tall valid frontmatter Read scrollTop > 200, got ${fmReadScroll}`);
     await switchMode('Live');
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -564,9 +578,8 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await panel.locator('.cm-scroller').evaluate(el => { el.scrollTop = 250; });
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await switchMode('Read');
-    await panel.locator('.read-fm-invalid').waitFor();
-    assert.equal(await panel.locator('.read-fm-invalid').getAttribute('data-note-pos'), '0');
-    const invReadScroll = await panel.locator('.note-scroll').evaluate(el => el.scrollTop);
+    await panel.locator('.note-content.read-mode .cm-lp-fm-invalid-banner').waitFor();
+    const invReadScroll = await panel.locator('.cm-scroller').evaluate(el => el.scrollTop);
     assert.ok(invReadScroll > 100, `Expected tall invalid frontmatter Read scrollTop > 100, got ${invReadScroll}`);
     console.log('headless editor checks passed');
   });

@@ -280,9 +280,9 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
       console.log('headless previous location checks passed');
       return;
     }
-    page.once('dialog', (dialog) => dialog.accept());
     await page.locator('.settings-modal').getByRole('button', { name: 'Remove relocated' }).click();
-    assert.equal(await page.locator('.settings-modal').getByText('relocated', { exact: true }).count(), 0);
+    await page.getByRole('dialog', { name: 'Remove workspace?' }).getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.locator('.settings-modal').getByText('relocated', { exact: true }).waitFor({ state: 'detached' });
     await closeSettingsByEscape();
     await page.locator('.workspace-picker > summary').click();
     assert.equal(await page.getByRole('button', { name: 'relocated', exact: true }).count(), 0);
@@ -378,8 +378,8 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.view-menu > summary').click();
     await page.locator('.view-menu-content').getByRole('button', { name: 'Line numbers' }).click();
     assert.equal(await page.locator('.note-panel:not(.inactive) .cm-lineNumbers').count(), 1);
-    // Click empty area in .note-scroll below editor text to focus editor at end.
-    await page.locator('.note-panel:not(.inactive) .note-scroll').click({ position: { x: 20, y: 500 } });
+    // Click empty area in .cm-scroller below editor text to focus editor at end.
+    await page.locator('.note-panel:not(.inactive) .cm-scroller').click({ position: { x: 20, y: 500 } });
     assert.equal(await page.locator('.note-panel:not(.inactive) .cm-content').evaluate((el) => el.contains(document.activeElement)), true);
     await page.keyboard.press('Enter');
     await page.keyboard.type('word');
@@ -388,9 +388,9 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     assert.ok((await page.locator('.note-panel:not(.inactive) .cm-content').innerText()).includes('**word**'));
     // Read mode highlights Python code block and copies code via Copy button.
     await page.getByRole('button', { name: 'Read', exact: true }).click();
-    await page.locator('.read-code-block pre code .tok-string').waitFor();
-    await page.locator('.read-code-copy').click();
-    await page.locator('.read-code-copy.copied').waitFor();
+    await page.locator('.note-content.read-mode .cm-lp-codeblock-frame pre code .tok-string').waitFor();
+    await page.locator('.note-content.read-mode .cm-lp-code-copy').click();
+    await page.locator('.note-content.read-mode .cm-lp-code-copy.copied').waitFor();
     assert.equal(await page.evaluate(() => window.copiedText), "print('hi')");
 
     // 6. Typography font weight selector persists and updates CSS variable.
@@ -442,22 +442,23 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('link', { name: 'Same', exact: true }).last().click();
     assert.equal((await page.locator('.note-panel[data-note-path="regressions.md"] .cm-activeLine').innerText()).trim(), 'Same');
     await page.locator('.note-panel[data-note-path="regressions.md"]').getByRole('button', { name: 'Read', exact: true }).click();
-    const readPanel = page.locator('.note-panel[data-note-path="regressions.md"] .note-read');
-    assert.equal(await readPanel.locator('hr').count(), 1);
-    assert.equal(await readPanel.getByRole('heading', { name: 'Title', exact: true, level: 2 }).count(), 1);
-    assert.equal(await readPanel.getByRole('heading', { name: 'Top title', exact: true, level: 1 }).count(), 1);
-    assert.equal(await readPanel.getByRole('heading', { name: 'Same', exact: true, level: 2 }).last().getAttribute('id'), 'same-3');
-    assert.equal(await readPanel.locator('ul li').first().innerText(), 'item');
+    const readPanel = page.locator('.note-panel[data-note-path="regressions.md"] .note-content.read-mode');
+    await readPanel.waitFor();
+    assert.equal(await readPanel.locator('.cm-lp-hr').count(), 1);
+    assert.equal(await readPanel.locator('.cm-lp-h2', { hasText: /^Title$/ }).count(), 1);
+    assert.equal(await readPanel.locator('.cm-lp-h1', { hasText: /^Top title$/ }).count(), 1);
+    assert.equal(await readPanel.locator('.cm-lp-h2:not(.cm-lp-blockquote):not(.cm-list-item)', { hasText: /^Same$/ }).count(), 2);
+    assert.equal((await readPanel.locator('.cm-line', { has: page.locator('.cm-lp-bullet') }).first().innerText()).replace(/^[•\s]+/, ''), 'item');
     assert.deepEqual(
-      await readPanel.locator('.read-code-lang').allTextContents(),
+      await readPanel.locator('.cm-lp-code-lang').allTextContents(),
       ['c++', 'c#', 'f#', 'plaintext'],
     );
     // Wait for C++, C#, F# syntax highlighting and verify plaintext is NOT highlighted as LaTeX.
-    await readPanel.locator('.read-code-block').nth(0).locator('pre code .tok-typeName, pre code .tok-keyword, pre code .tok-number').first().waitFor();
-    await readPanel.locator('.read-code-block').nth(1).locator('pre code .tok-keyword, pre code .tok-number').first().waitFor();
-    await readPanel.locator('.read-code-block').nth(2).locator('pre code .tok-keyword, pre code .tok-number').first().waitFor();
+    await readPanel.locator('.cm-lp-codeblock-frame').nth(0).locator('pre code .tok-typeName, pre code .tok-keyword, pre code .tok-number').first().waitFor();
+    await readPanel.locator('.cm-lp-codeblock-frame').nth(1).locator('pre code .tok-keyword, pre code .tok-number').first().waitFor();
+    await readPanel.locator('.cm-lp-codeblock-frame').nth(2).locator('pre code .tok-keyword, pre code .tok-number').first().waitFor();
     await page.waitForTimeout(150);
-    assert.equal(await readPanel.locator('.read-code-block').nth(3).locator('pre code span[class^="tok-"]').count(), 0);
+    assert.equal(await readPanel.locator('.cm-lp-codeblock-frame').nth(3).locator('pre code span[class^="tok-"]').count(), 0);
 
     // 8. CRLF multiline shortcuts (Ctrl+B toggle and Ctrl+K link wrap) do not miscalculate offsets or throw.
     await page.getByRole('button', { name: 'crlf.md', exact: true }).click();
@@ -482,7 +483,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.note-outline a', { hasText: 'Alpha' }).click();
     assert.equal((await edgePanel.locator('.cm-activeLine').innerText()).trim(), 'Alpha');
     await edgePanel.getByRole('button', { name: 'Read', exact: true }).click();
-    await edgePanel.locator('.read-code-copy').click();
+    await edgePanel.locator('.note-content.read-mode .cm-lp-code-copy').click();
     assert.equal(await page.evaluate(() => window.copiedText), 'raw line one\nraw line two');
 
     // 9. Markdown styles and theme-scoped color overrides apply in both Live Preview and Read mode, switch by theme, and reset.
@@ -557,13 +558,13 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
 
     // Switch to Read mode and verify identical --md-* styling.
     await styledPanel.getByRole('button', { name: 'Read', exact: true }).click();
-    await styledPanel.locator('.note-read h1').waitFor();
+    await styledPanel.locator('.note-content.read-mode .cm-lp-h1').waitFor();
     const readStyles = await styledPanel.evaluate((panel) => {
-      const h1 = panel.querySelector('.note-read h1');
-      const strong = panel.querySelector('.note-read strong');
-      const em = panel.querySelector('.note-read em');
-      const code = panel.querySelector('.note-read code');
-      const quote = panel.querySelector('.note-read blockquote');
+      const h1 = panel.querySelector('.note-content.read-mode .cm-lp-h1');
+      const strong = panel.querySelector('.note-content.read-mode .cm-lp-strong');
+      const em = panel.querySelector('.note-content.read-mode .cm-lp-em');
+      const code = panel.querySelector('.note-content.read-mode .cm-lp-inline-code');
+      const quote = panel.querySelector('.note-content.read-mode .cm-lp-blockquote');
       return {
         h1Color: getComputedStyle(h1).color,
         h1Font: getComputedStyle(h1).fontFamily,

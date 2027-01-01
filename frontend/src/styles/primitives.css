@@ -194,6 +194,10 @@
   background: var(--backdrop-bg);
 }
 
+dialog.modal-dialog:not([open]) {
+  display: none;
+}
+
 .modal-dialog {
   display: flex;
   flex-direction: column;

@@ -29,6 +29,44 @@ _WINDOW_STATE_KWARGS: tuple[str, ...] = (
 )
 
 
+def _virtual_screen_bounds() -> tuple[int, int, int, int] | None:
+    """Return (left, top, right, bottom) for the active Windows virtual screen."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    try:
+        user32 = ctypes.windll.user32
+        left = int(user32.GetSystemMetrics(76))
+        top = int(user32.GetSystemMetrics(77))
+        width = int(user32.GetSystemMetrics(78))
+        height = int(user32.GetSystemMetrics(79))
+        if width <= 0 or height <= 0:
+            return None
+        return (left, top, left + width, top + height)
+    except Exception:
+        return None
+
+
+def _drop_offscreen_coords(state: dict[str, object]) -> dict[str, object]:
+    """Drop saved x/y coordinates if the window title area falls outside active monitors."""
+    x = state.get("x")
+    y = state.get("y")
+    if not isinstance(x, int) or not isinstance(y, int):
+        return state
+    bounds = _virtual_screen_bounds()
+    if bounds is None:
+        return state
+    left, top, right, bottom = bounds
+    raw_w = state.get("width")
+    width = raw_w if isinstance(raw_w, int) and raw_w > 0 else 1000
+    visible_x = min(x + width, right) - max(x, left)
+    visible_y = min(y + 60, bottom) - max(y, top)
+    if visible_x < 100 or visible_y < 40:
+        return {k: v for k, v in state.items() if k not in ("x", "y")}
+    return state
+
+
 def _resolve_window_state_kwargs(bridge: Bridge) -> dict[str, object]:
     """Resolve supported persisted window geometry kwargs without risking startup failure."""
     try:
@@ -48,11 +86,11 @@ def _resolve_window_state_kwargs(bridge: Bridge) -> dict[str, object]:
             for param in parameters.values()
         )
     )
-    return {
+    return _drop_offscreen_coords({
         key: state[key]
         for key in _WINDOW_STATE_KWARGS
         if key in state and (has_var_kwargs or (parameters is not None and key in parameters))
-    }
+    })
 
 
 def _resolve_window_background(bridge: Bridge) -> str:

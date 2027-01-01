@@ -103,7 +103,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg-panel);
-  color: var(--md-inline-code-color, var(--warn));
+  color: var(--md-inline-code-color, var(--ink));
   font-family: var(--font-mono);
   font-size: calc(var(--font-size-mono, 14px) * 0.92);
   font-weight: var(--font-weight-mono, 400);

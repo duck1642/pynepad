@@ -1,5 +1,6 @@
-import type { Range, Transaction } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
+import { defaultKeymap, redo, undo } from '@codemirror/commands'
+import { EditorState, Transaction, type Range } from '@codemirror/state'
+import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { makeIconSvg } from './livePreviewWidgets'
 
@@ -97,6 +98,9 @@ interface TableWidgetState {
   to: number
   raw: string
   needsRebuild: boolean
+  syncFromRaw?: (raw: string) => boolean
+  destroy?: () => void
+  focusCell?: (rowIdx: number, colIdx: number, toEnd: boolean) => void
 }
 
 const tableWidgetStates = new WeakMap<HTMLElement, TableWidgetState>()
@@ -119,16 +123,18 @@ export class TableBlockWidget extends WidgetType {
   updateDOM(dom: HTMLElement): boolean {
     const state = tableWidgetStates.get(dom)
     if (!state) return false
-    if (this.raw === state.raw && !state.needsRebuild) {
-      state.from = this.from
-      state.to = this.to
-      return true
-    }
-    return false
+    if (state.needsRebuild) return false
+    if (this.raw !== state.raw && state.syncFromRaw && !state.syncFromRaw(this.raw)) return false
+    if (this.raw !== state.raw) state.raw = this.raw
+    state.from = this.from
+    state.to = this.to
+    return true
   }
 
   destroy(dom: HTMLElement): void {
     activeTableMenus.get(dom)?.()
+    tableWidgetStates.get(dom)?.destroy?.()
+    tableWidgetStates.delete(dom)
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -165,6 +171,8 @@ export class TableBlockWidget extends WidgetType {
     const headers = [...parsed.headers]
     const alignments = [...parsed.alignments]
     const rows = parsed.rows.map((r) => [...r])
+    let activeCell: { element: HTMLElement; view: EditorView; rowIdx: number; colIdx: number } | null = null
+    let syncingSubview = false
 
     const commit = (rebuild = false, moveCaretToTableEnd = false) => {
       const nextRaw = serializeMarkdownTable(headers, alignments, rows)
@@ -210,24 +218,146 @@ export class TableBlockWidget extends WidgetType {
     const cellElements: HTMLElement[][] = []
     const headCells: HTMLElement[] = []
 
-    const focusCellElement = (target: HTMLElement, toEnd: boolean) => {
-      target.focus()
-      const sel = window.getSelection()
-      if (sel) {
-        const range = document.createRange()
-        range.selectNodeContents(target)
-        range.collapse(!toEnd)
-        sel.removeAllRanges()
-        sel.addRange(range)
+    const cellValue = (rIdx: number, cIdx: number) => rIdx === 0 ? headers[cIdx] ?? '' : rows[rIdx - 1]?.[cIdx] ?? ''
+    let stopInitialDrag: (() => void) | null = null
+    const setCellValue = (rIdx: number, cIdx: number, value: string) => {
+      if (rIdx === 0) headers[cIdx] = value
+      else if (rows[rIdx - 1]) rows[rIdx - 1][cIdx] = value
+    }
+
+    const sourceCellStart = (rIdx: number, cIdx: number) => {
+      const lineIdx = rIdx === 0 ? 0 : rIdx + 1
+      const rawLines = widgetState.raw.split(/\r?\n/)
+      const line = rawLines[lineIdx] ?? ''
+      let lineStart = 0
+      for (let index = 0; index < lineIdx; index++) {
+        const lineBreak = widgetState.raw.indexOf('\n', lineStart)
+        if (lineBreak < 0) return widgetState.from
+        lineStart = lineBreak + 1
       }
+      let cursor = line.indexOf('|')
+      if (cursor < 0) return widgetState.from + lineStart
+      cursor++
+      for (let cellIndex = 0; cellIndex <= cIdx; cellIndex++) {
+        while (/\s/.test(line[cursor] ?? '') && cursor < line.length) cursor++
+        if (cellIndex === cIdx) return widgetState.from + lineStart + cursor
+        while (cursor < line.length) {
+          if (line[cursor] === '\\' && line[cursor + 1] === '|') {
+            cursor += 2
+            continue
+          }
+          if (line[cursor] === '|') break
+          cursor++
+        }
+        cursor++
+      }
+      return widgetState.from + lineStart
     }
 
-    const focusCell = (rIdx: number, cIdx: number) => {
+    const focusCell = (rIdx: number, cIdx: number, toEnd = true) => {
       const target = cellElements[rIdx]?.[cIdx]
-      if (target) focusCellElement(target, true)
+      if (!target || view.state.readOnly) return
+      if (activeCell?.element === target) {
+        activeCell.view.dispatch({ selection: { anchor: toEnd ? activeCell.view.state.doc.length : 0 } })
+        activeCell.view.focus()
+        return
+      }
+
+      stopInitialDrag?.()
+      stopInitialDrag = null
+      if (activeCell) {
+        const previous = activeCell
+        previous.view.destroy()
+        previous.element.classList.remove('cm-lp-table-cell-editing')
+        previous.element.textContent = cellValue(previous.rowIdx, previous.colIdx)
+      }
+      view.dispatch({ selection: { anchor: sourceCellStart(rIdx, cIdx) } })
+      target.replaceChildren()
+      target.classList.add('cm-lp-table-cell-editing')
+
+      const subview = new EditorView({
+        state: EditorState.create({
+          doc: cellValue(rIdx, cIdx),
+          extensions: [
+            EditorView.lineWrapping,
+            keymap.of([
+              { key: 'Mod-z', run: () => undo({ state: view.state, dispatch: (tr) => view.dispatch(tr) }) },
+              { key: 'Mod-y', run: () => redo({ state: view.state, dispatch: (tr) => view.dispatch(tr) }) },
+              { key: 'Mod-Shift-z', run: () => redo({ state: view.state, dispatch: (tr) => view.dispatch(tr) }) },
+              {
+                key: 'Enter',
+                run: () => {
+                  const nextRow = rIdx + 1
+                  if (nextRow < cellElements.length) focusCell(nextRow, cIdx, true)
+                  else view.focus()
+                  return true
+                },
+              },
+              {
+                key: 'Shift-Enter',
+                run: (cellView) => {
+                  cellView.dispatch(cellView.state.replaceSelection(' '))
+                  return true
+                },
+              },
+              {
+                key: 'Tab',
+                run: () => {
+                  if (cIdx + 1 < headers.length) focusCell(rIdx, cIdx + 1, true)
+                  else if (rIdx + 1 < cellElements.length) focusCell(rIdx + 1, 0, true)
+                  else {
+                    rows.push(Array(headers.length).fill(''))
+                    commit(true)
+                    view.focus()
+                    focusRebuiltCell(rows.length - 1, 0, true)
+                  }
+                  return true
+                },
+              },
+              {
+                key: 'Shift-Tab',
+                run: () => {
+                  if (cIdx > 0) focusCell(rIdx, cIdx - 1, true)
+                  else if (rIdx > 0) focusCell(rIdx - 1, headers.length - 1, true)
+                  return true
+                },
+              },
+              ...defaultKeymap,
+            ]),
+          ],
+        }),
+        parent: target,
+        dispatchTransactions: (transactions, cellView) => {
+          cellView.update(transactions)
+          if (syncingSubview || view.state.readOnly) return
+          let value = cellView.state.doc.toString()
+          const singleLineValue = value.replace(/\r?\n+/g, ' ')
+          if (singleLineValue !== value) {
+            const anchor = Math.min(cellView.state.selection.main.head, singleLineValue.length)
+            syncingSubview = true
+            try {
+              cellView.dispatch({
+                changes: { from: 0, to: value.length, insert: singleLineValue },
+                selection: { anchor },
+                annotations: Transaction.addToHistory.of(false),
+              })
+            } finally {
+              syncingSubview = false
+            }
+            value = singleLineValue
+          }
+          setCellValue(rIdx, cIdx, value)
+          commit(false)
+        },
+      })
+      subview.contentDOM.spellcheck = false
+      subview.contentDOM.setAttribute('aria-label', rIdx === 0 ? 'Edit table header cell' : 'Edit table cell')
+      activeCell = { element: target, view: subview, rowIdx: rIdx, colIdx: cIdx }
+      subview.dispatch({ selection: { anchor: toEnd ? subview.state.doc.length : 0 } })
+      subview.focus()
     }
 
-    const focusRebuiltCell = (bodyRow: number, colIdx: number) => {
+    const focusRebuiltCell = (bodyRow: number, colIdx: number, toEnd = false) => {
       const expectedDoc = view.state.doc
       const expectedFrom = widgetState.from
       setTimeout(() => {
@@ -240,9 +370,56 @@ export class TableBlockWidget extends WidgetType {
           }
         })
         const cell = rebuiltBlock?.querySelectorAll('tbody tr')[bodyRow]?.querySelectorAll('td')[colIdx]
-        if (!(cell instanceof HTMLElement)) return
-        focusCellElement(cell, false)
+        const rebuiltState = rebuiltBlock ? tableWidgetStates.get(rebuiltBlock) : undefined
+        if (!(cell instanceof HTMLElement) || !rebuiltState?.focusCell) return
+        rebuiltState.focusCell(bodyRow + 1, colIdx, toEnd)
       }, 0)
+    }
+
+    widgetState.focusCell = focusCell
+    widgetState.destroy = () => {
+      stopInitialDrag?.()
+      stopInitialDrag = null
+      activeCell?.view.destroy()
+      activeCell?.element.classList.remove('cm-lp-table-cell-editing')
+      activeCell = null
+    }
+    widgetState.syncFromRaw = (nextRaw) => {
+      const next = parseMarkdownTable(nextRaw)
+      if (!next || next.headers.length !== headers.length || next.rows.length !== rows.length) return false
+      for (let cIdx = 0; cIdx < headers.length; cIdx++) {
+        headers[cIdx] = next.headers[cIdx]
+        alignments[cIdx] = next.alignments[cIdx]
+      }
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        for (let cIdx = 0; cIdx < headers.length; cIdx++) rows[rIdx][cIdx] = next.rows[rIdx][cIdx]
+      }
+      for (let rIdx = 0; rIdx < cellElements.length; rIdx++) {
+        for (let cIdx = 0; cIdx < cellElements[rIdx].length; cIdx++) {
+          const cell = cellElements[rIdx][cIdx]
+          cell.style.textAlign = alignments[cIdx] ?? ''
+          if (activeCell?.element === cell) {
+            const nextValue = cellValue(rIdx, cIdx)
+            const current = activeCell.view.state.doc.toString()
+            if (current !== nextValue) {
+              const anchor = Math.min(activeCell.view.state.selection.main.head, nextValue.length)
+              syncingSubview = true
+              try {
+                activeCell.view.dispatch({
+                  changes: { from: 0, to: current.length, insert: nextValue },
+                  selection: { anchor },
+                  annotations: Transaction.addToHistory.of(false),
+                })
+              } finally {
+                syncingSubview = false
+              }
+            }
+          } else {
+            cell.textContent = cellValue(rIdx, cIdx)
+          }
+        }
+      }
+      return true
     }
 
     const openContextMenu = (event: MouseEvent, isHeader: boolean, rowIdx: number, colIdx: number) => {
@@ -380,8 +557,6 @@ export class TableBlockWidget extends WidgetType {
     }
 
     const bindCellEvents = (cell: HTMLElement, isHeader: boolean, rowIdx: number, colIdx: number) => {
-      cell.contentEditable = 'true'
-      cell.spellcheck = false
       const align = alignments[colIdx]
       if (align) cell.style.textAlign = align
 
@@ -389,62 +564,37 @@ export class TableBlockWidget extends WidgetType {
         openContextMenu(event, isHeader, rowIdx, colIdx)
       })
 
-      cell.addEventListener('input', () => {
-        const value = (cell.textContent ?? '').replace(/\u00a0/g, ' ')
-        if (isHeader) headers[colIdx] = value
-        else rows[rowIdx][colIdx] = value
-        commit(false)
-      })
-
-      cell.addEventListener('keydown', (event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
-          event.preventDefault()
-          event.stopPropagation()
-          const sel = window.getSelection()
-          if (sel) {
-            const range = document.createRange()
-            range.selectNodeContents(cell)
-            sel.removeAllRanges()
-            sel.addRange(range)
-          }
-          return
-        }
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-          commit(false)
-          return
-        }
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault()
-          const flatRow = isHeader ? 0 : rowIdx + 1
-          if (flatRow + 1 < cellElements.length) {
-            focusCell(flatRow + 1, colIdx)
-          } else {
-            cell.blur()
-          }
-          return
-        }
-        if (event.key === 'Tab') {
-          event.preventDefault()
-          const flatRow = isHeader ? 0 : rowIdx + 1
-          const totalCols = headers.length
-          if (event.shiftKey) {
-            if (colIdx > 0) focusCell(flatRow, colIdx - 1)
-            else if (flatRow > 0) focusCell(flatRow - 1, totalCols - 1)
-          } else {
-            if (colIdx + 1 < totalCols) focusCell(flatRow, colIdx + 1)
-            else if (flatRow + 1 < cellElements.length) focusCell(flatRow + 1, 0)
-            else {
-              rows.push(Array(headers.length).fill(''))
-              commit(true)
+      cell.addEventListener('mousedown', (event) => {
+        if (event.button !== 0 || activeCell?.element === cell || view.state.readOnly) return
+        event.preventDefault()
+        event.stopPropagation()
+        focusCell(isHeader ? 0 : rowIdx + 1, colIdx, false)
+        const subview = activeCell?.view
+        const position = subview?.posAtCoords({ x: event.clientX, y: event.clientY })
+        if (subview && position !== null && position !== undefined) {
+          subview.dispatch({ selection: { anchor: position } })
+          subview.focus()
+          let finished = false
+          let finishDrag = () => {}
+          const onMove = (moveEvent: MouseEvent) => {
+            if ((moveEvent.buttons & 1) === 0) {
+              finishDrag()
+              return
             }
+            const head = subview.posAtCoords({ x: moveEvent.clientX, y: moveEvent.clientY })
+            if (head !== null) subview.dispatch({ selection: { anchor: position, head } })
           }
+          finishDrag = () => {
+            if (finished) return
+            finished = true
+            document.removeEventListener('mousemove', onMove, true)
+            document.removeEventListener('mouseup', finishDrag, true)
+            if (stopInitialDrag === finishDrag) stopInitialDrag = null
+          }
+          stopInitialDrag = finishDrag
+          document.addEventListener('mousemove', onMove, true)
+          document.addEventListener('mouseup', finishDrag, true)
         }
-      })
-
-      cell.addEventListener('blur', (event) => {
-        const nextTarget = event.relatedTarget
-        if (nextTarget instanceof Node && table.contains(nextTarget)) return
-        commit(false)
       })
     }
 

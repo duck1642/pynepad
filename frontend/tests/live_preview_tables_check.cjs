@@ -47,16 +47,111 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     }
     assert.equal(await saveBtn.isDisabled(), true, 'Save should start disabled before table edit');
     const firstTableCell = panel.locator('.cm-lp-table tbody td').first();
-    await firstTableCell.click();
+    const firstCellTextBox = await firstTableCell.evaluate((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.move(firstCellTextBox.left + 1, firstCellTextBox.y);
+    await page.mouse.down();
+    await page.mouse.move(firstCellTextBox.right - 1, firstCellTextBox.y, { steps: 5 });
+    await page.mouse.up();
+    const selectedByDrag = await firstTableCell.evaluate((cell) => {
+      const content = cell.querySelector('.cm-editor .cm-content');
+      let tile = content?.cmTile ?? null;
+      while (tile?.parent) tile = tile.parent;
+      const editor = tile?.view;
+      return editor
+        ? editor.state.doc.sliceString(editor.state.selection.main.from, editor.state.selection.main.to)
+        : window.getSelection()?.toString() ?? '';
+    });
+    assert.equal(selectedByDrag, 'Alpha', `Dragging from the first cell click selects its text; selected ${JSON.stringify(selectedByDrag)}`);
+    const secondCellTextBox = await firstTableCell.evaluate((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return { x: rect.left + 28, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.dblclick(secondCellTextBox.x, secondCellTextBox.y);
+    const selectedByDoubleClick = await firstTableCell.evaluate((cell) => {
+      const content = cell.querySelector('.cm-editor .cm-content');
+      let tile = content?.cmTile ?? null;
+      while (tile?.parent) tile = tile.parent;
+      const editor = tile?.view;
+      return editor
+        ? editor.state.doc.sliceString(editor.state.selection.main.from, editor.state.selection.main.to)
+        : window.getSelection()?.toString() ?? '';
+    });
+    assert.equal(selectedByDoubleClick, 'Alpha', `Double-clicking a cell word selects it; selected ${JSON.stringify(selectedByDoubleClick)}`);
     await page.keyboard.press('Control+a');
     await page.keyboard.type('EditedCell');
     await page.waitForTimeout(80);
     assert.equal(await saveBtn.isDisabled(), false, 'Save must become enabled immediately on cell input before blur');
     assert.equal(
-      await firstTableCell.evaluate((el) => document.activeElement === el),
+      await firstTableCell.evaluate((el) => el.querySelector('.cm-editor')?.contains(document.activeElement) ?? false),
       true,
-      'Edited table cell must keep focus during live CM sync',
+      'The table cell subview must keep focus during live CM sync',
     );
+
+    await page.waitForTimeout(600);
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="live.md"] .cm-lp-table tbody td')?.textContent === 'EditedCell!');
+    await page.keyboard.press('Control+z');
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="live.md"] .cm-lp-table tbody td')?.textContent === 'EditedCell');
+    assert.equal(
+      await firstTableCell.evaluate((el) => el.querySelector('.cm-editor')?.contains(document.activeElement) ?? false),
+      true,
+      'Undo from a table subview must keep the cell editor focused and synchronized',
+    );
+    await page.keyboard.press('Control+y');
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="live.md"] .cm-lp-table tbody td')?.textContent === 'EditedCell!');
+
+    await page.evaluate(() => {
+      window.__tableCopiedText = null;
+      document.addEventListener('copy', (event) => {
+        window.__tableCopiedText = event.clipboardData?.getData('text/plain') ?? null;
+      }, { once: true });
+    });
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+c');
+    await page.waitForFunction(() => window.__tableCopiedText === 'EditedCell!');
+    const pasteHandled = await page.evaluate(() => {
+      const target = document.activeElement;
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'Clipboard\nProbe');
+      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+      target?.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.equal(pasteHandled, true, 'The CodeMirror cell subview handles clipboard paste');
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="live.md"] .cm-lp-table tbody td')?.textContent === 'Clipboard Probe');
+    assert.equal(
+      await panel.evaluate((root) => {
+        let tile = root.querySelector('.cm-content')?.cmTile ?? null;
+        while (tile && tile.parent) tile = tile.parent;
+        return tile?.view.state.doc.toString().includes('| Clipboard Probe |') ?? false;
+      }),
+      true,
+      'Pasting multiple lines into a cell is flattened before it reaches the main Markdown document',
+    );
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('EditedCell');
+    await page.waitForFunction(() => document.querySelector('.note-panel[data-note-path="live.md"] .cm-lp-table tbody td')?.textContent === 'EditedCell');
+
+    await page.keyboard.press('Tab');
+    assert.equal(
+      await panel.locator('.cm-lp-table tbody tr').first().locator('td').nth(1).evaluate((el) => el.querySelector('.cm-editor')?.contains(document.activeElement) ?? false),
+      true,
+      'Tab moves focus to the next table cell',
+    );
+    assert.equal(await firstTableCell.textContent(), 'EditedCell', 'Leaving a cell restores its text after destroying the subview');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(
+      await firstTableCell.evaluate((el) => el.querySelector('.cm-editor')?.contains(document.activeElement) ?? false),
+      true,
+      'Shift+Tab moves focus back to the previous table cell',
+    );
+
     const blankTableCell = panel.locator('.cm-lp-table tbody tr').first().locator('td').nth(1);
     await blankTableCell.click();
     await page.keyboard.press('Control+a');
@@ -210,7 +305,7 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     assert.equal(await delPanel.locator('.cm-lp-table tbody td').first().textContent(), 'A2');
     const afterDeleteFocus = await delPanel.evaluate((root) => {
       return {
-        cellFocused: document.activeElement?.matches('.cm-lp-table tbody td') ?? false,
+        cellFocused: Boolean(document.activeElement?.closest('.cm-lp-table tbody td')),
         focusedCellText: document.activeElement?.textContent ?? null,
       };
     });
@@ -293,7 +388,7 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
       const rows = document.querySelectorAll('.note-panel[data-note-path="table_delete.md"] .cm-lp-table tbody tr');
       return rows.length === 1 && rows[0].textContent?.includes('C2');
     });
-    await page.waitForFunction(() => document.activeElement?.matches('.cm-lp-table tbody td') && document.activeElement.textContent === 'C2');
+    await page.waitForFunction(() => document.activeElement?.matches('.cm-lp-table-cell-editing .cm-content') && document.activeElement.textContent === 'C2');
     await page.keyboard.type('Caret');
     assert.equal(await delPanel.locator('.cm-lp-table tbody tr').first().locator('td').first().textContent(), 'CaretC2');
     await delPanel.locator('.note-more-menu > summary').click();

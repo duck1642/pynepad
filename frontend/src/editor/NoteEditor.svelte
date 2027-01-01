@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, onMount, tick, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
@@ -8,13 +8,13 @@
   import { selectionToolbarExtension, type SelectionToolbarOptions } from './selectionToolbar'
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
-  import ReadSearch from './ReadSearch.svelte'
   import { captureEditorHistoryJson, inNoteReplaceExtension, isClickOnScrollbar, openFindInEditor, replaceEditorDocument, restoreEditorTransferState, type DocumentLoadReason } from './editorCore'
   import EditorDrafts from '../components/EditorDrafts.svelte'
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect, refreshLinksEffect } from './livePreview'
-  import { extractRawFrontmatterBlock, parseFrontmatter } from './frontmatter'
+  import { parseFrontmatter } from './frontmatter'
+  import { readModeFacet } from './readModeState'
   import { extractOutlineFromMarkdown } from './markdownOutline'
   import { readNoteFast } from '../app/fastFileRead'
   import type { MarkdownNoteEmbedData } from '../app/markdownNoteEmbeds'
@@ -35,10 +35,8 @@
     makeIconSvg,
     observeReadCodeBlocks,
     renderMarkdownHtml,
-    startReadMarkdownEmbeds,
     startReadMedia,
     startReadTextEmbeds,
-    stopReadMedia,
   } from './readRenderer'
   import type {
     DocumentInfo,
@@ -120,11 +118,11 @@
 
   let host: HTMLDivElement
   let panel: HTMLElement
-  let readSurfaceEl = $state<HTMLElement | undefined>()
   let view: EditorView
   let cursor = $state<DocumentInfo['cursor']>(null)
   const editableCompartment = new Compartment()
   const readOnlyCompartment = new Compartment()
+  const readModeCompartment = new Compartment()
   const lineNumbersCompartment = new Compartment()
   const wordWrapCompartment = new Compartment()
   const tabSizeCompartment = new Compartment()
@@ -138,9 +136,6 @@
   let mode = $state<NoteMode>(untrack(() => defaultMode))
   let lastEditMode = $state<'live' | 'source'>(untrack(() => (defaultMode === 'source' ? 'source' : 'live')))
   let moreMenuOpen = $state(false)
-  let readSearchOpen = $state(false)
-  let readFindQuery = $state('')
-  $effect(() => { if (mode !== 'read') readSearchOpen = false })
   let outlineReady = $state(false)
   let fetchedMediaUrl = $state('')
   let effectiveMediaUrl = $derived(workspaceMediaUrl || fetchedMediaUrl)
@@ -148,11 +143,10 @@
   let outlineTimer: ReturnType<typeof setTimeout> | undefined
   let lastOutlinePath: string | null = null
   let prevReadOnly: boolean | undefined
+  let prevEffectiveReadOnly: boolean | undefined
   let prevFindReplace: boolean | undefined
   let prevLineNumbers: boolean | undefined
   let prevWordWrap: boolean | undefined
-  let prevMode: NoteMode | undefined
-  let prevEditMode: 'live' | 'source' | undefined
   let prevMediaUrl: string | undefined
   let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
@@ -189,46 +183,7 @@
     },
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
-
-  let rendered = $state('')
-  let renderedKey = ''
-  let renderedPath = ''
-
-  function syncReadHtml() {
-    const path = session.path
-    if (!path) {
-      rendered = ''
-      renderedKey = ''
-      renderedPath = ''
-      return
-    }
-    const text = session.text
-    const mediaUrl = effectiveMediaUrl
-    const key = `${path}\0${mediaUrl}\0${text}`
-    if (key !== renderedKey) {
-      renderedKey = key
-      renderedPath = path
-      rendered = renderMarkdown(text, path, mediaUrl)
-    }
-  }
-
-  $effect.pre(() => {
-    const path = session.path
-    if (!path) {
-      rendered = ''
-      renderedKey = ''
-      renderedPath = ''
-      return
-    }
-    if (path !== renderedPath && mode !== 'read') {
-      rendered = ''
-      renderedKey = ''
-      renderedPath = path
-      return
-    }
-    if (mode !== 'read') return
-    syncReadHtml()
-  })
+  const effectiveReadOnly = $derived(mode === 'read' || editorReadOnly)
 
   function refreshOutlineNow(text: string) {
     if (outlineTimer !== undefined) {
@@ -280,14 +235,25 @@
   })
 
   $effect(() => {
-    const readOnly = editorReadOnly
+    const locked = editorReadOnly
+    const readOnly = effectiveReadOnly
     const currentView = view
-    if (!currentView || prevReadOnly === undefined || prevReadOnly === readOnly) return
-    prevReadOnly = readOnly
-    currentView.dispatch({ effects: [
-      editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
-      readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
-    ] })
+    if (!currentView) return
+    if (prevReadOnly === undefined) {
+      prevReadOnly = locked
+      prevEffectiveReadOnly = readOnly
+      return
+    }
+    const effects = []
+    if (prevReadOnly !== locked) {
+      prevReadOnly = locked
+      effects.push(editableCompartment.reconfigure(EditorView.editable.of(!locked)))
+    }
+    if (prevEffectiveReadOnly !== readOnly) {
+      prevEffectiveReadOnly = readOnly
+      effects.push(readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)))
+    }
+    if (effects.length) currentView.dispatch({ effects })
   })
 
   $effect(() => {
@@ -323,72 +289,45 @@
     currentView.dispatch({ effects: tabSizeCompartment.reconfigure(tabSizeExtension(size)) })
   })
 
-  function* modeTables(editor: EditorView, article?: HTMLElement) {
-    const root = article ?? editor.contentDOM
-    const selector = article ? ':scope > .read-table-wrap[data-note-pos]' : ':scope > .cm-lp-table-block'
-    for (const block of root.querySelectorAll<HTMLElement>(selector)) {
+  function* modeTables(editor: EditorView) {
+    for (const block of editor.contentDOM.querySelectorAll<HTMLElement>(':scope > .cm-lp-table-block')) {
       const table = block.querySelector('table')
       if (!table) continue
-      const pos = article ? Number(block.dataset.notePos) : editor.posAtDOM(block)
+      const pos = editor.posAtDOM(block)
       if (!Number.isInteger(pos) || pos < 0 || pos > editor.state.doc.length) continue
       yield { table, header: editor.state.doc.lineAt(pos).number }
     }
   }
 
   // The Markdown delimiter line has no rendered row. Map it to the header.
-  function renderedRow(editor: EditorView, pos: number, article?: HTMLElement) {
+  function renderedRow(editor: EditorView, pos: number) {
     const line = editor.state.doc.lineAt(pos).number
-    for (const { table, header } of modeTables(editor, article)) {
+    for (const { table, header } of modeTables(editor)) {
       if (line < header) break
       const row = table.rows[Math.max(0, line - header - 1)]
       if (row) return row
     }
   }
 
-  const readAnchors = ':scope > [data-note-pos]:not(ul,ol), :scope > :is(ul,ol) > li[data-note-pos]'
-
-  // Capture the current layout before switching modes.
-  // Keep the visible caret line pinned at its exact viewport Y offset (like Zettlr /
-  // Opensidian) so switching modes feels instantaneous with zero jump; if the caret
-  // is offscreen, preserve the top visible line at its current Y offset.
-  function captureModeAnchor(
-    editor: EditorView,
-    targetMode: NoteMode,
-    article?: HTMLElement,
-  ): { pos: number; top: number } | undefined {
-    const scroll = article?.closest('.note-scroll') ?? editor.scrollDOM
+  // Capture the current layout before switching between Source and Live/Read.
+  // Keep the visible caret line pinned at its exact viewport Y offset; if the
+  // caret is offscreen, preserve the top visible line at its current Y offset.
+  function captureModeAnchor(editor: EditorView): { pos: number; top: number } | undefined {
+    const scroll = editor.scrollDOM
     const origin = scroll.getBoundingClientRect().top
     const caretPos = editor.state.selection.main.head
     const caretLine = editor.state.doc.lineAt(caretPos)
-    if (article) {
-      let caretTarget: HTMLElement | undefined = renderedRow(editor, caretPos, article)
-      if (!caretTarget) {
-        for (const block of article.querySelectorAll<HTMLElement>(readAnchors)) {
-          if (Number(block.dataset.notePos) > caretPos) break
-          caretTarget = block
-        }
-      }
-      if (caretTarget) {
-        const fmEnd = Number(caretTarget.dataset.notePosEnd)
-        const rect = caretTarget.getBoundingClientRect()
-        const isTallFm = Number.isInteger(fmEnd) && fmEnd > 0 && rect.height > scroll.clientHeight
-        if (!isTallFm && rect.top >= origin && rect.bottom <= origin + scroll.clientHeight) {
-          return { pos: caretLine.from, top: rect.top - origin }
-        }
-      }
-    } else {
-      const start = editor.documentTop - origin
-      const caretBlock = editor.lineBlockAt(caretLine.from)
-      const top = caretBlock.top + start
-      const bottom = caretBlock.bottom + start
-      if (top >= 0 && bottom <= scroll.clientHeight) {
-        const row = renderedRow(editor, caretLine.from)
-        const pinnedTop = row ? row.getBoundingClientRect().top - origin : top
-        return { pos: caretLine.from, top: pinnedTop }
-      }
+    const start = editor.documentTop - origin
+    const caretBlock = editor.lineBlockAt(caretLine.from)
+    const top = caretBlock.top + start
+    const bottom = caretBlock.bottom + start
+    if (top >= 0 && bottom <= scroll.clientHeight) {
+      const row = renderedRow(editor, caretLine.from)
+      const pinnedTop = row ? row.getBoundingClientRect().top - origin : top
+      return { pos: caretLine.from, top: pinnedTop }
     }
     if (!scroll.scrollTop) return
-    for (const { table, header } of modeTables(editor, article)) {
+    for (const { table, header } of modeTables(editor)) {
       const bounds = table.getBoundingClientRect()
       if (bounds.top > origin || bounds.bottom <= origin) continue
       for (const row of table.rows) {
@@ -399,78 +338,13 @@
         return { pos: editor.state.doc.line(line).from, top: rect.top - origin }
       }
     }
-    if (article) {
-      const blocks = article.querySelectorAll<HTMLElement>(readAnchors)
-      for (const block of blocks) {
-        const rect = block.getBoundingClientRect()
-        const pos = Number(block.dataset.notePos)
-        const fmEnd = Number(block.dataset.notePosEnd)
-        if (Number.isInteger(fmEnd) && fmEnd > 0 && rect.top < origin && rect.bottom > origin + scroll.clientHeight && rect.height > 0) {
-          const ratio = Math.min(1, Math.max(0, (origin - rect.top) / rect.height))
-          return { pos: Math.min(editor.state.doc.length, Math.round(ratio * fmEnd)), top: 0 }
-        }
-        if ((rect.top >= origin || rect.bottom > origin + scroll.clientHeight) && Number.isInteger(pos) && pos >= 0 && pos <= editor.state.doc.length) {
-          // A single trailing line of the previous section can reflow or disappear
-          // in the other layout. Prefer the adjacent heading near the top edge.
-          const next = block.nextElementSibling
-          if (block.matches('p') && next instanceof HTMLElement && next.matches('h1,h2,h3,h4,h5,h6')) {
-            const top = next.getBoundingClientRect().top - origin
-            const heading = Number(next.dataset.notePos)
-            const lineHeight = parseFloat(getComputedStyle(block).lineHeight)
-            if (rect.height <= lineHeight + 1 && rect.top - origin < lineHeight &&
-                Number.isInteger(heading) && heading >= pos && heading <= editor.state.doc.length)
-              return { pos: heading, top }
-          }
-          return { pos, top: rect.top - origin }
-        }
-      }
-      return
-    }
     const doc = editor.state.doc
-    const start = editor.documentTop - origin
     const block = editor.lineBlockAtHeight(-start)
     let line = doc.lineAt(block.from)
-    // Keep a partially visible wrapped paragraph in place while it has a full
-    // row left. Aligning to the following block shifts it when the text reflows.
-    const keepParagraph = targetMode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
-      block.bottom + start > editor.defaultLineHeight
-    if (!keepParagraph && block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
+    if (block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
       line = doc.line(line.number + 1)
     while (!line.text.trim() && line.number < doc.lines) line = doc.line(line.number + 1)
     return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
-  }
-
-  function applyReadAnchor(
-    currentView: EditorView,
-    article: HTMLElement,
-    scroll: Element,
-    anchor: { pos: number; top: number } | undefined,
-  ) {
-    if (!anchor) {
-      scroll.scrollTop = 0
-      return
-    }
-    let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, article)
-    if (!target) {
-      for (const block of article.querySelectorAll<HTMLElement>(readAnchors)) {
-        if (Number(block.dataset.notePos) > anchor.pos) break
-        target = block
-      }
-    }
-    if (target) {
-      const targetRect = target.getBoundingClientRect()
-      const scrollRect = scroll.getBoundingClientRect()
-      const baseTop = scroll.scrollTop + (targetRect.top - scrollRect.top)
-      const fmEnd = Number(target.dataset.notePosEnd)
-      if (Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
-        const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
-        scroll.scrollTop = Math.max(0, baseTop + ratio * targetRect.height)
-      } else {
-        scroll.scrollTop = Math.max(0, baseTop - anchor.top)
-      }
-    } else {
-      scroll.scrollTop = 0
-    }
   }
 
   function switchToMode(next: NoteMode) {
@@ -479,39 +353,41 @@
     const currentView = view
     if (!currentView || !host) {
       mode = next
-      prevMode = next
       return
     }
     const prev = mode
-    const anchor = captureModeAnchor(currentView, next, prev === 'read' ? readSurfaceEl : undefined)
-    prevMode = next
+    const prevIsRich = prev !== 'source'
+    const nextIsRich = next !== 'source'
+    const nextReadOnly = next === 'read' || editorReadOnly
 
-    if (next === 'read') {
-      // Render Read HTML and align its scrollTop while the Read layer is still
-      // visibility: hidden, then swap visibility atomically in the same tick.
-      syncReadHtml()
-      flushSync()
-      const scroll = readSurfaceEl?.closest('.note-scroll')
-      if (scroll && readSurfaceEl) {
-        applyReadAnchor(currentView, readSurfaceEl, scroll, anchor)
-      }
-      mode = 'read'
+    // Live <-> Read shares the exact same Live Preview surface and scroll container:
+    // toggle readOnly + readModeFacet in place with zero layout or scroll change.
+    if (prevIsRich && nextIsRich) {
+      prevEffectiveReadOnly = nextReadOnly
+      host.classList.toggle('read-mode', next === 'read')
+      currentView.dispatch({
+        effects: [
+          readModeCompartment.reconfigure(readModeFacet.of(next === 'read')),
+          readOnlyCompartment.reconfigure(EditorState.readOnly.of(nextReadOnly)),
+        ],
+      })
+      mode = next
       return
     }
 
+    // Source <-> Live/Read: capture anchor, swap classes + compartments synchronously,
+    // flush CM6 measurement via coordsAtPos, and settle scrollTop before paint.
+    const anchor = captureModeAnchor(currentView)
     const pos = anchor?.pos ?? 0
-    // Apply target CSS class and CodeMirror reconfiguration while still hidden
-    // (from Read) or within the same paint frame (Source <-> Live), then force a
-    // synchronous CM6 layout measure via coordsAtPos so scrollTop settles before
-    // the browser paints.
-    host.classList.toggle('live-preview', next === 'live')
+    prevEffectiveReadOnly = nextReadOnly
+    host.classList.toggle('live-preview', nextIsRich)
+    host.classList.toggle('read-mode', next === 'read')
     const effects = [
+      livePreviewCompartment.reconfigure(nextIsRich ? livePreviewExtensions() : []),
+      readModeCompartment.reconfigure(readModeFacet.of(next === 'read')),
+      readOnlyCompartment.reconfigure(EditorState.readOnly.of(nextReadOnly)),
       EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 }),
     ]
-    if (prevEditMode !== next) {
-      prevEditMode = next
-      effects.unshift(livePreviewCompartment.reconfigure(next === 'live' ? livePreviewExtensions() : []))
-    }
     currentView.dispatch({ effects })
     const scroll = currentView.scrollDOM
     if (anchor) {
@@ -533,14 +409,9 @@
   }
 
   export function jumpToHeading(id: string) {
-    if (mode === 'read') {
-      panel.querySelector('.note-read')?.querySelector(`#${CSS.escape(id)}`)?.scrollIntoView({ block: 'start' })
-      return
-    }
     const heading = outline.find((item) => item.id === id)
-    if (!heading) return
+    if (!heading || !view) return
     const positions: number[] = []
-    // Use the same parser as Read so both modes agree on where a heading starts.
     // CodeMirror positions count normalized line breaks as one character.
     const docText = view.state.doc.toString()
     const fm = parseFrontmatter(docText)
@@ -561,7 +432,10 @@
     if (matches.length !== positions.length) return
     const position = positions[matches.findIndex((item) => item.id === id)]
     if (position === undefined) return
-    view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: 'start' }) })
+    view.dispatch({
+      selection: mode === 'read' ? undefined : { anchor: position },
+      effects: EditorView.scrollIntoView(position, { y: 'start' }),
+    })
     view.focus()
   }
 
@@ -570,7 +444,7 @@
     const currentView = view
     if (!currentView || prevMediaUrl === undefined || prevMediaUrl === url) return
     prevMediaUrl = url
-    if (url && untrack(() => mode === 'live' && session.text.includes('!['))) {
+    if (url && untrack(() => mode !== 'source' && session.text.includes('!['))) {
       currentView.dispatch({ effects: refreshImagesEffect.of(null) })
     }
   })
@@ -584,7 +458,7 @@
     const currentView = view
     if (!currentView || prevHighlightKey === undefined || prevHighlightKey === key) return
     prevHighlightKey = key
-    if (untrack(() => mode === 'live' && session.text.includes('=='))) {
+    if (untrack(() => mode !== 'source' && session.text.includes('=='))) {
       currentView.dispatch({ effects: refreshHighlightsEffect.of(null) })
     }
   })
@@ -606,10 +480,10 @@
     if (!fragment) return
     await session.waitForLoad()
     if (session.isDisposed) return
-    switchToMode('read')
+    if (mode === 'source') switchToMode('read')
     await tick()
     if (session.isDisposed) return
-    panel?.querySelector('.note-read')?.querySelector(`#${CSS.escape(fragment)}`)?.scrollIntoView({ block: 'start' })
+    jumpToHeading(fragment)
   }
 
   export async function navigateToLocation(line: number, column: number) {
@@ -657,7 +531,7 @@
       renderHtml: renderMarkdown,
       onOpenFile,
       onOpenLink: openNoteOrExternalLink,
-      onCodeAction: handleReadClick,
+      onCodeAction: handleEmbedCodeAction,
     })
   }
 
@@ -687,20 +561,10 @@
     return unresolvedDestinations.has(normalizeLinkKey(href))
   }
 
-  function applyReadUnresolvedLinks() {
-    if (mode !== 'read' || !panel) return
-    const links = panel.querySelectorAll<HTMLAnchorElement>('.note-read a[href]')
-    for (const anchor of links) {
-      const href = anchor.getAttribute('href') ?? ''
-      anchor.classList.toggle('read-link-unresolved', isHrefUnresolved(href))
-    }
-  }
-
   function notifyUnresolvedLinksChanged() {
-    if (view && mode === 'live') {
+    if (view && mode !== 'source') {
       view.dispatch({ effects: refreshLinksEffect.of(null) })
     }
-    applyReadUnresolvedLinks()
   }
 
   async function refreshUnresolvedLinks() {
@@ -788,34 +652,8 @@
     }
   }
 
-  async function handleReadClick(event: MouseEvent) {
+  async function handleEmbedCodeAction(event: MouseEvent) {
     const element = event.target as Element
-    const fmWrapButton = element.closest<HTMLButtonElement>('.read-fm-wrap')
-    if (fmWrapButton && event.type === 'click') {
-      event.preventDefault()
-      const card = fmWrapButton.closest('.read-fm-card, .read-fm-invalid')
-      const wrapped = card ? card.classList.toggle('wrapped') : false
-      fmWrapButton.classList.toggle('active', wrapped)
-      fmWrapButton.setAttribute('aria-pressed', String(wrapped))
-      return
-    }
-    const fmCopyButton = element.closest<HTMLButtonElement>('.read-fm-copy')
-    if (fmCopyButton && event.type === 'click') {
-      event.preventDefault()
-      const raw = extractRawFrontmatterBlock(session.text)
-      if (raw === null) return
-      try {
-        await navigator.clipboard.writeText(raw)
-        fmCopyButton.replaceChildren(makeIconSvg('check', 13))
-        fmCopyButton.classList.add('copied')
-        setTimeout(() => {
-          if (!fmCopyButton.isConnected) return
-          fmCopyButton.replaceChildren(makeIconSvg('copy', 13))
-          fmCopyButton.classList.remove('copied')
-        }, 1500)
-      } catch (reason) { console.error(reason) }
-      return
-    }
     const wrapButton = element.closest<HTMLButtonElement>('.read-code-wrap')
     if (wrapButton && event.type === 'click') {
       event.preventDefault()
@@ -841,51 +679,6 @@
           copyButton.classList.remove('copied')
         }, 1500)
       } catch (reason) { console.error(reason) }
-      return
-    }
-    if (event.type === 'auxclick' && event.button !== 1) return
-    const link = element.closest('a')
-    if (!link || !session.path) return
-    event.preventDefault()
-    const newTab = event.button === 1 || event.ctrlKey || event.metaKey
-    const href = link.getAttribute('href') ?? ''
-    await openNoteOrExternalLink(href, newTab, link.dataset.noteBase || session.path)
-  }
-
-  function linkMousedown(event: MouseEvent) {
-    if (event.button === 1 && (event.target as Element).closest('a')) event.preventDefault()
-  }
-
-  function linkHandler(node: HTMLElement, _html: string) {
-    node.addEventListener('click', handleReadClick)
-    node.addEventListener('auxclick', handleReadClick)
-    node.addEventListener('mousedown', linkMousedown)
-    startReadMedia(node)
-    applyReadUnresolvedLinks()
-    startReadTextEmbeds(node, readEmbedDeps)
-    const embedCodeObservers: IntersectionObserver[] = []
-    startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
-    let codeObserver = observeReadCodeBlocks(node)
-    return {
-      update() {
-        codeObserver?.disconnect()
-        while (embedCodeObservers.length) embedCodeObservers.pop()?.disconnect()
-        if (!rendered) return
-        startReadMedia(node)
-        applyReadUnresolvedLinks()
-        startReadTextEmbeds(node, readEmbedDeps)
-        startReadMarkdownEmbeds(node, embedCodeObservers, readEmbedDeps)
-        codeObserver = observeReadCodeBlocks(node)
-      },
-      destroy: () => {
-        codeObserver?.disconnect()
-        codeObserver = null
-        while (embedCodeObservers.length) embedCodeObservers.pop()?.disconnect()
-        stopReadMedia(node)
-        node.removeEventListener('click', handleReadClick)
-        node.removeEventListener('auxclick', handleReadClick)
-        node.removeEventListener('mousedown', linkMousedown)
-      },
     }
   }
 
@@ -903,7 +696,6 @@
   }
 
   function setDocument(content: string, reason: DocumentLoadReason) {
-    const outerScroller = panel?.querySelector<HTMLElement>('.note-scroll') ?? null
     const transfer = reason === 'initial' ? pendingTransfer : undefined
     if (reason === 'initial') pendingTransfer = undefined
     const restored = transfer?.historyJson !== undefined
@@ -917,7 +709,7 @@
         )
       : false
     if (!restored) {
-      replaceEditorDocument(view, content, extensions(transfer?.savedText || content), reason, outerScroller)
+      replaceEditorDocument(view, content, extensions(transfer?.savedText || content), reason, null)
       if (transfer?.selection) {
         const len = view.state.doc.length
         view.dispatch({
@@ -927,7 +719,7 @@
           },
         })
       }
-      if (reason === 'initial' && mode === 'live' && !transfer) {
+      if (reason === 'initial' && mode !== 'source' && !transfer) {
         const prefix = extractFrontmatterPrefix(view.state.doc)
         const fm = prefix ? parseFrontmatter(prefix) : null
         if (fm && fm.kind === 'valid' && fm.bodyStart > fm.blockTo && fm.bodyStart <= view.state.doc.length) {
@@ -936,7 +728,6 @@
       }
     }
     cursor = editorCursor(view.state)
-    prevEditMode = mode === 'live' ? 'live' : 'source'
     void refreshUnresolvedLinks()
   }
 
@@ -983,9 +774,10 @@
       wordWrapCompartment.of(wordWrapExtension(wordWrap)),
       tabSizeCompartment.of(tabSizeExtension(tabSize)),
       findReplaceCompartment.of(inNoteReplaceExtension(editorPreferences.find_replace)),
-      livePreviewCompartment.of(mode === 'live' ? livePreviewExtensions() : []),
+      livePreviewCompartment.of(mode !== 'source' ? livePreviewExtensions() : []),
+      readModeCompartment.of(readModeFacet.of(mode === 'read')),
       editableCompartment.of(EditorView.editable.of(!editorReadOnly)),
-      readOnlyCompartment.of(EditorState.readOnly.of(editorReadOnly)),
+      readOnlyCompartment.of(EditorState.readOnly.of(effectiveReadOnly)),
       attachmentInputExtensions(),
       selectionToolbarExtension(() => selectionToolbar, () => highlightColors),
       EditorView.updateListener.of((update) => {
@@ -1005,11 +797,10 @@
       }).catch(console.error)
     }
     prevReadOnly = editorReadOnly
+    prevEffectiveReadOnly = effectiveReadOnly
     prevFindReplace = editorPreferences.find_replace
     prevLineNumbers = showLineNumbers
     prevWordWrap = wordWrap
-    prevMode = mode
-    prevEditMode = mode === 'live' ? 'live' : 'source'
     prevMediaUrl = effectiveMediaUrl
     prevHighlightKey = highlightPaletteKey(highlightColors)
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
@@ -1087,29 +878,9 @@
     return true
   }
   export function focusEditor() {
-    if (mode === 'read') {
-      readSurfaceEl?.focus()
-      return
-    }
     if (view && !editorReadOnly) view.focus()
   }
   export function openFind() {
-    if (mode === 'read') {
-      if (readSearchOpen) {
-        const input = panel?.querySelector<HTMLInputElement>('.read-search input')
-        input?.focus()
-        input?.select()
-      } else {
-        const selection = window.getSelection()
-        if (selection && !selection.isCollapsed && readSurfaceEl?.contains(selection.anchorNode) &&
-            readSurfaceEl.contains(selection.focusNode)) {
-          const text = selection.toString()
-          if (text && !text.includes('\n')) readFindQuery = text
-        }
-        readSearchOpen = true
-      }
-      return
-    }
     if (view) openFindInEditor(view)
   }
 </script>
@@ -1152,9 +923,6 @@
       </div>
     {/if}
   </div>
-  {#if readSearchOpen && mode === 'read' && readSurfaceEl}
-    <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
-  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="note-viewport" onmousedown={handleSheetMousedown}>
     {#if !session.path}
@@ -1165,28 +933,11 @@
     {/if}
     <div
       class="note-content"
-      class:live-preview={mode === 'live'}
-      class:mode-kept-hidden={mode === 'read'}
-      aria-hidden={!session.path || mode === 'read'}
+      class:live-preview={mode !== 'source'}
+      class:read-mode={mode === 'read'}
       hidden={!session.path}
       bind:this={host}
     ></div>
-    <div
-      class="note-scroll note-read-scroll"
-      class:mode-kept-hidden={mode !== 'read'}
-      aria-hidden={!session.path || mode !== 'read'}
-      hidden={!session.path}
-    >
-      <div class="note-sheet">
-        <article
-          class="note-content note-read"
-          class:mode-kept-hidden={mode !== 'read'}
-          tabindex="-1"
-          bind:this={readSurfaceEl}
-          use:linkHandler={rendered}
-        >{@html rendered}</article>
-      </div>
-    </div>
   </div>
   {#if session.message || session.error || session.historyFailure || missingLinkTarget || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}
     <div class="note-notices">

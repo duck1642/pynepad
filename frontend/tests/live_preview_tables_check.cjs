@@ -253,15 +253,18 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     assert.ok(persistedTable.includes('| EditedCell |  |  |  |  |  |  |  |'), 'Empty body cell is saved as an empty Markdown cell');
     assert.ok(persistedTable.includes('|  |  |  |  |  |  |  |  |'), 'Added empty row is saved with all table columns');
 
-    // Verify Read mode renders the updated table with rounded full-grid borders and matching content-fit behavior
+    // Verify Read mode renders the updated table on the unified read-only surface
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
-    await panel.locator('.note-read .read-table-wrap table').waitFor();
-    assert.equal(await panel.locator('.note-read .read-table-wrap table tbody td').first().textContent(), 'EditedCell');
-    assert.equal(await panel.locator('.note-read .read-table-wrap table thead th').count(), 8);
+    await panel.locator('.note-content.read-mode .cm-lp-table').waitFor();
+    assert.equal(await panel.locator('.note-content.read-mode .cm-lp-table tbody td').first().textContent(), 'EditedCell');
+    assert.equal(await panel.locator('.note-content.read-mode .cm-lp-table thead th').count(), 8);
     assert.equal(
-      await panel.locator('.note-read .read-table-wrap table').evaluate((el) => getComputedStyle(el).borderRadius),
+      await panel.locator('.note-content.read-mode .cm-lp-table').evaluate((el) => getComputedStyle(el).borderRadius),
       '8px',
     );
+    // Clicking a cell in Read mode must not open the cell subview editor
+    await panel.locator('.note-content.read-mode .cm-lp-table tbody td').first().click();
+    assert.equal(await panel.locator('.cm-lp-table-cell-editing').count(), 0);
 
     // 10. Malformed table with extra body cells stays raw Markdown (no silent data loss)
     await page.getByRole('button', { name: 'extra_table.md', exact: true }).click();

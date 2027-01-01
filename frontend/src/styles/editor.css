@@ -286,43 +286,15 @@
   font-weight: var(--font-weight-body, 400);
   line-height: var(--note-leading);
 }
-.note-viewport > .note-content,
-.note-read-scroll {
+.note-viewport > .note-content {
   position: absolute;
   inset: 0;
-}
-.note-viewport > .note-content {
   overflow: hidden;
   cursor: text;
 }
-.note-scroll {
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: 0;
-  background: var(--bg-paper);
-}
-.note-sheet {
-  position: relative;
-  width: 100%;
-  max-width: calc(var(--note-measure) + var(--note-left) + var(--note-right));
-  min-height: 100%;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  padding: var(--note-top) var(--note-right) 42px var(--note-left);
-  background: var(--bg-paper);
-}
 
 .note-content { min-width: 0; min-height: 0; max-width: 100%; cursor: text; }
-.note-sheet > .note-read { flex: 1; }
-.note-content[hidden],
-.note-read-scroll[hidden] { display: none; }
-.note-viewport > .mode-kept-hidden {
-  visibility: hidden;
-  pointer-events: none;
-  overflow: hidden;
-}
+.note-content[hidden] { display: none; }
 ::highlight(pynepad-read-search) { background-color: var(--read-search-bg); color: inherit; }
 ::highlight(pynepad-read-search-active) { background-color: var(--read-search-active-bg); color: inherit; }
 

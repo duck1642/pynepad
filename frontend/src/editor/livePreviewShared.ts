@@ -4,11 +4,12 @@ import type { Tree } from '@lezer/common'
 const INITIAL_BLOCK_PARSE_TARGET = 24_000
 const INITIAL_BLOCK_PARSE_BUDGET_MS = 25
 
-import { EditorSelection, StateField, type Text } from '@codemirror/state'
+import { EditorSelection, StateField, type EditorState, type Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { liveFrontmatterField } from './frontmatterLive'
 import { toggleCodeWrapEffect } from './livePreviewWidgets'
+import { isReadMode } from './readModeState'
 
 export function getFrontmatterBlockTo(state: EditorView['state']): number {
   const info = state.field(liveFrontmatterField, false)?.info
@@ -71,14 +72,16 @@ export function getFencedCodeInfo(
   }
 }
 
-export function isCursorInRange(state: { selection: EditorSelection }, from: number, to: number): boolean {
+export function isCursorInRange(state: { selection: EditorSelection; facet?: EditorState['facet'] }, from: number, to: number): boolean {
+  if (isReadMode(state)) return false
   for (const range of state.selection.ranges) {
     if (range.from <= to && range.to >= from) return true
   }
   return false
 }
 
-export function isCursorOnLine(state: { doc: Text; selection: EditorSelection }, from: number, to: number): boolean {
+export function isCursorOnLine(state: { doc: Text; selection: EditorSelection; facet?: EditorState['facet'] }, from: number, to: number): boolean {
+  if (isReadMode(state)) return false
   const startLine = state.doc.lineAt(from).number
   const endLine = state.doc.lineAt(to).number
   for (const range of state.selection.ranges) {

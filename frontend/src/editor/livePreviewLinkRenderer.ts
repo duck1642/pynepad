@@ -2,6 +2,7 @@ import { Decoration } from '@codemirror/view'
 import type { EditorState, Range } from '@codemirror/state'
 import type { SyntaxNode } from '@lezer/common'
 import { isCursorInRange } from './livePreviewShared'
+import { isReadMode } from './readModeState'
 import type { LivePreviewOptions } from './livePreview'
 
 function extractLinkHref(state: EditorState, node: SyntaxNode): string {
@@ -25,9 +26,10 @@ export function renderInlineLink(
     const labelFrom = marks[0].to
     const labelTo = marks[1].from
     if (labelFrom < labelTo) {
-      const attributes: Record<string, string> = { 'data-lp-href': href }
+      const readMode = isReadMode(state)
+      const attributes: Record<string, string> = { 'data-lp-href': href, role: 'link' }
       if (href) {
-        attributes.title = `${href} (Ctrl+Click to open)`
+        attributes.title = readMode ? href : `${href} (Ctrl+Click to open)`
       }
       const isLocal = Boolean(href) && !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href)
       const unresolved = isLocal && Boolean(options.isLinkUnresolved?.(href))

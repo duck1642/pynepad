@@ -231,7 +231,8 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         const highlightsRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshHighlightsEffect)))
         const linksRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLinksEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || linksRefreshed || wrapToggled) {
+        const reconfigured = update.transactions.some((tr) => tr.reconfigured)
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || linksRefreshed || wrapToggled || reconfigured) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
       }
@@ -242,7 +243,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const imageBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildImageBlocks(state, options),
     update(deco, tr) {
-      if (tr.effects.some((e) => e.is(treeGrowthEffect) || e.is(refreshImagesEffect))) {
+      if (tr.reconfigured || tr.effects.some((e) => e.is(treeGrowthEffect) || e.is(refreshImagesEffect))) {
         return buildImageBlocks(tr.state, options, tr.effects.some((e) => e.is(treeGrowthEffect)))
       }
       if (!tr.docChanged) return deco
@@ -256,7 +257,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const tableBlocksField = StateField.define<DecorationSet>({
     create: (state) => buildTableBlocks(state, getBlockSyntaxTree(state, false), getFrontmatterBlockTo(state)),
     update(deco, tr) {
-      if (tr.effects.some((e) => e.is(treeGrowthEffect))) return buildTableBlocks(tr.state, getBlockSyntaxTree(tr.state, true), getFrontmatterBlockTo(tr.state))
+      if (tr.reconfigured || tr.effects.some((e) => e.is(treeGrowthEffect))) return buildTableBlocks(tr.state, getBlockSyntaxTree(tr.state, tr.effects.some((e) => e.is(treeGrowthEffect))), getFrontmatterBlockTo(tr.state))
       if (!tr.docChanged) return deco
       const mapped = deco.map(tr.changes)
       if (!changeAffectsTables(tr, deco)) return mapped
@@ -271,7 +272,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     update(deco, tr) {
       const treeGrew = tr.effects.some((e) => e.is(treeGrowthEffect))
       const wrapToggled = tr.effects.some((e) => e.is(toggleCodeWrapEffect))
-      if (tr.docChanged || tr.selection || treeGrew || wrapToggled) {
+      if (tr.docChanged || tr.selection || tr.reconfigured || treeGrew || wrapToggled) {
         return buildCodeBlocks(tr.state, getBlockSyntaxTree(tr.state, treeGrew), getFrontmatterBlockTo(tr.state), options)
       }
       return deco

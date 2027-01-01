@@ -20,6 +20,7 @@ import {
 import { isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml'
 import { extractRawFrontmatterBlock, findFrontmatterBounds } from './frontmatter.ts'
 import { noteText } from './noteLineEndings.ts'
+import { isReadMode } from './readModeState.ts'
 
 export type LiveFrontmatterMark = {
   from: number
@@ -285,6 +286,8 @@ export function inspectLiveFrontmatter(doc: Text): LiveFrontmatterInfo {
 const SVG_WRAP = '<path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/>'
 const SVG_COPY = '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'
 const SVG_CHECK = '<path d="M20 6 9 17l-5-5"/>'
+const SVG_CHEVRON_DOWN = '<polyline points="6 9 12 15 18 9"/>'
+const SVG_CHEVRON_RIGHT = '<polyline points="9 18 15 12 9 6"/>'
 
 function makeHeaderIcon(markup: string, size: number): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -315,12 +318,46 @@ export const frontmatterWrappedField = StateField.define<boolean>({
   },
 })
 
-function buildFrontmatterHeaderBar(view: EditorView, wrapped: boolean): HTMLElement {
+function buildFrontmatterHeaderBar(view: EditorView, wrapped: boolean, folded: boolean): HTMLElement {
   const bar = document.createElement('div')
   bar.className = 'cm-lp-code-header cm-lp-fm-header'
+
+  const foldBtn = document.createElement('button')
+  foldBtn.type = 'button'
+  foldBtn.className = 'cm-lp-fm-fold-btn'
+  foldBtn.setAttribute('aria-expanded', String(!folded))
+  foldBtn.setAttribute('aria-label', folded ? 'Expand frontmatter' : 'Collapse frontmatter')
+  foldBtn.title = folded ? 'Expand frontmatter' : 'Collapse frontmatter'
+  foldBtn.appendChild(makeHeaderIcon(folded ? SVG_CHEVRON_RIGHT : SVG_CHEVRON_DOWN, 13))
   const label = document.createElement('span')
   label.className = 'cm-lp-code-lang'
   label.textContent = 'Frontmatter'
+  foldBtn.appendChild(label)
+  foldBtn.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  })
+  foldBtn.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const fmState = view.state.field(liveFrontmatterField, false)
+    const info = fmState?.info
+    if (!info || info.kind === 'none') return
+    const openLine = view.state.doc.line(info.startLine)
+    const from = openLine.to
+    const to = info.blockTo
+    if (to <= from) return
+    if (fmState.folded) {
+      view.dispatch({ effects: unfoldEffect.of({ from, to }) })
+    } else {
+      const targetAnchor = info.blockTo < view.state.doc.length ? Math.min(view.state.doc.length, info.blockTo + 1) : openLine.from
+      const touchesFm = selectionTouches(view.state.selection, info.blockFrom, info.blockTo)
+      view.dispatch({
+        effects: foldEffect.of({ from, to }),
+        selection: touchesFm ? { anchor: targetAnchor } : undefined,
+      })
+    }
+  })
 
   const actions = document.createElement('span')
   actions.className = 'cm-lp-code-actions'
@@ -370,29 +407,32 @@ function buildFrontmatterHeaderBar(view: EditorView, wrapped: boolean): HTMLElem
   })
 
   actions.append(wrapBtn, copyBtn)
-  bar.append(label, actions)
+  bar.append(foldBtn, actions)
   return bar
 }
 
 export class FrontmatterHeaderWidget extends WidgetType {
   readonly wrapped: boolean
   readonly error: string
+  readonly folded: boolean
 
-  constructor(wrapped: boolean, error: string) {
+  constructor(wrapped: boolean, error: string, folded = false) {
     super()
     this.wrapped = wrapped
     this.error = error
+    this.folded = folded
   }
 
   eq(other: FrontmatterHeaderWidget): boolean {
-    return other.wrapped === this.wrapped && other.error === this.error
+    return other.wrapped === this.wrapped && other.error === this.error && other.folded === this.folded
   }
 
   toDOM(view: EditorView): HTMLElement {
     const shell = document.createElement('div')
-    shell.className = 'cm-lp-fm-header-shell'
-    shell.appendChild(buildFrontmatterHeaderBar(view, this.wrapped))
-    if (this.error) {
+    shell.className = `cm-lp-fm-header-shell${this.folded ? ' cm-lp-fm-header-folded' : ''}`
+    shell.contentEditable = 'false'
+    shell.appendChild(buildFrontmatterHeaderBar(view, this.wrapped, this.folded))
+    if (this.error && !this.folded) {
       const banner = document.createElement('div')
       banner.className = 'cm-lp-fm-invalid-banner'
       banner.title = this.error
@@ -545,6 +585,7 @@ export class FrontmatterFrameWidget extends WidgetType {
   readonly isInvalid: boolean
   readonly error: string
   readonly lines: FrameLineData[]
+  readonly wrapped: boolean
   readonly signature: string
 
   constructor(
@@ -554,6 +595,7 @@ export class FrontmatterFrameWidget extends WidgetType {
     isInvalid: boolean,
     error: string,
     lines: FrameLineData[],
+    wrapped = false,
   ) {
     super()
     this.rawInner = rawInner
@@ -562,6 +604,7 @@ export class FrontmatterFrameWidget extends WidgetType {
     this.isInvalid = isInvalid
     this.error = error
     this.lines = lines
+    this.wrapped = wrapped
     this.signature = lines
       .map((l) => `${l.lineFrom}:${l.segments.map((s) => `${s.from}-${s.to}:${s.cls ?? ''}:${s.href ?? ''}`).join(',')}`)
       .join('|')
@@ -574,6 +617,7 @@ export class FrontmatterFrameWidget extends WidgetType {
       && other.bodyEndPos === this.bodyEndPos
       && other.isInvalid === this.isInvalid
       && other.error === this.error
+      && other.wrapped === this.wrapped
       && other.signature === this.signature
     )
   }
@@ -581,7 +625,8 @@ export class FrontmatterFrameWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const frame = document.createElement('div')
     frame.className = 'cm-lp-fm-frame'
-    frame.appendChild(buildFrontmatterHeaderBar(view, false))
+    frame.contentEditable = 'false'
+    frame.appendChild(buildFrontmatterHeaderBar(view, this.wrapped, false))
 
     if (this.isInvalid) {
       const banner = document.createElement('div')
@@ -592,7 +637,8 @@ export class FrontmatterFrameWidget extends WidgetType {
     }
 
     const pre = document.createElement('pre')
-    pre.className = 'cm-lp-fm-scroll'
+    pre.className = `cm-lp-fm-scroll${this.wrapped ? ' cm-lp-fm-wrapped' : ''}`
+    pre.tabIndex = -1
     if (this.isInvalid) {
       pre.textContent = this.rawInner
     } else {
@@ -618,9 +664,14 @@ export class FrontmatterFrameWidget extends WidgetType {
 
     pre.addEventListener('mousedown', (event) => {
       if (event.button !== 0) return
-      if (event.target instanceof Element && event.target.closest('[data-lp-href]') && (event.ctrlKey || event.metaKey)) {
+      const onLink = event.target instanceof Element && Boolean(event.target.closest('[data-lp-href]'))
+      const readOnly = view.state.readOnly || isReadMode(view.state)
+      if (onLink && (readOnly || event.ctrlKey || event.metaKey)) {
         return
       }
+      // Keep native text selection inside the passive widget without letting CodeMirror move its selection into the block.
+      event.stopPropagation()
+      if (readOnly) return
       const startX = event.clientX
       const startY = event.clientY
       const onMouseUp = (upEvent: MouseEvent) => {
@@ -672,7 +723,8 @@ export class FrontmatterFrameWidget extends WidgetType {
       const target = event.target
       if (target instanceof Element && target.closest('[data-lp-href]')) {
         const me = event as MouseEvent
-        if (me.button === 1 || (me.button === 0 && (me.ctrlKey || me.metaKey))) return false
+        const inRead = Boolean(target.closest('.read-mode'))
+        if (me.button === 1 || (me.button === 0 && (inRead || me.ctrlKey || me.metaKey))) return false
       }
     }
     return true
@@ -710,7 +762,7 @@ function selectionTouches(selection: EditorSelection, from: number, to: number):
 }
 
 export function buildLiveFrontmatterDecorations(
-  state: { doc: Text; selection: EditorSelection; field?: <T>(f: StateField<T>, require?: false) => T | undefined },
+  state: { doc: Text; selection: EditorSelection; field?: <T>(f: StateField<T>, require?: false) => T | undefined; facet?: EditorState['facet'] },
   info: LiveFrontmatterInfo,
   wrapped = false,
   folded = false,
@@ -719,18 +771,20 @@ export function buildLiveFrontmatterDecorations(
 
   const { doc, selection } = state
   const ranges: Range<Decoration>[] = []
-  const isActive = (from: number, to: number) => selectionTouches(selection, from, to)
+  const readOnlyMode = isReadMode(state)
+  const isActive = (from: number, to: number) => !readOnlyMode && selectionTouches(selection, from, to)
   const blockActive = isActive(info.blockFrom, info.blockTo)
 
-  // Inactive + unwrapped + unfolded: render single frame widget with stationary header & local horizontal scroll.
+  // Inactive + unfolded (both wrapped and unwrapped): render single frame widget
+  // with stationary header, fold toggle, clean text selection, and zero ghost --- rows.
   // Never emit FrontmatterFrameWidget while folded, otherwise Decoration.replace(blockFrom..blockTo) collides with the fold.
-  if (!blockActive && !wrapped && !folded) {
+  if (!blockActive && !folded) {
     if (info.kind === 'invalid') {
       const rawBlock = doc.sliceString(info.blockFrom, info.blockTo)
       ranges.push(
         Decoration.replace({
           block: true,
-          widget: new FrontmatterFrameWidget(rawBlock, info.blockFrom, info.blockTo, true, info.error, []),
+          widget: new FrontmatterFrameWidget(rawBlock, info.blockFrom, info.blockTo, true, info.error, [], wrapped),
         }).range(info.blockFrom, info.blockTo),
       )
       return Decoration.set(ranges, true)
@@ -749,16 +803,16 @@ export function buildLiveFrontmatterDecorations(
     ranges.push(
       Decoration.replace({
         block: true,
-        widget: new FrontmatterFrameWidget(rawInner, bodyStartPos, bodyEndPos, false, '', frameLines),
+        widget: new FrontmatterFrameWidget(rawInner, bodyStartPos, bodyEndPos, false, '', frameLines, wrapped),
       }).range(info.blockFrom, info.blockTo),
     )
     return Decoration.set(ranges, true)
   }
 
-  // Active OR wrapped: stationary header above editable CodeMirror lines.
+  // Active OR folded: stationary header above editable/folded CodeMirror lines.
   ranges.push(
     Decoration.widget({
-      widget: new FrontmatterHeaderWidget(wrapped, info.kind === 'invalid' ? info.error : ''),
+      widget: new FrontmatterHeaderWidget(wrapped, info.kind === 'invalid' ? info.error : '', folded),
       block: true,
       side: -1,
     }).range(info.blockFrom),
@@ -770,6 +824,7 @@ export function buildLiveFrontmatterDecorations(
       const classes = ['cm-lp-fm-line', 'cm-lp-fm-raw-line', 'cm-lp-fm-with-header']
       if (wrapped) classes.push('cm-lp-fm-wrapped')
       if (n === info.startLine) classes.push('cm-lp-fm-top')
+      if (folded && n === info.startLine) classes.push('cm-lp-fm-folded-line')
       if (n === info.endLine || (folded && n === info.startLine)) classes.push('cm-lp-fm-bottom')
       if (isActive(line.from, line.to)) classes.push('cm-lp-fm-active-line')
       ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
@@ -783,6 +838,7 @@ export function buildLiveFrontmatterDecorations(
     const classes = ['cm-lp-fm-line', 'cm-lp-fm-with-header']
     if (wrapped) classes.push('cm-lp-fm-wrapped')
     if (n === info.startLine) classes.push('cm-lp-fm-top')
+    if (folded && n === info.startLine) classes.push('cm-lp-fm-folded-line')
     if (n === info.endLine || (folded && n === info.startLine)) classes.push('cm-lp-fm-bottom')
     if (active) classes.push('cm-lp-fm-active-line')
     ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
@@ -790,7 +846,7 @@ export function buildLiveFrontmatterDecorations(
     if (n === info.startLine || n === info.endLine) {
       const fenceFrom = n === info.startLine ? info.blockFrom : line.from
       if (line.to > fenceFrom) {
-        const showFence = blockActive || (folded && n === info.startLine)
+        const showFence = blockActive && !folded
         ranges.push((showFence ? Decoration.mark({ class: 'cm-lp-fm-punct' }) : HIDE_DECO).range(fenceFrom, line.to))
       }
     } else if (!info.multilineScalarLines.has(n)) {
@@ -977,9 +1033,10 @@ export const liveFrontmatterField = StateField.define<LiveFrontmatterState>({
   update(value, tr) {
     const wrapToggled = tr.effects.some((e) => e.is(toggleFrontmatterWrapEffect))
     const foldToggled = tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
+    const readModeChanged = isReadMode(tr.startState) !== isReadMode(tr.state)
     const wrapped = tr.state.field(frontmatterWrappedField, false) ?? false
-    if (!tr.docChanged && !tr.selection && !wrapToggled && !foldToggled) return value
-    if (wrapToggled) {
+    if (!tr.docChanged && !tr.selection && !wrapToggled && !foldToggled && !readModeChanged) return value
+    if (wrapToggled || readModeChanged) {
       const folded = isFrontmatterFolded(tr.state, value.info)
       return {
         info: value.info,

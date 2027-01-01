@@ -49,9 +49,9 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.ok(!(await page.evaluate(() => window.linkReadCalls)).includes('outside.md'));
 
     await source.getByRole('button', { name: 'Read', exact: true }).click();
-    await source.getByRole('link', { name: 'Good', exact: true }).click();
+    await source.locator('.note-content.read-mode .cm-lp-link', { hasText: 'Good' }).click();
     const linkedNote = page.locator('.note-panel[data-note-path="nested/Guide Note.md"]:not(.inactive)');
-    await linkedNote.locator('.note-read').getByText('Valid linked note.', { exact: true }).waitFor();
+    await linkedNote.locator('.note-content.live-preview').getByText('Valid linked note.', { exact: true }).waitFor();
     assert.ok((await page.locator('.document-tab-select').allTextContents()).some((text) => text.includes('Guide Note.md')));
     assert.deepEqual(await page.evaluate(() => window.linkResolveCalls.at(-1)), {
       path: 'nested/Guide Note.md',

@@ -31,11 +31,11 @@ withNoteCheckPage(async ({ page, notePanel }) => {
     for (const width of [1200, 480]) {
       await page.setViewportSize({ width, height: 640 });
       await page.waitForTimeout(150);
-      const info = await page.evaluate((isRead) => {
-        const inlineCode = document.querySelector(isRead ? '.note-read p code' : '.cm-lp-inline-code');
-        const highlight = document.querySelector(isRead ? '.note-read mark.note-highlight' : '.cm-lp-highlight');
-        const fenced = document.querySelector(isRead ? '.note-read pre code' : '.cm-lp-codeblock-scroll code');
-        const root = document.querySelector(isRead ? '.note-read' : '.cm-scroller');
+      const info = await page.evaluate(() => {
+        const inlineCode = document.querySelector('.cm-lp-inline-code');
+        const highlight = document.querySelector('.cm-lp-highlight');
+        const fenced = document.querySelector('.cm-lp-codeblock-scroll code');
+        const root = document.querySelector('.cm-scroller');
         const bdb = (el) => el ? (getComputedStyle(el).boxDecorationBreak || getComputedStyle(el).webkitBoxDecorationBreak) : null;
         return {
           codeBdb: bdb(inlineCode),

@@ -311,6 +311,13 @@
   overflow-y: hidden;
   white-space: pre;
   cursor: text;
+  user-select: text;
+  outline: none;
+}
+.note-content.live-preview .cm-lp-codeblock-scroll::selection,
+.note-content.live-preview .cm-lp-codeblock-scroll *::selection {
+  background: var(--bg-selection);
+  color: inherit;
 }
 .note-content.live-preview .cm-lp-codeblock-scroll code {
   display: block;
@@ -583,6 +590,48 @@
   background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
   overflow: hidden;
 }
+.note-content.live-preview .cm-lp-fm-header-shell.cm-lp-fm-header-folded {
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 4px;
+}
+.note-content.live-preview .cm-lp-fm-header-shell.cm-lp-fm-header-folded .cm-lp-fm-header {
+  padding-bottom: 8px;
+}
+.note-content.live-preview .cm-lp-fm-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 2px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.note-content.live-preview .cm-lp-fm-fold-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.note-content.live-preview .cm-lp-fm-fold-btn:hover .cm-lp-code-lang {
+  color: var(--ink);
+}
+.note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header.cm-lp-fm-top.cm-lp-fm-bottom.cm-lp-fm-folded-line,
+.note-content.live-preview .cm-lp-fm-line.cm-lp-fm-folded-line {
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  overflow: hidden;
+  line-height: 0;
+  font-size: 0;
+}
+.note-content.live-preview .cm-lp-fm-line.cm-lp-fm-folded-line .cm-foldPlaceholder {
+  display: none;
+}
 .note-content.live-preview .cm-lp-fm-header {
   display: flex;
   align-items: center;
@@ -609,6 +658,18 @@
   overflow-y: hidden;
   white-space: pre;
   cursor: text;
+  user-select: text;
+  outline: none;
+}
+.note-content.live-preview .cm-lp-fm-scroll.cm-lp-fm-wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.note-content.live-preview .cm-lp-fm-scroll::selection,
+.note-content.live-preview .cm-lp-fm-scroll *::selection {
+  background: var(--bg-selection);
+  color: inherit;
 }
 .note-content.live-preview .cm-lp-fm-scroll .cm-lp-fm-key { color: var(--ink-muted); }
 .note-content.live-preview .cm-lp-fm-scroll .cm-lp-fm-punct { color: var(--ink-faint); }
@@ -912,6 +973,39 @@
 .note-content.live-preview .cm-lp-table-add-row:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Unified Read mode: same Live Preview surface, read-only interaction styling. */
+.note-content.live-preview.read-mode .cm-cursorLayer {
+  display: none;
+}
+.note-content.live-preview.read-mode .cm-activeLine {
+  background: transparent;
+}
+.note-content.live-preview.read-mode .cm-editor,
+.note-content.live-preview.read-mode .cm-content,
+.note-content.live-preview.read-mode .cm-scroller {
+  cursor: default;
+}
+.note-content.live-preview.read-mode .cm-line {
+  cursor: text;
+}
+.note-content.live-preview.read-mode .cm-lp-link,
+.note-content.live-preview.read-mode .cm-lp-fm-frame [data-lp-href],
+.note-content.live-preview.read-mode .cm-lp-fm-line [data-lp-href] {
+  cursor: pointer;
+}
+.note-content.live-preview.read-mode .cm-lp-checkbox {
+  cursor: default;
+}
+.note-content.live-preview.read-mode .cm-lp-table-add-col-zone,
+.note-content.live-preview.read-mode .cm-lp-table-add-row-zone {
+  visibility: hidden;
+  pointer-events: none;
+}
+.note-content.live-preview.read-mode .cm-lp-table th:hover,
+.note-content.live-preview.read-mode .cm-lp-table td:hover {
+  background: transparent;
 }
 .note-content.live-preview .cm-lp-table-add-col:hover,
 .note-content.live-preview .cm-lp-table-add-row:hover {

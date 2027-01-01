@@ -1,13 +1,15 @@
 import { EditorView } from '@codemirror/view'
 import type { LivePreviewOptions } from './livePreview'
+import { isReadMode } from './readModeState'
 
 export function createLinkHandlers(options: LivePreviewOptions) {
   return EditorView.domEventHandlers({
-    mousedown(event) {
+    mousedown(event, view) {
       if (!(event.target instanceof Element)) return false
+      const readOnlyNav = isReadMode(view.state)
       const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href], .cm-lp-fm-frame [data-lp-href]')
       if (fmLinkEl) {
-        if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+        if (event.button === 1 || (event.button === 0 && (readOnlyNav || event.ctrlKey || event.metaKey))) {
           event.preventDefault()
           return true
         }
@@ -15,30 +17,31 @@ export function createLinkHandlers(options: LivePreviewOptions) {
       }
       const linkEl = event.target.closest<HTMLElement>('.cm-lp-link')
       if (!linkEl) return false
-      if (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey))) {
+      if (event.button === 1 || (event.button === 0 && (readOnlyNav || event.ctrlKey || event.metaKey))) {
         event.preventDefault()
         return true
       }
       return false
     },
-    click(event) {
+    click(event, view) {
       if (!(event.target instanceof Element)) return false
+      const readOnlyNav = isReadMode(view.state)
       const fmLinkEl = event.target.closest<HTMLElement>('.cm-lp-fm-line [data-lp-href], .cm-lp-fm-frame [data-lp-href]')
       if (fmLinkEl) {
-        if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return false
+        if (event.button !== 0 || (!readOnlyNav && !event.ctrlKey && !event.metaKey)) return false
         const href = fmLinkEl.getAttribute('data-lp-href') ?? ''
         if (!href) return false
         event.preventDefault()
-        options.onOpenLink(href, { newTab: event.shiftKey })
+        options.onOpenLink(href, { newTab: event.shiftKey || (readOnlyNav && (event.ctrlKey || event.metaKey)) })
         return true
       }
       const linkEl = event.target.closest<HTMLElement>('.cm-lp-link')
       if (!linkEl || event.button !== 0) return false
-      if (!event.ctrlKey && !event.metaKey) return false
+      if (!readOnlyNav && !event.ctrlKey && !event.metaKey) return false
       const href = linkEl.getAttribute('data-lp-href') ?? ''
       if (!href) return false
       event.preventDefault()
-      options.onOpenLink(href, { newTab: event.shiftKey })
+      options.onOpenLink(href, { newTab: event.shiftKey || (readOnlyNav && (event.ctrlKey || event.metaKey)) })
       return true
     },
     auxclick(event) {
@@ -60,5 +63,4 @@ export function createLinkHandlers(options: LivePreviewOptions) {
       return true
     },
   })
-
 }

@@ -11,8 +11,9 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await notePanel('note.md').locator('.cm-lp-highlight').first().waitFor();
     assert.equal(await notePanel('note.md').locator('.cm-lp-highlight').count(), 2);
     await notePanel('note.md').locator('.note-mode-group').getByRole('button', {name: 'Read'}).click();
-    assert.equal(await notePanel('note.md').locator('.note-read mark[data-highlight="blue"]').innerText(), 'Blue');
-    assert.equal(await notePanel('note.md').locator('.note-read mark').count(), 2);
+    await notePanel('note.md').locator('.note-content.read-mode .cm-lp-highlight').first().waitFor();
+    assert.equal(await notePanel('note.md').locator('.note-content.read-mode .cm-lp-highlight').first().innerText(), 'Blue');
+    assert.equal(await notePanel('note.md').locator('.note-content.read-mode .cm-lp-highlight').count(), 2);
     console.log('headless Live and Read highlight checks passed');
   });
 

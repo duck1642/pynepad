@@ -91,12 +91,10 @@ async function runChecks() {
 
     async function scrollToAnchor(targetPanel, needle, topOffset = 0) {
       await targetPanel.evaluate((root, args) => {
-        const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read');
-        const isRead = Boolean(read);
-        const scroller = isRead ? root.querySelector('.note-scroll') : root.querySelector('.cm-scroller');
+        const scroller = root.querySelector('.cm-scroller');
         if (!scroller) return;
         const sr = scroller.getBoundingClientRect();
-        const blocks = [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
+        const blocks = [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, tbody tr)')];
         const el = blocks.find((b) => (b.textContent || '').includes(args.needle));
         if (el) {
           scroller.scrollTop += (el.getBoundingClientRect().top - sr.top) - args.topOffset;
@@ -124,17 +122,16 @@ async function runChecks() {
       // Sample frames starting before the click so any scrollTop=0 flash is caught.
       await targetPanel.evaluate((root, args) => {
         const activeScroller = () => {
-          const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read');
-          const isRead = Boolean(read);
+          const isRead = Boolean(root.querySelector('.note-content.read-mode'));
           return {
             isRead,
-            el: isRead ? root.querySelector('.note-scroll') : root.querySelector('.cm-scroller'),
+            el: root.querySelector('.cm-scroller'),
           };
         };
         const findAnchor = (scroller) => {
           if (!scroller) return { top: null, height: 0, viewportHeight: 0, isCaret: false };
           const sr = scroller.getBoundingClientRect();
-          const blocks = [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
+          const blocks = [...root.querySelectorAll('.note-content:not([hidden]) :is(.cm-line, tbody tr)')];
           const el = blocks.find((b) => (b.textContent || '').includes(args.needle));
           if (!el) return { top: null, height: 0, viewportHeight: scroller.clientHeight, isCaret: false };
           const rect = el.getBoundingClientRect();

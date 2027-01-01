@@ -21,7 +21,7 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await modeBtn('Read').click();
   await page.waitForTimeout(150);
   assert.equal(
-    await page.locator('.note-read a').first().evaluate((el) => getComputedStyle(el).textDecorationLine),
+    await page.locator('.note-content.read-mode .cm-lp-link').first().evaluate((el) => getComputedStyle(el).textDecorationLine),
     'underline',
     'Default Read link should be underlined',
   );
@@ -41,8 +41,8 @@ withNoteCheckPage(async ({ page, notePanel }) => {
     await page.waitForTimeout(80);
     await modeBtn('Read').click();
     await page.waitForTimeout(100);
-    const readDeco = await page.locator('.note-read a').first().evaluate((el) => getComputedStyle(el).textDecorationLine);
-    const readFm = await page.locator('.read-fm-link').first().evaluate((el) => getComputedStyle(el).textDecorationLine).catch(() => null);
+    const readDeco = await page.locator('.note-content.read-mode .cm-lp-link').first().evaluate((el) => getComputedStyle(el).textDecorationLine);
+    const readFm = await page.locator('.note-content.read-mode .cm-lp-fm-link').first().evaluate((el) => getComputedStyle(el).textDecorationLine).catch(() => null);
     assert.equal(readDeco, 'none', `Read link underline should be none when OFF (${theme})`);
     if (readFm !== null) assert.equal(readFm, 'none', `Read frontmatter link underline should be none (${theme})`);
 

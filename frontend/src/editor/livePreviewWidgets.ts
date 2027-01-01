@@ -1,4 +1,5 @@
 import { isolateHistory } from '@codemirror/commands'
+import { isReadMode } from './readModeState'
 import { StateEffect } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { icons } from '../components/icons'
@@ -214,6 +215,7 @@ export class CodeBlockWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const frame = document.createElement('div')
     frame.className = 'cm-lp-codeblock-frame'
+    frame.contentEditable = 'false'
     frame.dataset.hasClosingFence = String(this.hasClosingFence)
 
     const bar = document.createElement('span')
@@ -272,6 +274,7 @@ export class CodeBlockWidget extends WidgetType {
 
     const pre = document.createElement('pre')
     pre.className = 'cm-lp-codeblock cm-lp-codeblock-scroll'
+    pre.tabIndex = -1
     const codeEl = document.createElement('code')
     codeEl.textContent = this.code
     pre.appendChild(codeEl)
@@ -281,6 +284,8 @@ export class CodeBlockWidget extends WidgetType {
 
     pre.addEventListener('mousedown', (event) => {
       if (event.button !== 0) return
+      event.stopPropagation()
+      if (view.state.readOnly || isReadMode(view.state)) return
       const startX = event.clientX
       const startY = event.clientY
       const onMouseUp = (upEvent: MouseEvent) => {

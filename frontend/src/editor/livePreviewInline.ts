@@ -1,9 +1,10 @@
+import { renderInlineFormatting } from './livePreviewFormatting'
+import { renderInlineLink } from './livePreviewLinkRenderer'
 import { renderBlockSyntax } from './livePreviewBlocks'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
 import type { Range } from '@codemirror/state'
 import type { SyntaxNode, Tree } from '@lezer/common'
-import { DEFAULT_HIGHLIGHT_COLORS, buildHighlightColorMap, parseHighlightBody } from './highlightSyntax'
 import { isPdfAttachmentPath } from '../app/attachments'
 import { isMarkdownNoteEmbedPath } from '../app/markdownNoteEmbeds'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
@@ -19,14 +20,6 @@ export function parseImageSyntax(raw: string): { alt: string; src: string } | nu
   const match = /^!\[([^\]]*)\]\(\s*(?:<([^<>]+)>|([^\s<)"][^\s)"]*))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/.exec(raw)
   if (!match) return null
   return { alt: match[1] ?? '', src: match[2] ?? match[3] ?? '' }
-}
-
-function extractLinkHref(state: EditorView['state'], node: SyntaxNode): string {
-  const urlNode = node.getChild('URL')
-  if (urlNode) return state.sliceDoc(urlNode.from, urlNode.to).trim()
-  const raw = state.sliceDoc(node.from, node.to)
-  const match = /\]\(([^)\s]+)/.exec(raw)
-  return match?.[1] ?? ''
 }
 
 function isInsideCodeContext(tree: Tree, pos: number): boolean {
@@ -217,119 +210,9 @@ export function buildInlineDecorations(view: EditorView, options: LivePreviewOpt
           return
         }
 
-        if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough' || name === 'PyneHighlight') {
-          const active = isCursorInRange(state, from, to)
-          const markName = name === 'PyneHighlight' ? 'PyneHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
-          if (name === 'PyneHighlight') {
-            const colorMap = buildHighlightColorMap(options.getHighlightColors?.() ?? DEFAULT_HIGHLIGHT_COLORS)
-            // Skip nested PyneHighlight nodes inside an already valid highlight so decorations don't double-apply.
-            let ancestor = node.parent
-            while (ancestor) {
-              if (ancestor.name === 'PyneHighlight') {
-                const ancestorBody = state.sliceDoc(ancestor.from + 2, ancestor.to - 2)
-                if (parseHighlightBody(ancestorBody, colorMap)) return
-              }
-              ancestor = ancestor.parent
-            }
-            const body = state.sliceDoc(from + 2, to - 2)
-            const parsed = parseHighlightBody(body, colorMap)
-            if (!parsed) return
-            const contentFrom = from + 2 + parsed.prefixLength
-            const contentTo = to - 2
-            if (active) {
-              // Keep active highlight delimiters and color prefix legible outside the tinted backing.
-              if (contentFrom > from) {
-                ranges.push(Decoration.mark({ class: 'cm-lp-syntax cm-lp-highlight-syntax' }).range(from, contentFrom))
-              }
-              if (contentFrom < contentTo) {
-                ranges.push(Decoration.mark({
-                  class: 'cm-lp-highlight',
-                  attributes: { style: `--hl-color: ${parsed.hex}` },
-                }).range(contentFrom, contentTo))
-              }
-              if (contentTo < to) {
-                ranges.push(Decoration.mark({ class: 'cm-lp-syntax cm-lp-highlight-syntax' }).range(contentTo, to))
-              }
-              return
-            }
-            ranges.push(Decoration.mark({
-              class: 'cm-lp-highlight',
-              attributes: { style: `--hl-color: ${parsed.hex}` },
-            }).range(from, to))
-            if (parsed.prefixLength > 0) {
-              addHideOrSyntax(from + 2, from + 2 + parsed.prefixLength, false)
-            }
-            for (const mark of node.getChildren(markName)) {
-              addHideOrSyntax(mark.from, mark.to, false)
-            }
-            return
-          } else {
-            const cls = name === 'StrongEmphasis' ? 'cm-lp-strong' : name === 'Emphasis' ? 'cm-lp-em' : 'cm-lp-strike'
-            ranges.push(Decoration.mark({ class: cls }).range(from, to))
-          }
-          for (const mark of node.getChildren(markName)) {
-            addHideOrSyntax(mark.from, mark.to, active)
-          }
-          return
-        }
+        if (renderInlineFormatting(name, from, to, node, state, options, ranges, addHideOrSyntax)) return
 
-        if (name === 'InlineCode') {
-          const active = isCursorInRange(state, from, to)
-          const marks = node.getChildren('CodeMark')
-          if (marks.length >= 2) {
-            const openMark = marks[0]
-            const closeMark = marks[marks.length - 1]
-            if (openMark.to < closeMark.from) {
-              // Keep backticks outside the pill so partial selections never leave a dark trailing cap inside its border.
-              addHideOrSyntax(openMark.from, openMark.to, active)
-              ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(openMark.to, closeMark.from))
-              addHideOrSyntax(closeMark.from, closeMark.to, active)
-              return
-            }
-          }
-          ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(from, to))
-          for (const mark of marks) {
-            addHideOrSyntax(mark.from, mark.to, active)
-          }
-          return
-        }
-
-        if (name === 'Escape') {
-          const active = isCursorInRange(state, from, to)
-          addHideOrSyntax(from, from + 1, active)
-          return
-        }
-
-        if (name === 'Link') {
-          const marks = node.getChildren('LinkMark')
-          if (marks.length < 3) return
-          const active = isCursorInRange(state, from, to)
-          const href = extractLinkHref(state, node)
-          const labelFrom = marks[0].to
-          const labelTo = marks[1].from
-          if (labelFrom < labelTo) {
-            const attributes: Record<string, string> = { 'data-lp-href': href }
-            if (href) {
-              attributes.title = `${href} (Ctrl+Click to open)`
-            }
-            const isLocal = Boolean(href) && !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href)
-            const unresolved = isLocal && Boolean(options.isLinkUnresolved?.(href))
-            const classes = [
-              'cm-lp-link',
-              active ? 'cm-lp-link-editing' : '',
-              unresolved ? 'cm-lp-link-unresolved' : '',
-            ].filter(Boolean).join(' ')
-            ranges.push(
-              Decoration.mark({
-                class: classes,
-                attributes,
-              }).range(labelFrom, labelTo),
-            )
-          }
-          addHideOrSyntax(marks[0].from, marks[0].to, active)
-          addHideOrSyntax(marks[1].from, to, active)
-          return
-        }
+        if (renderInlineLink(name, from, to, node, state, options, ranges, addHideOrSyntax)) return
 
         if (name === 'Image') {
           const parsed = parseImageSyntax(state.sliceDoc(from, to))

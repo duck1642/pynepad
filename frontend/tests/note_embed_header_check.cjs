@@ -133,8 +133,8 @@ async function run() {
       assert.equal(m.btnHeight, '26px', `${viewport.name}: Open note button height must be 26px`)
 
       // Accessible icon-only Open note button
-      assert.equal(m.btnAriaLabel, 'Open note', `${viewport.name}: aria-label must be "Open note"`)
-      assert.equal(m.btnTitle, 'Open note', `${viewport.name}: title must be "Open note"`)
+      assert.equal(m.btnAriaLabel, 'Open file', `${viewport.name}: aria-label must be "Open file"`)
+      assert.equal(m.btnTitle, 'Open file', `${viewport.name}: title must be "Open file"`)
       assert.equal(m.btnText, '', `${viewport.name}: Open note button must be icon-only`)
       assert.equal(m.btnHasSvg, true, `${viewport.name}: Open note button must contain an SVG icon`)
 
@@ -169,7 +169,7 @@ async function run() {
     // Working click action in Live Preview
     await page.setViewportSize({ width: 1280, height: 820 })
     await page.waitForTimeout(100)
-    const liveOpenBtn = noteEmbed.getByRole('button', { name: 'Open note' })
+    const liveOpenBtn = noteEmbed.locator('.cm-lp-note-embed-header .cm-lp-note-embed-open')
     await liveOpenBtn.scrollIntoViewIfNeeded()
     await liveOpenBtn.click()
     await page.locator('.note-panel[data-note-path="folder/child.md"]').waitFor({ timeout: 5000 })
@@ -193,13 +193,13 @@ async function run() {
     const rm = await measureHeader(readEmbed, 'cm-lp')
     assert.equal(rm.btnWidth, '26px', 'read: Open note button width must be 26px')
     assert.equal(rm.btnHeight, '26px', 'read: Open note button height must be 26px')
-    assert.equal(rm.btnAriaLabel, 'Open note', 'read: aria-label must be "Open note"')
-    assert.equal(rm.btnTitle, 'Open note', 'read: title must be "Open note"')
+    assert.equal(rm.btnAriaLabel, 'Open file', 'read: aria-label must be "Open file"')
+    assert.equal(rm.btnTitle, 'Open file', 'read: title must be "Open file"')
     assert.equal(rm.btnText, '', 'read: Open note button must be icon-only')
     assert.ok(rm.headerRect.height <= 42, `read: header should stay single-line compact (got ${rm.headerRect.height}px)`)
     assert.ok(rm.headingRect.right <= rm.actionsRect.left + 0.5, 'read: heading must not overlap actions')
 
-    await readEmbed.getByRole('button', { name: 'Open note' }).click()
+    await readEmbed.locator('.cm-lp-note-embed-header .cm-lp-note-embed-open').first().click()
     await page.locator('.note-panel[data-note-path="folder/child.md"]').waitFor({ timeout: 4000 })
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`)

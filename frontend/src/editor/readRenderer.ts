@@ -370,8 +370,8 @@ export function createMarkdownNoteEmbedView(
     const open = document.createElement('button')
     open.type = 'button'
     open.className = `${prefix}-note-embed-open cm-lp-code-copy`
-    open.title = 'Open note'
-    open.setAttribute('aria-label', 'Open note')
+    open.title = 'Open file'
+    open.setAttribute('aria-label', 'Open file')
     open.appendChild(makeNoteEmbedIcon('external-link'))
     open.addEventListener('mousedown', (event) => event.preventDefault())
     open.addEventListener('click', (event) => {

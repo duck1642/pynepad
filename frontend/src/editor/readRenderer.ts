@@ -397,7 +397,7 @@ export function createMarkdownNoteEmbedView(
   }
 
   const body = document.createElement('div')
-  body.className = `${prefix}-note-embed-body`
+  body.className = `${prefix}-note-embed-body note-read`
   body.innerHTML = deps.renderHtml(data.content, data.path, deps.getMediaUrl(), {
     showFrontmatter: false,
     embeddedNote: true,

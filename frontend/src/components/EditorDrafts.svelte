@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FileSession } from '../app/fileSession.svelte'
   import type { RecoveryDraft } from '../sharedTypes'
+  import ConfirmDialog from './ConfirmDialog.svelte'
 
   let { session, freezeEditors, label }: {
     session: FileSession
@@ -9,7 +10,6 @@
   } = $props()
 
   let dialog = $state<HTMLDialogElement>()
-  let confirmDialog = $state<HTMLDialogElement>()
   let pendingDiscard = $state.raw<RecoveryDraft>()
   let selected = $state.raw<RecoveryDraft>()
   const drafts = $derived(session.otherDrafts)
@@ -18,13 +18,11 @@
 
   function requestDiscard(item: RecoveryDraft) {
     pendingDiscard = item
-    confirmDialog?.showModal()
   }
 
   async function confirmDiscard() {
     const item = pendingDiscard
     pendingDiscard = undefined
-    confirmDialog?.close()
     if (!item) return
     await session.discardRecoveryDraft(item)
     selected = drafts[0]
@@ -70,14 +68,17 @@
     {/if}
   </div>
 </dialog>
-<dialog bind:this={confirmDialog} class="modal-dialog drafts-confirm-dialog" aria-label="Discard draft">
-  <h2 class="modal-title">Discard draft?</h2>
-  <p class="modal-meta">Discard this specific draft? It may belong to another open window.</p>
-  <div class="modal-actions">
-    <button class="btn-secondary" onclick={() => { pendingDiscard = undefined; confirmDialog?.close() }}>Cancel</button>
-    <button class="btn-danger" disabled={busy} onclick={() => void confirmDiscard()}>Discard draft</button>
-  </div>
-</dialog>
+<ConfirmDialog
+  open={pendingDiscard !== undefined}
+  title="Discard draft?"
+  message="Discard this specific draft? It may belong to another open window."
+  confirmLabel="Discard draft"
+  cancelLabel="Cancel"
+  danger={true}
+  {busy}
+  onConfirm={confirmDiscard}
+  onCancel={() => { pendingDiscard = undefined }}
+/>
 
 <style>
   .drafts-dialog {
@@ -85,10 +86,6 @@
     max-height: min(85vh, 720px);
     overflow: auto;
     overflow-wrap: anywhere;
-  }
-
-  .drafts-confirm-dialog {
-    width: min(400px, calc(100vw - 32px));
   }
 
   .modal-meta {

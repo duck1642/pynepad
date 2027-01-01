@@ -64,6 +64,7 @@
     onChangeSort,
     onRefresh,
     onCreateEntry,
+    onCollapseAll,
     onSubmitInlineCreate,
     onCancelInlineCreate,
     onDeleteEntry,
@@ -91,6 +92,7 @@
     onChangeSort: (mode: SortMode) => void | Promise<void>
     onRefresh: (path: string | null) => void | Promise<void>
     onCreateEntry: (kind: 'note' | 'folder') => void | Promise<void>
+    onCollapseAll?: () => void
     onSubmitInlineCreate?: (kind: 'note' | 'folder', parent: string, name: string) => void | Promise<void>
     onCancelInlineCreate?: () => void
     onDeleteEntry: (path: string, isDirectory: boolean) => void | Promise<void>
@@ -539,8 +541,9 @@
           </PopupMenu>
         </details>
         <button class="icon-button" onclick={() => onRefresh(null)} disabled={!workspaceId} aria-label="Refresh file tree" title="Refresh file tree"><Icon name="refresh" /></button>
-        <button class="icon-button" disabled={!workspaceId || creating} onclick={() => onCreateEntry('note')} aria-label="New note" title="New note"><Icon name="file-plus" /></button>
+        <button class="icon-button" disabled={!workspaceId || creating} onclick={() => onCreateEntry('note')} aria-label="New file" title="New file"><Icon name="file-plus" /></button>
         <button class="icon-button" disabled={!workspaceId || creating} onclick={() => onCreateEntry('folder')} aria-label="New folder" title="New folder"><Icon name="folder-plus" /></button>
+        <button class="icon-button" disabled={!workspaceId || expandedFolders.length === 0 || !onCollapseAll} onclick={() => onCollapseAll?.()} aria-label="Collapse all" title="Collapse all"><Icon name="collapse" /></button>
       </div>
     </div>
     {#if workspaceId}

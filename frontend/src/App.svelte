@@ -49,6 +49,7 @@
   import TemplatePicker from './components/TemplatePicker.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
+  import ConfirmDialog from './components/ConfirmDialog.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
   import TopBar, { type TopBarMenuActions } from './components/TopBar.svelte'
   import StatusBar from './components/StatusBar.svelte'
@@ -485,6 +486,7 @@
   let creating = $state(false)
   let inlineCreate = $state<{ kind: 'note' | 'folder'; parent: string } | null>(null)
   let inputPrompt = $state<InputPromptSpec | null>(null)
+  let pendingRemoveWorkspace = $state<string | null>(null)
   let inputPromptResolve: ((value: string | null) => void) | undefined
   let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templates.picker))
   $effect(() => {
@@ -691,35 +693,48 @@
     if (!api || workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
     if (action === 'add' && addWorkspaceDisabled) return
     const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
-    if (action === 'remove' && !window.confirm('Remove this workspace from the list? Its files will not be deleted.')) return
+    if (action === 'remove') {
+      pendingRemoveWorkspace = path
+      return
+    }
     if (action === 'relocate' && isActive) {
       setWorkspaceMessage('Switch workspaces before changing this workspace path.', 'warning')
       return
     }
     workspaceListBusy = true
     try {
-      if (action === 'remove') {
-        workspaces = await api.remove_workspace(path)
-        setWorkspaceMessage(
-          isActive
-            ? 'Removed from saved workspaces. It will stay open until you switch workspaces.'
-            : 'Workspace removed from the list.',
-          'info',
-        )
-      } else {
-        const selected = await api.choose_workspace_directory()
-        if (!selected) return
-        if (action === 'add') {
-          workspaces = await api.add_workspace(selected)
-          // The bridge appends the resolved path, which may differ from the picker result.
-          if (settingsTabOpen) closeSettingsTab()
-          await selectWorkspace(workspaces[workspaces.length - 1])
-          return
-        }
-        workspaces = await api.relocate_workspace(path, selected)
-        previousWorkspacePath = path
-        setWorkspaceMessage('Path updated. Previous drafts and history are available separately in Settings → Workspaces.', 'info')
+      const selected = await api.choose_workspace_directory()
+      if (!selected) return
+      if (action === 'add') {
+        workspaces = await api.add_workspace(selected)
+        // The bridge appends the resolved path, which may differ from the picker result.
+        if (settingsTabOpen) closeSettingsTab()
+        await selectWorkspace(workspaces[workspaces.length - 1])
+        return
       }
+      workspaces = await api.relocate_workspace(path, selected)
+      previousWorkspacePath = path
+      setWorkspaceMessage('Path updated. Previous drafts and history are available separately in Settings → Workspaces.', 'info')
+    } catch (error) {
+      setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
+    } finally { workspaceListBusy = false }
+  }
+
+  async function confirmRemoveWorkspace() {
+    const path = pendingRemoveWorkspace
+    pendingRemoveWorkspace = null
+    const api = window.pywebview?.api
+    if (!path || !api || workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
+    const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
+    workspaceListBusy = true
+    try {
+      workspaces = await api.remove_workspace(path)
+      setWorkspaceMessage(
+        isActive
+          ? 'Removed from saved workspaces. It will stay open until you switch workspaces.'
+          : 'Workspace removed from the list.',
+        'info',
+      )
     } catch (error) {
       setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
     } finally { workspaceListBusy = false }
@@ -2422,6 +2437,7 @@
       onResize={(width) => resizePanel('left', width)}
       onOpenFile={(path, newTab) => openFile(path, undefined, { newTab })}
       onToggleFolder={toggleFolder}
+      onCollapseAll={() => { expandedFolders = [] }}
       onChangeSort={changeSortMode}
       onRefresh={refreshTree}
       onCreateEntry={(kind) => createEntry(kind)}
@@ -2862,6 +2878,16 @@
       onCancel={() => resolveInputPrompt(null)}
     />
   {/if}
+  <ConfirmDialog
+    open={pendingRemoveWorkspace !== null}
+    title="Remove workspace?"
+    message="Remove this workspace from the list? Its files will not be deleted."
+    confirmLabel="Remove"
+    danger={true}
+    busy={workspaceListBusy}
+    onConfirm={() => { void confirmRemoveWorkspace() }}
+    onCancel={() => { pendingRemoveWorkspace = null }}
+  />
   <ContextMenu
     open={Boolean(contextMenu)}
     x={contextMenu?.x ?? 0}

@@ -219,14 +219,15 @@
 .note-read li input[type="checkbox"]:checked::after,
 .note-content.live-preview .cm-lp-checkbox:checked::after {
   content: '';
+  box-sizing: border-box;
   position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 4px;
-  height: 8px;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 9px;
   border: solid var(--bg-app);
   border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
+  transform: translate(-50%, -62%) rotate(45deg);
 }
 .note-read .task-done,
 .note-content.live-preview .cm-lp-task-done {

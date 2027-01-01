@@ -145,6 +145,25 @@
     }, 100)
   }
 
+  function isMenuOpen(menu: 'file' | 'edit' | 'view' | 'navigate' | 'help'): boolean {
+    if (menu === 'file') return fileMenuOpen
+    if (menu === 'edit') return editMenuOpen
+    if (menu === 'view') return viewMenuOpen
+    if (menu === 'navigate') return navigateMenuOpen
+    return helpMenuOpen
+  }
+
+  function hasAnyOpenMenu(): boolean {
+    return fileMenuOpen || editMenuOpen || viewMenuOpen || navigateMenuOpen || helpMenuOpen
+  }
+
+  function handleTopMenuPointerEnter(menu: 'file' | 'edit' | 'view' | 'navigate' | 'help', event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return
+    if (!hasAnyOpenMenu() || isMenuOpen(menu)) return
+    if (compactMenu?.open) compactMenu.open = false
+    openFlyout(menu)
+  }
+
   function openFlyout(menu: 'file' | 'edit' | 'view' | 'navigate' | 'help') {
     cancelCloseFlyouts()
     closeAllMenus(menu)
@@ -301,7 +320,7 @@
 {#snippet renderCategory(key: 'file' | 'edit' | 'view' | 'navigate' | 'help', isFlyout: boolean)}
   {#if key === 'file'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('file') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('file', e) : undefined}>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={fileMenuOpen} ontoggle={(e) => onMenuToggle('file', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('file') } : (e) => handleTopMenuPointerEnter('file', e)} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('file', e) : undefined}>
       <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>File</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="File menu">
         <button
@@ -351,7 +370,7 @@
     </details>
   {:else if key === 'edit'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('edit') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('edit', e) : undefined}>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={editMenuOpen} ontoggle={(e) => onMenuToggle('edit', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('edit') } : (e) => handleTopMenuPointerEnter('edit', e)} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('edit', e) : undefined}>
       <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Edit</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Edit menu">
         <button
@@ -389,7 +408,7 @@
     </details>
   {:else if key === 'view'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="view-menu" class:flyout-menu={isFlyout} bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('view') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('view', e) : undefined}>
+    <details class="view-menu" class:flyout-menu={isFlyout} bind:open={viewMenuOpen} ontoggle={(e) => onMenuToggle('view', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('view') } : (e) => handleTopMenuPointerEnter('view', e)} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('view', e) : undefined}>
       <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>View</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'view-menu-content flyout-panel' : 'view-menu-content'} label="View options">
         <button
@@ -454,7 +473,7 @@
     </details>
   {:else if key === 'navigate'}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('navigate') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('navigate', e) : undefined}>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={navigateMenuOpen} ontoggle={(e) => onMenuToggle('navigate', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('navigate') } : (e) => handleTopMenuPointerEnter('navigate', e)} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('navigate', e) : undefined}>
       <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Navigate</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Navigate menu">
         <button
@@ -482,7 +501,7 @@
     </details>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('help') } : undefined} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('help', e) : undefined}>
+    <details class="app-menu" class:flyout-menu={isFlyout} bind:open={helpMenuOpen} ontoggle={(e) => onMenuToggle('help', e)} onpointerenter={isFlyout ? (e) => { if (e.pointerType === 'mouse') openFlyout('help') } : (e) => handleTopMenuPointerEnter('help', e)} onpointerleave={isFlyout ? (e) => { if (e.pointerType === 'mouse') scheduleCloseFlyouts() } : undefined} onkeydown={isFlyout ? (e) => handleFlyoutKeydown('help', e) : undefined}>
       <summary class="menu-item" class:flyout-summary={isFlyout} onclick={isFlyout ? handleFlyoutSummaryClick : undefined}><span>Help</span>{#if isFlyout}<Icon name="chevron-right" size={13} />{/if}</summary>
       <PopupMenu class={isFlyout ? 'app-menu-content flyout-panel' : 'app-menu-content'} label="Help menu">
         <button

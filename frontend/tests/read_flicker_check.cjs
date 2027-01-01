@@ -14,12 +14,12 @@ function buildTableNote() {
     Array.from({ length: 180 }, (_, i) => `| Row-${String(i).padStart(3, '0')} | Value |`).join('\n');
 }
 
-async function runForSurface(surface) {
+async function runChecks() {
   await withVitePage(async ({ page, baseUrl }) => {
     const longNote = buildLongNote();
     const tableNote = buildTableNote();
 
-    await page.addInitScript(({ notesObj, surfaceMode }) => {
+    await page.addInitScript(({ notesObj }) => {
       const notes = new Map(Object.entries(notesObj).map(([k, v]) => [k, { content: v, version: '1', has_bom: false }]));
       const treeSnapshot = {
         workspace_id: 'w',
@@ -48,7 +48,6 @@ async function runForSurface(surface) {
             deletion_mode: 'recycle_bin',
             appearance: {
               theme: 'warm-charcoal',
-              surface_mode: surfaceMode,
               page_width: '72ch',
               link_underline: true,
               frontmatter_font: 'mono',
@@ -70,7 +69,7 @@ async function runForSurface(surface) {
           get_backlinks: async () => [],
         },
       };
-    }, { notesObj: { 'Long.md': longNote, 'Table.md': tableNote }, surfaceMode: surface });
+    }, { notesObj: { 'Long.md': longNote, 'Table.md': tableNote } });
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.locator('.workspace-picker > summary').click();
@@ -92,8 +91,8 @@ async function runForSurface(surface) {
 
     async function scrollToAnchor(targetPanel, needle, topOffset = 0) {
       await targetPanel.evaluate((root, args) => {
-        const read = root.querySelector('.note-read');
-        const isRead = Boolean(read && getComputedStyle(read).display !== 'none' && read.clientHeight > 0);
+        const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read');
+        const isRead = Boolean(read);
         const scroller = isRead ? root.querySelector('.note-scroll') : root.querySelector('.cm-scroller');
         if (!scroller) return;
         const sr = scroller.getBoundingClientRect();
@@ -120,40 +119,57 @@ async function runForSurface(surface) {
       const btnTransition = await targetPanel.locator('.note-mode-group > button').first().evaluate((el) =>
         getComputedStyle(el).transitionDuration
       );
-      assert.ok(btnTransition === '0s', `${surface} mode button transition should be 0s, got ${btnTransition}`);
+      assert.ok(btnTransition === '0s', `mode button transition should be 0s, got ${btnTransition}`);
 
       // Sample frames starting before the click so any scrollTop=0 flash is caught.
       await targetPanel.evaluate((root, args) => {
         const activeScroller = () => {
-          const read = root.querySelector('.note-read');
-          const isRead = Boolean(read && getComputedStyle(read).display !== 'none' && read.clientHeight > 0);
+          const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read');
+          const isRead = Boolean(read);
           return {
             isRead,
             el: isRead ? root.querySelector('.note-scroll') : root.querySelector('.cm-scroller'),
           };
         };
-        const findTop = (scroller) => {
-          if (!scroller) return null;
+        const findAnchor = (scroller) => {
+          if (!scroller) return { top: null, height: 0, viewportHeight: 0, isCaret: false };
           const sr = scroller.getBoundingClientRect();
           const blocks = [...root.querySelectorAll('.note-content:not([hidden]):not(.mode-kept-hidden) :is(.cm-line, p, h1, tbody tr)')];
           const el = blocks.find((b) => (b.textContent || '').includes(args.needle));
-          if (!el) return null;
-          return el.getBoundingClientRect().top - sr.top;
+          if (!el) return { top: null, height: 0, viewportHeight: scroller.clientHeight, isCaret: false };
+          const rect = el.getBoundingClientRect();
+          let isCaret = false;
+          let tile = root.querySelector('.cm-content')?.cmTile;
+          while (tile?.parent) tile = tile.parent;
+          const view = tile?.view;
+          if (view) {
+            const caretText = view.state.doc.lineAt(view.state.selection.main.head).text;
+            isCaret = caretText.includes(args.needle);
+          }
+          return { top: rect.top - sr.top, height: rect.height, viewportHeight: scroller.clientHeight, isCaret };
         };
         const { el: s0, isRead: r0 } = activeScroller();
+        const a0 = findAnchor(s0);
         window.__flickerSamples = [{
           t: performance.now(),
           isRead: r0,
           scrollTop: s0 ? s0.scrollTop : null,
-          anchorTop: findTop(s0),
+          anchorTop: a0.top,
+          anchorHeight: a0.height,
+          viewportHeight: a0.viewportHeight,
+          anchorIsCaret: a0.isCaret,
         }];
         const sample = () => {
           const { el: s, isRead } = activeScroller();
+          const a = findAnchor(s);
           window.__flickerSamples.push({
             t: performance.now(),
             isRead,
             scrollTop: s ? s.scrollTop : null,
-            anchorTop: findTop(s),
+            anchorTop: a.top,
+            anchorHeight: a.height,
+            viewportHeight: a.viewportHeight,
+            anchorIsCaret: a.isCaret,
           });
           window.__flickerRaf = requestAnimationFrame(sample);
         };
@@ -170,16 +186,22 @@ async function runForSurface(surface) {
       });
 
       const zeroScrollFrames = samples.filter((s) => s.scrollTop === 0);
-      assert.equal(zeroScrollFrames.length, 0, `${surface} ${from}->${to} had scrollTop===0 frame: ${JSON.stringify(samples)}`);
+      assert.equal(zeroScrollFrames.length, 0, `${from}->${to} had scrollTop===0 frame: ${JSON.stringify(samples)}`);
 
       const first = samples[0];
       const last = samples[samples.length - 1];
-      assert.ok(first.anchorTop !== null && last.anchorTop !== null, `${surface} ${from}->${to} missing anchor: ${JSON.stringify({ first, last })}`);
+      assert.ok(first.anchorTop !== null && last.anchorTop !== null, `${from}->${to} missing anchor: ${JSON.stringify({ first, last })}`);
       const delta = Math.abs(last.anchorTop - first.anchorTop);
-      assert.ok(delta < 3, `${surface} ${from}->${to} anchor delta ${delta.toFixed(2)}px >= 3px (${first.anchorTop.toFixed(2)} -> ${last.anchorTop.toFixed(2)})`);
+      if (first.anchorIsCaret) {
+        const expectedTop = Math.max(0, (last.viewportHeight - last.anchorHeight) / 2);
+        const centerDelta = Math.abs(last.anchorTop - expectedTop);
+        assert.ok(centerDelta < 4, `${from}->${to} visible caret did not center: got ${last.anchorTop.toFixed(2)}px, expected ${expectedTop.toFixed(2)}px`);
+      } else {
+        assert.ok(delta < 3, `${from}->${to} anchor delta ${delta.toFixed(2)}px >= 3px (${first.anchorTop.toFixed(2)} -> ${last.anchorTop.toFixed(2)})`);
+      }
 
       const maxFrameGap = samples.slice(1).reduce((m, s, i) => Math.max(m, s.t - samples[i].t), 0);
-      console.log(`[${surface}] ${needle} ${from}->${to}: delta=${(last.anchorTop - first.anchorTop).toFixed(2)}px, maxFrameGap=${maxFrameGap.toFixed(1)}ms, elapsed=${elapsedMs}ms, zeroFrames=0`);
+      console.log(`${needle} ${from}->${to}: ${first.anchorIsCaret ? 'centered' : 'anchored'} top=${last.anchorTop.toFixed(2)}px (delta=${(last.anchorTop - first.anchorTop).toFixed(2)}px), maxFrameGap=${maxFrameGap.toFixed(1)}ms, elapsed=${elapsedMs}ms, zeroFrames=0`);
       return { delta, maxFrameGap, elapsedMs };
     }
 
@@ -221,8 +243,7 @@ async function runForSurface(surface) {
 }
 
 (async () => {
-  await runForSurface('framed');
-  await runForSurface('seamless');
+  await runChecks();
   console.log('read flicker checks passed');
 })().catch((err) => {
   console.error(err);

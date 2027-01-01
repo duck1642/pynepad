@@ -136,7 +136,6 @@ export type DocumentEditorHandle = {
 export type WorkspaceAppearance = {
   theme: string
   custom_themes?: Record<string, Record<string, unknown>>
-  surface_mode: string
   page_width?: string
   fonts?: Partial<AppearanceFonts>
   font_sizes?: Partial<AppearanceFontSizes>

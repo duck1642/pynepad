@@ -2,7 +2,6 @@
 
 export type ThemeId = 'warm-charcoal' | 'warm-paper' | 'sage-dark' | 'sage-light'
 export type NoteMode = 'live' | 'source' | 'read'
-export type SurfaceMode = 'framed' | 'seamless'
 export type PageWidthPreset = '74ch' | '96ch' | '100%'
 export type SupportedDeletionMode = 'recycle_bin' | 'permanent'
 export type DeletionMode = SupportedDeletionMode | 'custom_folder'
@@ -44,7 +43,6 @@ export type MarkdownAppearance = {
 
 export type AppearancePatch = {
   theme?: string
-  surface_mode?: SurfaceMode
   page_width?: PageWidthPreset
   fonts?: AppearanceFonts
   font_sizes?: AppearanceFontSizes
@@ -56,7 +54,6 @@ export type AppearancePatch = {
 export type AppearanceView = {
   theme: string
   custom_themes: Record<string, { base: ThemeId; colors: Record<string, string> }>
-  surface_mode: SurfaceMode
   page_width: string
   fonts: AppearanceFonts
   font_sizes: AppearanceFontSizes

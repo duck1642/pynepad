@@ -73,7 +73,7 @@ async function prepareFixture(page, baseUrl) {
         get_workspace_settings: async () => ({
           automatic_link_update: true, new_notes_folder: '.', deletion_mode: 'recycle_bin',
           appearance: {
-            theme: 'warm-charcoal', surface_mode: 'seamless', page_width: '72ch', link_underline: true,
+            theme: 'warm-charcoal', page_width: '72ch', link_underline: true,
             frontmatter_font: 'mono',
             fonts: { ui: ['system-ui'], body: ['Georgia', 'serif'], monospace: ['Consolas', 'monospace'] },
             font_sizes: { ui: 14, body: 16, monospace: 14 },

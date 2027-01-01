@@ -83,17 +83,12 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
       view.dispatch({selection: {anchor: start, head: start + 4}});
       return {from: start, to: start + 4};
     });
-    const initialSurface = await page.locator('html').getAttribute('data-surface');
-    for (const surface of ['framed', 'seamless']) {
-      await page.evaluate(value => { document.documentElement.dataset.surface = value }, surface);
-      for (const mode of ['Source', 'Live', 'Read', 'Live']) {
-        await panel.getByRole('button', {name: mode, exact: true}).click();
-        if (mode !== 'Read') {
-          assert.deepEqual((await state()).ranges[0], selected, `${surface} ${mode} keeps the CodeMirror selection`);
-        }
+    for (const mode of ['Source', 'Live', 'Read', 'Live']) {
+      await panel.getByRole('button', {name: mode, exact: true}).click();
+      if (mode !== 'Read') {
+        assert.deepEqual((await state()).ranges[0], selected, `${mode} keeps the CodeMirror selection`);
       }
     }
-    await page.evaluate(value => { document.documentElement.dataset.surface = value }, initialSurface);
 
     const link = panel.locator('.cm-lp-link', {hasText: 'Target Note'});
     await link.click();

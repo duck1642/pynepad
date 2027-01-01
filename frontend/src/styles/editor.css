@@ -256,6 +256,7 @@
   }
 }
 
+.note-viewport:last-child,
 .note-scroll:last-child,
 .text-editor-body:last-child,
 .note-notices:last-child > :last-child {
@@ -268,46 +269,60 @@
   inherits: true;
   initial-value: 100%;
 }
-.note-scroll {
-  --frame: 10px;
-  --sheet-border: 1px;
+.note-viewport {
   --note-top: 24px;
   --note-left: 34px; /* 12px inset + 16px fold gutter + 6px gap */
   --note-right: 28px;
   --note-leading: 1.68;
+  --note-measure: var(--page-width, 96ch);
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: var(--frame);
-  background: var(--bg-app);
-}
-.note-sheet {
-  position: relative;
-  --note-measure: var(--page-width, 96ch);
-  --inset: calc(var(--frame) + var(--sheet-border));
-  width: 100%;
-  max-width: calc(var(--note-measure) + var(--note-left) + var(--note-right) - 2 * var(--frame));
-  min-height: 100%;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  padding: calc(var(--note-top) - var(--inset)) calc(var(--note-right) - var(--inset)) 42px calc(var(--note-left) - var(--inset));
-  border: var(--sheet-border) solid var(--border);
-  border-radius: var(--radius-control);
+  overflow: hidden;
   background: var(--bg-paper);
-  box-shadow: var(--shadow-note-sheet);
   font-family: var(--font-body);
   font-size: var(--font-size-body, 16px);
   font-weight: var(--font-weight-body, 400);
   line-height: var(--note-leading);
 }
-:root[data-surface='seamless'] .note-scroll { --frame: 0px; --sheet-border: 0px; background: var(--bg-paper); }
-:root[data-surface='seamless'] .note-sheet { border-radius: 0; box-shadow: none; }
+.note-viewport > .note-content,
+.note-read-scroll {
+  position: absolute;
+  inset: 0;
+}
+.note-viewport > .note-content {
+  overflow: hidden;
+  cursor: text;
+}
+.note-scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+  background: var(--bg-paper);
+}
+.note-sheet {
+  position: relative;
+  width: 100%;
+  max-width: calc(var(--note-measure) + var(--note-left) + var(--note-right));
+  min-height: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: var(--note-top) var(--note-right) 42px var(--note-left);
+  background: var(--bg-paper);
+}
 
 .note-content { min-width: 0; min-height: 0; max-width: 100%; cursor: text; }
-.note-sheet > .note-content:not([hidden]):not(.mode-kept-hidden) { flex: 1; }
-.note-content[hidden] { display: none; }
+.note-sheet > .note-read { flex: 1; }
+.note-content[hidden],
+.note-read-scroll[hidden] { display: none; }
+.note-viewport > .mode-kept-hidden {
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
 ::highlight(pynepad-read-search) { background-color: var(--read-search-bg); color: inherit; }
 ::highlight(pynepad-read-search-active) { background-color: var(--read-search-active-bg); color: inherit; }
 
@@ -440,31 +455,7 @@
 .note-content .cm-editor { min-height: 100%; max-width: 100%; cursor: text; }
 .note-content .cm-content { cursor: text; }
 .note-content .cm-scroller { overflow-x: auto; overflow-y: hidden; }
-/* Source mode is always full-pane seamless so scrollbars sit on viewport edges and line numbers/no-wrap never fight a card border. Framed surface applies to Read mode. */
-.note-scroll:has(.note-content:not([hidden]):not(.mode-kept-hidden):not(.note-read)) {
-  overflow: hidden;
-  padding: 0;
-  background: var(--bg-paper);
-  cursor: text;
-}
-.note-sheet:has(.note-content:not([hidden]):not(.mode-kept-hidden):not(.note-read)) {
-  max-width: none;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  overflow: hidden;
-}
 .note-content:not(.note-read) > .cm-editor { height: 100%; }
-.note-content.mode-kept-hidden {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
-  pointer-events: none;
-  overflow: hidden;
-}
 .note-content:not(.note-read) > .cm-editor > .cm-scroller { overflow: auto; padding: 0; }
 .note-content:not(.note-read) .cm-panels:not(:has(.pyne-find-panel)) { margin: 8px 12px 0; }
 .note-content:not(.note-read) > .cm-editor > .cm-scroller:has(> .cm-content.cm-lineWrapping) {
@@ -500,7 +491,7 @@
   line-height: inherit;
 }
 
-.note-empty-state { margin: auto; padding: 42px 10px; color: var(--ink-muted); text-align: center; }
+.note-empty-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 42px 10px; color: var(--ink-muted); text-align: center; }
 .note-empty-state h2 { margin: 0 0 5px; color: var(--ink); font-size: var(--text-xl); font-weight: 600; }
 .note-empty-state p { margin: 0; font-size: var(--text-base); }
 

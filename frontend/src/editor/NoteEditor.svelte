@@ -49,7 +49,6 @@
     NoteMode,
     PageWidthPreset,
     SearchSnapshot,
-    SurfaceMode,
   } from '../sharedTypes'
   import type { EditorTransferState } from '../app/bridgeTypes'
 
@@ -72,9 +71,7 @@
     tabSize = 4,
     selectionToolbar = { mode: 'off', delay: 500 },
     highlightColors = DEFAULT_HIGHLIGHT_COLORS,
-    readSurface = 'seamless',
     defaultMode = 'live',
-    onSetReadSurface,
     pageWidth = '96ch',
     pageWidthPresets = [],
     onSetPageWidth,
@@ -105,9 +102,7 @@
     tabSize?: number
     selectionToolbar?: SelectionToolbarOptions
     highlightColors?: HighlightColor[]
-    readSurface?: SurfaceMode
     defaultMode?: NoteMode
-    onSetReadSurface?: (surface: SurfaceMode) => void | Promise<void>
     pageWidth?: string
     pageWidthPresets?: { value: PageWidthPreset; label: string; title: string }[]
     onSetPageWidth?: (width: PageWidthPreset) => void | Promise<void>
@@ -196,7 +191,34 @@
   })
   const editorReadOnly = $derived(session.prompt || freezeEditors || session.draftRecoveryPending || session.draftRecovery.status === 'available')
 
-  let rendered = $derived(mode === 'read' ? renderMarkdown(session.text, session.path, effectiveMediaUrl) : '')
+  let rendered = $state('')
+  let renderedKey = ''
+  let renderedPath = ''
+
+  $effect.pre(() => {
+    const path = session.path
+    if (!path) {
+      rendered = ''
+      renderedKey = ''
+      renderedPath = ''
+      return
+    }
+    if (path !== renderedPath && mode !== 'read') {
+      rendered = ''
+      renderedKey = ''
+      renderedPath = path
+      return
+    }
+    if (mode !== 'read') return
+    const text = session.text
+    const mediaUrl = effectiveMediaUrl
+    const key = `${path}\0${mediaUrl}\0${text}`
+    if (key !== renderedKey) {
+      renderedKey = key
+      renderedPath = path
+      rendered = renderMarkdown(text, path, mediaUrl)
+    }
+  })
 
   function refreshOutlineNow(text: string) {
     if (outlineTimer !== undefined) {
@@ -404,7 +426,7 @@
   $effect.pre(() => {
     const next = mode
     if (prevMode === undefined || prevMode === next) return
-    modeAnchor = untrack(() => captureModeAnchor(view, readSurfaceEl))
+    modeAnchor = untrack(() => captureModeAnchor(view, prevMode === 'read' ? readSurfaceEl : undefined))
   })
 
   $effect(() => {
@@ -829,6 +851,7 @@
       update() {
         codeObserver?.disconnect()
         while (embedCodeObservers.length) embedCodeObservers.pop()?.disconnect()
+        if (!rendered) return
         startReadMedia(node)
         applyReadUnresolvedLinks()
         startReadTextEmbeds(node, readEmbedDeps)
@@ -1100,10 +1123,6 @@
             <div class="popup-menu-divider"></div>
             <button class="popup-menu-item" disabled={!onRename || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; onRename?.() }}>Rename</button>
             <button class="popup-menu-item" disabled title="Not available yet">Copy</button>
-            <div class="popup-menu-divider"></div>
-            <strong>Read surface</strong>
-            <button class="popup-menu-item" aria-pressed={readSurface === 'framed'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('framed') }}>Framed{#if readSurface === 'framed'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-            <button class="popup-menu-item" aria-pressed={readSurface === 'seamless'} onclick={() => { moreMenuOpen = false; void onSetReadSurface?.('seamless') }}>Seamless{#if readSurface === 'seamless'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
             {#if pageWidthPresets.length}
               <div class="popup-menu-divider"></div>
               <strong>Page width</strong>
@@ -1120,16 +1139,36 @@
     <ReadSearch bind:query={readFindQuery} surface={readSurfaceEl} onclose={() => { readSearchOpen = false }} />
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="note-scroll" onmousedown={handleSheetMousedown}>
-    <div class="note-sheet">
-      {#if !session.path}
-        <div class="note-empty-state">
-          <h2>No note selected</h2>
-          <p>Choose a Markdown file from the workspace tree.</p>
-        </div>
-      {/if}
-      <div class="note-content" class:live-preview={mode === 'live'} class:mode-kept-hidden={mode === 'read'} aria-hidden={!session.path || mode === 'read'} hidden={!session.path} bind:this={host}></div>
-      {#if session.path && mode === 'read'}<article class="note-content note-read" tabindex="-1" bind:this={readSurfaceEl} use:linkHandler={rendered}>{@html rendered}</article>{/if}
+  <div class="note-viewport" onmousedown={handleSheetMousedown}>
+    {#if !session.path}
+      <div class="note-empty-state">
+        <h2>No note selected</h2>
+        <p>Choose a Markdown file from the workspace tree.</p>
+      </div>
+    {/if}
+    <div
+      class="note-content"
+      class:live-preview={mode === 'live'}
+      class:mode-kept-hidden={mode === 'read'}
+      aria-hidden={!session.path || mode === 'read'}
+      hidden={!session.path}
+      bind:this={host}
+    ></div>
+    <div
+      class="note-scroll note-read-scroll"
+      class:mode-kept-hidden={mode !== 'read'}
+      aria-hidden={!session.path || mode !== 'read'}
+      hidden={!session.path}
+    >
+      <div class="note-sheet">
+        <article
+          class="note-content note-read"
+          class:mode-kept-hidden={mode !== 'read'}
+          tabindex="-1"
+          bind:this={readSurfaceEl}
+          use:linkHandler={rendered}
+        >{@html rendered}</article>
+      </div>
     </div>
   </div>
   {#if session.message || session.error || session.historyFailure || missingLinkTarget || session.draftError || session.otherDrafts.length || session.conflict || session.prompt}

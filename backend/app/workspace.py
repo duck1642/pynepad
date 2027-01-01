@@ -97,7 +97,6 @@ def default_workspace_appearance() -> dict[str, object]:
     """Return a new set of default workspace appearance settings."""
     return {
         "theme": "warm-charcoal",
-        "surface_mode": "seamless",
         "page_width": "96ch",
         "fonts": {
             "ui": ["system-ui"],
@@ -249,8 +248,6 @@ def validate_workspace_appearance(appearance: dict[str, object]) -> None:
     theme = appearance["theme"]
     if not isinstance(theme, str) or not theme:
         raise ValueError("appearance.theme must be a non-empty string")
-    if appearance["surface_mode"] not in ("framed", "seamless"):
-        raise ValueError("Unknown appearance surface mode")
 
     page_width = appearance["page_width"]
     if not isinstance(page_width, str):
@@ -455,6 +452,8 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
 
     appearance = _object_with_string_keys(settings.get("appearance"))
     if appearance is not None:
+        # Silently ignore retired surface_mode from older settings files.
+        appearance.pop("surface_mode", None)
         default_appearance = default_workspace_appearance()
         for key, value in default_appearance.items():
             if key not in appearance:

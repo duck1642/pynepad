@@ -133,7 +133,6 @@ export class WorkspaceSettingsController {
 
   applyAppearanceStyles(root: HTMLElement) {
     const appearance = this.appearance
-    root.dataset.surface = appearance.surface_mode
     root.style.setProperty('--page-width', appearance.page_width)
     root.style.setProperty('--font-body', toCssFontStack('body', appearance.fonts.body))
     root.style.setProperty('--font-mono', toCssFontStack('monospace', appearance.fonts.monospace))

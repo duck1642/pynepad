@@ -2808,8 +2808,6 @@
                   tabSize={appSettings.tabSize}
                   selectionToolbar={appSettings.selectionToolbar}
                   highlightColors={appSettings.highlightColors}
-                  readSurface={wsSettings.appearance.surface_mode}
-                  onSetReadSurface={(surface) => wsSettings.setAppearance({ surface_mode: surface })}
                   pageWidth={wsSettings.appearance.page_width}
                   {pageWidthPresets}
                   onSetPageWidth={(width) => wsSettings.setAppearance({ page_width: width })}

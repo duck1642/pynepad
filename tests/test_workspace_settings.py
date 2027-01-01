@@ -101,7 +101,7 @@ class WorkspaceSettingsTests(unittest.TestCase):
         appearance = settings["appearance"]
         assert isinstance(appearance, dict)
         self.assertEqual(appearance["theme"], "warm-charcoal")
-        self.assertEqual(appearance["surface_mode"], "seamless")
+        self.assertNotIn("surface_mode", appearance)
         self.assertEqual(appearance["page_width"], "96ch")
         self.assertEqual(appearance["file_icons"], {"set": "minimal", "extensions": {}})
 
@@ -166,15 +166,15 @@ class WorkspaceSettingsTests(unittest.TestCase):
 
         bridge.set_workspace_appearance(
             snapshot["workspace_id"],
-            {"theme": "warm-paper", "surface_mode": "framed"},
+            {"theme": "warm-paper", "page_width": "74ch"},
         )
 
         updated = load_workspace_settings(root)
         appearance = updated["appearance"]
         assert isinstance(appearance, dict)
         self.assertEqual(appearance["theme"], "warm-paper")
-        self.assertEqual(appearance["surface_mode"], "framed")
-        self.assertEqual(appearance["page_width"], "96ch")
+        self.assertNotIn("surface_mode", appearance)
+        self.assertEqual(appearance["page_width"], "74ch")
         self.assertFalse(updated["automatic_link_update"])
         self.assertEqual(updated["attachment_folder"], "assets")
 
@@ -414,10 +414,24 @@ class WorkspaceSettingsTests(unittest.TestCase):
         appearance = loaded["appearance"]
         assert isinstance(appearance, dict)
         self.assertEqual(appearance["theme"], "custom")
-        self.assertEqual(appearance["surface_mode"], "seamless")
+        self.assertNotIn("surface_mode", appearance)
         self.assertEqual(appearance["font_weights"], {"ui": 400, "body": 400, "monospace": 400})
-        self.assertTrue(any("default_note_mode" in msg and "appearance.surface_mode" in msg for msg in logs.output))
+        self.assertTrue(any("default_note_mode" in msg and "appearance.page_width" in msg for msg in logs.output))
         self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_legacy_surface_mode_is_silently_ignored_on_load(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(directory)
+        create_workspace_settings(root)
+        path = root / ".pynepad" / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        settings["appearance"]["surface_mode"] = "framed"
+        path.write_text(json.dumps(settings), encoding="utf-8")
+
+        loaded = load_workspace_settings(root)
+        appearance = loaded["appearance"]
+        assert isinstance(appearance, dict)
+        self.assertNotIn("surface_mode", appearance)
 
     def test_corrupt_invalid_utf8_and_non_object_json_preserve_file(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())

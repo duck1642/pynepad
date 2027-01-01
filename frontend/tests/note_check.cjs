@@ -27,7 +27,6 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.locator('.tree-viewport').evaluate(element => { element.scrollTop = 0; });
     await page.getByRole('button',{name:'note.md',exact:true}).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'warm-charcoal');
-    assert.equal(await page.locator('html').getAttribute('data-surface'), 'framed');
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', {name: 'Open Settings'}).click();
     await page.locator('summary[aria-label="Theme"]').click();
@@ -43,22 +42,22 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     // Rapid back-to-back appearance edits from the note menu are queued so the second choice is not dropped.
     await page.evaluate(() => window.holdAppearanceSave());
     await page.locator('.note-panel[data-note-path="note.md"] .note-more-menu > summary').click();
-    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Seamless'}).click();
-    await page.locator('.note-panel[data-note-path="note.md"] .note-more-menu > summary').click();
     await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Wide'}).click();
+    await page.locator('.note-panel[data-note-path="note.md"] .note-more-menu > summary').click();
+    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Readable'}).click();
     await page.evaluate(() => window.releaseAppearanceSave());
-    await page.waitForFunction(() => window.appearance.surface_mode === 'seamless' && window.appearance.page_width === '96ch');
-    assert.equal(await page.locator('html').getAttribute('data-surface'), 'seamless');
+    await page.waitForFunction(() => window.appearance.page_width === '74ch');
+    assert.equal(await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Framed'}).count(), 0);
+    assert.equal(await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Seamless'}).count(), 0);
     // Failed appearance save from the note menu rolls back and shows a visible alert banner.
     await page.evaluate(() => window.failNextAppearanceSave());
     await page.locator('.note-panel[data-note-path="note.md"] .note-more-menu > summary').click();
-    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Framed'}).click();
+    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Full'}).click();
     await page.locator('.workspace-message[role="alert"]').filter({hasText:'Could not save appearance settings.'}).waitFor();
-    assert.equal(await page.locator('html').getAttribute('data-surface'), 'seamless');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--page-width').trim()), '74ch');
     await page.locator('.note-panel[data-note-path="note.md"] .note-more-menu > summary').click();
-    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Framed'}).click();
-    await page.waitForFunction(() => window.appearance.surface_mode === 'framed');
-    assert.equal(await page.locator('html').getAttribute('data-surface'), 'framed');
+    await page.locator('.note-panel[data-note-path="note.md"] .note-more-content').getByRole('button',{name:'Wide'}).click();
+    await page.waitForFunction(() => window.appearance.page_width === '96ch');
     const submitInlineCreate = async (value, { keepOpenOnError = false } = {}) => {
       const input = page.locator('.tree-inline-input');
       await input.waitFor();
@@ -426,38 +425,33 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     // At scrollTop 0, measuring just the scroll position misses changes to the page layout.
     await page.evaluate(() => window.external('# Welcome\n\nFirst paragraph.\n\n## Steps\n\n- One\n- Two\n- Three\n\n## Last heading'))
     await panel.getByText('First paragraph.', { exact: true }).waitFor()
-    const initialSurface = await page.locator('html').getAttribute('data-surface')
-    for (const surface of ['seamless', 'framed']) {
-      await page.evaluate(value => { document.documentElement.dataset.surface = value }, surface)
-      for (const mode of ['Live', 'Source']) {
-        await switchMode(mode)
-        await panel.evaluate(root => {
-          const measure = () => {
-            const read = root.querySelector('.note-read')
-            const blocks = [...root.querySelectorAll(read ? '.note-read > :is(p,h1,h2)' : '.cm-line')]
-            const positions = ['Welcome', 'First paragraph.', 'Steps', 'Last heading'].map(label =>
-              blocks.find(el => el.textContent.includes(label))?.getBoundingClientRect().top)
-            const column = (read || root.querySelector('.cm-content')).getBoundingClientRect()
-            return [...positions, column.left, column.width]
-          }
-          window.positions = [measure()]
-          function sample() {
-            window.positions.push(measure())
-            window.positionFrame = requestAnimationFrame(sample)
-          }
+    for (const mode of ['Live', 'Source']) {
+      await switchMode(mode)
+      await panel.evaluate(root => {
+        const measure = () => {
+          const read = root.querySelector('.note-read-scroll:not(.mode-kept-hidden) .note-read')
+          const blocks = [...root.querySelectorAll(read ? '.note-read-scroll:not(.mode-kept-hidden) .note-read > :is(p,h1,h2)' : '.cm-line')]
+          const positions = ['Welcome', 'First paragraph.', 'Steps', 'Last heading'].map(label =>
+            blocks.find(el => el.textContent.includes(label))?.getBoundingClientRect().top)
+          const column = (read || root.querySelector('.cm-content')).getBoundingClientRect()
+          return [...positions, column.left, column.width]
+        }
+        window.positions = [measure()]
+        function sample() {
+          window.positions.push(measure())
           window.positionFrame = requestAnimationFrame(sample)
-        })
-        await switchMode('Read')
-        const frames = await page.evaluate(async () => {
-          for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
-          cancelAnimationFrame(window.positionFrame)
-          return window.positions
-        })
-        assert.ok(frames.every(frame => frame.every((value, i) => Math.abs(value - frames[0][i]) < 2)),
-          `${surface} ${mode} to Read moved content: ${JSON.stringify(frames)}`)
-      }
+        }
+        window.positionFrame = requestAnimationFrame(sample)
+      })
+      await switchMode('Read')
+      const frames = await page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
+        cancelAnimationFrame(window.positionFrame)
+        return window.positions
+      })
+      assert.ok(frames.every(frame => frame.every((value, i) => Math.abs(value - frames[0][i]) < 2)),
+        `${mode} to Read moved content: ${JSON.stringify(frames)}`)
     }
-    await page.evaluate(value => { document.documentElement.dataset.surface = value }, initialSurface)
     await switchMode('Live')
     await page.evaluate(() => window.external(Array.from({ length: 100 }, (_, i) => 'Paragraph ' + i).join('\n\n')));
     await panel.getByText('Paragraph 0', { exact: true }).waitFor();

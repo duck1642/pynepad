@@ -24,7 +24,6 @@ export const defaultMarkdownAppearance: MarkdownAppearance = {
 export const defaultAppearance: AppearanceState = {
   theme: 'warm-charcoal',
   custom_themes: {},
-  surface_mode: 'seamless',
   page_width: '96ch',
   fonts: { ui: ['system-ui'], body: ['serif'], monospace: ['monospace'] },
   font_sizes: { ui: 13, body: 16, monospace: 14 },
@@ -138,9 +137,6 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
   if (!isThemeId(value.theme) && !customThemes[value.theme]) {
     console.warn(`Unsupported workspace theme "${value.theme}". Using Warm Charcoal in the interface.`)
   }
-  if (value.surface_mode !== 'framed' && value.surface_mode !== 'seamless') {
-    console.warn(`Unsupported workspace surface "${value.surface_mode}". Using Seamless in the interface.`)
-  }
   if (value.file_icons.set !== 'minimal') {
     console.warn(`Unsupported workspace file icon set "${value.file_icons.set}". Using the minimal icon set in the interface.`)
   }
@@ -188,7 +184,6 @@ export function normalizeAppearance(value: WorkspaceAppearance): AppearanceState
   return {
     theme,
     custom_themes: customThemes,
-    surface_mode: value.surface_mode === 'framed' ? 'framed' : 'seamless',
     page_width: pageWidth,
     fonts: {
       ui: normalizeStack(value.fonts?.ui, defaultAppearance.fonts.ui),

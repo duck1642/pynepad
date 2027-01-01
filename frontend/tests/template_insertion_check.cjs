@@ -72,7 +72,17 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.locator('.note-panel[data-note-path="note.md"] .note-mode-group').getByRole('button', {name:'Read'}).click();
     await runPaletteCommand('Insert current date');
     await page.getByText('Switch to Live or Source mode before inserting the date or time.', {exact:true}).waitFor();
-    assert.equal(await editorFor('note.md').innerText(), originalTemplateDoc, 'date command in Read mode does not alter the document');
+    const expectedHeading = originalTemplateDoc.replace(/^#+\s+/, '');
+    assert.equal(await notePanel('note.md').locator('.note-content.read-mode .cm-lp-h1').innerText(), expectedHeading, 'Read mode displays the heading matching the Markdown source');
+    const readDoc = await notePanel('note.md').evaluate((root) => {
+      const content = root.querySelector('.cm-content');
+      let tile = content?.cmTile || null;
+      while (tile && tile.parent) tile = tile.parent;
+      if (!tile?.view) throw new Error('CodeMirror view unavailable');
+      return tile.view.state.doc.toString();
+    });
+    assert.equal(readDoc, originalTemplateDoc, 'date command in Read mode does not alter state.doc');
+    assert.equal(await page.evaluate(() => window.disk()), originalTemplateDoc, 'date command in Read mode does not alter the file on disk');
     await page.locator('.note-panel[data-note-path="note.md"] .note-mode-group').getByRole('button', {name:'Live'}).click();
     await page.locator('.settings-menu > summary').click();
     await page.getByRole('button', {name:'Open Settings'}).click();

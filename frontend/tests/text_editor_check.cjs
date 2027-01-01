@@ -295,7 +295,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.locator('.view-menu-content').getByRole('button', { name: 'Word wrap' }).click();
     assert.equal(await mdPanel.locator('.cm-lineWrapping').count(), 0);
     const mdOverflow = await mdPanel.evaluate((panel) => {
-      const sheet = panel.querySelector('.note-sheet').getBoundingClientRect();
+      const sheet = panel.querySelector('.note-content').getBoundingClientRect();
       const scroller = panel.querySelector('.cm-scroller');
       return {
         sheetRight: sheet.right,
@@ -334,8 +334,11 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.getByRole('button', { name: 'blob.dat', exact: true }).click();
     await banner.waitFor();
     assert.ok((await banner.innerText()).includes('binary data'));
-    page.once('dialog', (dialog) => dialog.accept());
     await banner.getByRole('button', { name: 'Open with default app' }).click();
+    const blockedDialog = page.locator('dialog.confirm-dialog[aria-label="File type blocked"]');
+    await blockedDialog.waitFor();
+    await blockedDialog.getByRole('button', { name: 'Show in file manager', exact: true }).click();
+    await blockedDialog.waitFor({ state: 'detached' });
     await page.waitForFunction(() => window.revealedExternal.includes('blob.dat'));
     assert.deepEqual(await page.evaluate(() => window.openedExternal), ['blob.dat']);
 
@@ -406,8 +409,11 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await page.evaluate(() => window.externalText('CMakeLists.txt', 'project(conflict)\n', true));
     await cmakePanel.getByText('File changed externally. Your editor content was kept.').waitFor();
     await page.evaluate(() => window.holdTextSave());
-    page.once('dialog', (dialog) => dialog.accept());
     await cmakePanel.getByRole('button', { name: 'Overwrite with editor version' }).click();
+    const overwriteDialog = page.locator('dialog.confirm-dialog[aria-label="Overwrite file on disk?"]');
+    await overwriteDialog.waitFor();
+    await overwriteDialog.getByRole('button', { name: 'Overwrite', exact: true }).click();
+    await overwriteDialog.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.text-editor-panel[data-note-path="CMakeLists.txt"] .note-conflict button')?.disabled === true);
     await page.evaluate(() => window.releaseTextSave());
     await cmakePanel.locator('.note-conflict').waitFor({ state: 'detached' });
@@ -469,15 +475,21 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // A changed disk version requires an explicit overwrite or discard decision.
     await page.getByRole('button', { name: 'run.bat', exact: true }).click();
     const changed = page.locator('.text-editor-panel[data-note-path="run.bat"]');
-    await changed.getByRole('button', { name: 'Open draft' }).click();
+    await changed.locator('.note-conflict').getByRole('button', { name: 'Open draft' }).click();
     await changed.getByText('echo recovered old draft').waitFor();
     await changed.getByRole('button', { name: 'Overwrite with editor version' }).waitFor();
     assert.equal(await page.evaluate(() => window.savedTextCalls.length), 1);
-    page.once('dialog', (dialog) => dialog.accept());
     await changed.getByRole('button', { name: 'Load disk version' }).click();
+    const loadDiskDialog = page.locator('dialog.confirm-dialog[aria-label="Discard unsaved changes?"]');
+    await loadDiskDialog.waitFor();
+    await loadDiskDialog.getByRole('button', { name: 'Load disk version', exact: true }).click();
+    await loadDiskDialog.waitFor({ state: 'detached' });
     await changed.getByRole('button', { name: 'Review versions (1)' }).click();
-    page.once('dialog', dialog => dialog.accept());
     await page.getByRole('dialog', { name: 'Recovery versions' }).getByRole('button', { name: 'Discard draft' }).click();
+    const discardDialog = page.locator('dialog.confirm-dialog[aria-label="Discard draft?"]');
+    await discardDialog.waitFor();
+    await discardDialog.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await discardDialog.waitFor({ state: 'detached' });
     await page.waitForFunction(() => !window.testDraft('run.bat'));
 
     // A draft whose file is gone remains available from its workspace.

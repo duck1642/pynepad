@@ -12,10 +12,12 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     const panel = notePanel('note.md');
     for (const mode of ['Source', 'Live', 'Read']) {
       await panel.locator('.note-mode-group').getByRole('button', { name: mode, exact: true }).click();
-      const surface = mode === 'Read' ? panel.locator('.note-read') : panel.locator('.cm-content');
+      const surface = mode === 'Read' ? panel.locator('.note-content.read-mode .cm-content') : panel.locator('.cm-content');
       if (mode !== 'Read') await surface.focus();
       else await surface.evaluate(el => {
-        const text = el.querySelector('h1').firstChild;
+        const heading = el.querySelector('.cm-lp-h1') || el.querySelector('h1');
+        const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+        const text = walker.nextNode();
         window.getSelection().setBaseAndExtent(text, 0, text, 3);
       });
       await page.keyboard.press('Control+f');
@@ -218,7 +220,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.evaluate(() => window.external('word '.repeat(5000)));
     await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent?.includes('word word'));
     await panel.getByRole('button', { name: 'Read', exact: true }).click();
-    const scroll = panel.locator('.note-scroll')
+    const scroll = panel.locator('.cm-scroller')
     for (const close of ['Escape', 'button']) {
       await scroll.evaluate(el => { el.scrollTop = 2500 })
       await page.keyboard.press('Control+f')
@@ -231,7 +233,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       assert.ok(Math.abs(await scroll.evaluate(el => el.scrollTop) - navigatedTop) <= 20, `Read Find close (${close}) should preserve the navigated scroll position`)
     }
     await page.evaluate(() => window.external(Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}: filler text for reading scroll stability.`).join('\n\n') + '\n\nTarget marker deep in the note.\n\n' + Array.from({ length: 120 }, (_, i) => `Trailing paragraph ${i + 1}: keeps the target away from the bottom edge.`).join('\n\n')))
-    await page.waitForFunction(() => document.querySelector('.note-read')?.textContent?.includes('Target marker deep in the note.'))
+    await page.waitForFunction(() => document.querySelector('.note-content.read-mode .cm-content')?.textContent?.includes('Target marker deep in the note.'))
     await scroll.evaluate(el => { el.scrollTop = 0 })
     await page.keyboard.press('Control+f')
     await panel.getByRole('textbox', { name: 'Find in note' }).fill('Target marker')
@@ -242,7 +244,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     const afterEscapeTop = await scroll.evaluate(el => el.scrollTop)
     assert.ok(afterEscapeTop > 100 && Math.abs(afterEscapeTop - farMatchTop) <= 20, `Closing Read Find with Escape must keep scroll near navigated match (before=${farMatchTop}, after=${afterEscapeTop})`)
     await page.evaluate(() => window.external('word '.repeat(5000)))
-    await page.waitForFunction(() => document.querySelector('.note-read')?.textContent?.includes('word word'))
+    await page.waitForFunction(() => document.querySelector('.note-content.read-mode .cm-content')?.textContent?.includes('word word'))
     await page.keyboard.press('Control+f');
     await panel.getByRole('textbox', { name: 'Find in note' }).fill('word');
     await page.waitForFunction(() => document.querySelector('.read-search [role=status]')?.textContent?.includes('/ 5000'));
@@ -319,8 +321,8 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     await page.keyboard.press('Escape');
     await panel.locator('.note-more-menu > summary').click();
     await panel.locator('.note-more-content').getByRole('button', { name: 'Read', exact: true }).click();
-    await panel.locator('.note-read').waitFor();
-    await panel.locator('.note-read').focus();
+    await panel.locator('.note-content.read-mode .cm-content').waitFor();
+    await panel.locator('.note-content.read-mode .cm-content').focus();
     await page.keyboard.press('Control+f');
     const readInput = panel.getByRole('textbox', { name: 'Find in note' });
     await readInput.waitFor();

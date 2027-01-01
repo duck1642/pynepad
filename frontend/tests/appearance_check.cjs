@@ -127,15 +127,15 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   assert.equal(heading[2], 'none')
   assert.equal(await page.locator('.cm-lp-task-done').first().evaluate(el => getComputedStyle(el).textDecorationLine), 'none')
   await mode('Read')
-  assert.deepEqual(await page.locator('.note-read h1').evaluate(style), heading)
-  assert.deepEqual(await page.locator('.note-read mark').evaluateAll(colors), ['#89bce5', '#a3cd8a'])
+  assert.deepEqual(await page.locator('.note-content.read-mode .cm-lp-h1').evaluate(style), heading)
+  assert.deepEqual(await page.locator('.note-content.read-mode .cm-lp-highlight').evaluateAll(colors), ['#89bce5', '#a3cd8a'])
   for (const theme of ['Warm Paper', 'Sage Light']) {
     await key('Control+,')
     await page.getByRole('tab', { name: 'Workspace' }).click()
     await chooseTheme(theme)
     await key('Escape')
     await page.waitForTimeout(350)
-    const checked = page.locator('.note-read .task-done')
+    const checked = page.locator('.note-content.read-mode .cm-lp-task-done')
     assert.deepEqual(await checked.evaluate(el => {
       const s = getComputedStyle(el)
       return [s.textDecorationLine, s.color !== getComputedStyle(el.parentElement).color]

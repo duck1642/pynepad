@@ -77,9 +77,13 @@ const { maybeScreenshot, withLivePreviewPage } = require('./helpers/livePreviewF
     await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).click();
     await page.waitForFunction(() => window.__copiedText?.includes('def greet(name):'));
     await page.evaluate(() => { window.__clipboardShouldFail = true; });
-    await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).click();
+    const copyPreviewBtn = livePythonEmbed.getByRole('button', { name: 'Copy preview text' });
+    await copyPreviewBtn.click();
     await livePythonEmbed.getByText('Could not copy this preview.').waitFor();
-    assert.equal(await livePythonEmbed.getByRole('button', { name: 'Copy preview text' }).textContent(), 'Copy failed');
+    assert.equal(await copyPreviewBtn.getAttribute('aria-label'), 'Copy preview text');
+    assert.equal(await copyPreviewBtn.getAttribute('title'), 'Copy preview text');
+    assert.equal((await copyPreviewBtn.textContent()).trim(), '', 'Copy preview button is icon-only');
+    assert.equal(await livePythonEmbed.locator('.cm-lp-text-embed-status[role="status"]').textContent(), 'Could not copy this preview.');
     await page.evaluate(() => { window.__clipboardShouldFail = false; });
     await livePythonEmbed.getByRole('button', { name: 'Open src/example.py' }).click();
     await page.locator('.note-panel[data-note-path="src/example.py"][data-editor-kind="text"]').waitFor();

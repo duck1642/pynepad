@@ -67,6 +67,21 @@ def validate_template_date_format(value: object) -> None:
         index = end
 
 
+def validate_workspace_homepage(homepage: object) -> str:
+    """Validate an optional workspace-relative homepage path string."""
+    if not isinstance(homepage, str):
+        raise ValueError("homepage must be a workspace-relative path string")
+    value = homepage.strip()
+    if not value:
+        return ""
+    if any(char in value for char in ("\n", "\r", "\x00")):
+        raise ValueError("homepage must be a single-line path string")
+    path = Path(value)
+    if path.anchor or ".." in path.parts:
+        raise ValueError("homepage must be workspace-relative")
+    return path.as_posix()
+
+
 def default_workspace_settings() -> dict[str, object]:
     """Return a new set of default workspace settings."""
     return {
@@ -87,7 +102,7 @@ def default_workspace_settings() -> dict[str, object]:
         # "excluded_folders": None,
         # "not_indexed_files": None,
         # "not_indexed_folders": None,
-        "homepage": None,
+        "homepage": "",
         "last_opened": None,
         "startup_view": "empty",
     }
@@ -184,10 +199,9 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
         "attachment_folder",
         "new_notes_folder",
         "trash_bin_folder",
-        "homepage",
     ):
         value = settings[key]
-        if value is None and key in ("trash_bin_folder", "homepage"):
+        if value is None and key == "trash_bin_folder":
             continue
         if not isinstance(value, str) or not value:
             raise ValueError(f"{key} must be a path string")
@@ -196,6 +210,12 @@ def validate_workspace_settings(settings: dict[str, object]) -> None:
             path.anchor or ".." in path.parts
         ):
             raise ValueError(f"{key} must be workspace-relative")
+
+    homepage = settings["homepage"]
+    if not isinstance(homepage, str):
+        raise ValueError("homepage must be a workspace-relative path string")
+    if homepage:
+        validate_workspace_homepage(homepage)
 
     templates_folder = settings["templates_folder"]
     if templates_folder is not None:
@@ -449,6 +469,8 @@ def load_workspace_settings(workspace_root: Path) -> dict[str, object]:
         if key not in settings:
             settings[key] = value
             recovered.append(key)
+    if settings.get("homepage") is None:
+        settings["homepage"] = ""
 
     appearance = _object_with_string_keys(settings.get("appearance"))
     if appearance is not None:

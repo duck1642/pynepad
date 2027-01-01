@@ -8,6 +8,8 @@ from backend.app.settings import (
     GRAPH_FPS_MAX,
     GRAPH_FPS_MIN,
     SHORTCUT_ACTION_IDS,
+    STARTUP_MODE_DEFAULT,
+    STARTUP_MODES,
     TAB_SIZE_MAX,
     TAB_SIZE_MIN,
     default_editor_settings,
@@ -22,6 +24,7 @@ from backend.app.workspace import (
     save_workspace_settings,
     update_workspace_appearance,
     validate_template_date_format,
+    validate_workspace_homepage,
 )
 from backend.modules.notes import NoteSnapshot
 from backend.services.attachments import validate_attachment_folder
@@ -211,6 +214,23 @@ class WorkspaceSettingsMixin(_BridgeBase):
             settings["debug"] = enabled
             save_settings(path, settings)
 
+    def get_startup_mode(self) -> str:
+        """Return the configured application startup mode ('picker' or 'last')."""
+        with self._lock:
+            value = load_settings(_settings_path()).get("startup_mode", STARTUP_MODE_DEFAULT)
+            return value if isinstance(value, str) and value in STARTUP_MODES else STARTUP_MODE_DEFAULT
+
+    def set_startup_mode(self, mode: str) -> str:
+        """Validate and persist the application startup mode ('picker' or 'last')."""
+        if not isinstance(mode, str) or mode not in STARTUP_MODES:
+            raise ValueError("startup_mode must be 'picker' or 'last'")
+        with self._lock:
+            path = _settings_path()
+            settings = load_settings(path)
+            settings["startup_mode"] = mode
+            save_settings(path, settings)
+            return mode
+
     def set_shortcuts(self, shortcuts: dict[str, str]) -> dict[str, str]:
         """Save application keyboard shortcut overrides."""
         if not isinstance(shortcuts, dict):
@@ -392,3 +412,17 @@ class WorkspaceSettingsMixin(_BridgeBase):
             settings = load_workspace_settings(tree.root)
             settings["link_update_scope"] = scope
             save_workspace_settings(tree.root, settings)
+
+    def set_workspace_homepage(self, workspace_id: str, homepage: str | None) -> str:
+        """Save an optional workspace-relative homepage note path."""
+        normalized = "" if homepage is None else validate_workspace_homepage(homepage)
+        with self._lock:
+            tree = self._require_tree(workspace_id)
+            if normalized:
+                target = (tree.root / normalized).resolve(strict=False)
+                if not target.is_relative_to(tree.root.resolve()):
+                    raise ValueError("homepage must be workspace-relative")
+            settings = load_workspace_settings(tree.root)
+            settings["homepage"] = normalized
+            save_workspace_settings(tree.root, settings)
+            return normalized

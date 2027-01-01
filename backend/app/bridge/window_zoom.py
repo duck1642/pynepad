@@ -1,7 +1,7 @@
 """Window lifecycle, notification loop, background color, and zoom controls."""
 
 from backend.app.bridge._base import Window, _BridgeBase, _settings_path
-from backend.app.settings import load_settings, save_settings
+from backend.app.settings import load_settings, normalize_window_state, save_settings
 from backend.app.webview_zoom import is_valid_hex_color
 
 
@@ -54,6 +54,21 @@ class WindowZoomMixin(_BridgeBase):
     def reset_zoom(self) -> int:
         """Reset application zoom to 100%."""
         return self._zoom.reset_zoom()
+
+    def get_window_state(self) -> dict[str, object] | None:
+        """Return the normalized persisted window state, or None if unset."""
+        with self._lock:
+            return normalize_window_state(load_settings(_settings_path()).get("window_state"))
+
+    def set_window_state(self, state: object) -> dict[str, object] | None:
+        """Validate, normalize, and persist optional window bounds and flags."""
+        normalized = normalize_window_state(state)
+        with self._lock:
+            path = _settings_path()
+            settings = load_settings(path)
+            settings["window_state"] = normalized
+            save_settings(path, settings)
+            return normalized
 
     def _attach_window(self, window: Window) -> None:
         self._window = window

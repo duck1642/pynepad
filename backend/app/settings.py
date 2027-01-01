@@ -20,6 +20,14 @@ TAB_SIZE_DEFAULT = 4
 GRAPH_FPS_MIN = 30
 GRAPH_FPS_MAX = 144
 GRAPH_FPS_DEFAULT = 60
+STARTUP_MODES: tuple[str, ...] = ("picker", "last")
+STARTUP_MODE_DEFAULT = "picker"
+WINDOW_MIN_WIDTH = 480
+WINDOW_MIN_HEIGHT = 360
+WINDOW_MAX_SIZE = 16384
+WINDOW_MIN_COORD = -32768
+WINDOW_MAX_COORD = 32768
+_WINDOW_STATE_KEYS = frozenset({"width", "height", "x", "y", "maximized", "fullscreen"})
 DEFAULT_HIGHLIGHT_COLORS: list[dict[str, object]] = [
     {"id": "red", "hex": "#e78981"},
     {"id": "orange", "hex": "#e5aa75"},
@@ -161,6 +169,28 @@ def validate_palette_prefixes(prefixes: object) -> None:
         seen[char] = mode
 
 
+def normalize_window_state(raw: object) -> dict[str, object] | None:
+    """Normalize optional persisted window bounds and flags, ignoring malformed values."""
+    if not isinstance(raw, dict):
+        return None
+    result: dict[str, object] = {}
+    width = raw.get("width")
+    if type(width) is int and width > 0:
+        result["width"] = max(WINDOW_MIN_WIDTH, min(WINDOW_MAX_SIZE, width))
+    height = raw.get("height")
+    if type(height) is int and height > 0:
+        result["height"] = max(WINDOW_MIN_HEIGHT, min(WINDOW_MAX_SIZE, height))
+    for coord_key in ("x", "y"):
+        coord = raw.get(coord_key)
+        if type(coord) is int and WINDOW_MIN_COORD <= coord <= WINDOW_MAX_COORD:
+            result[coord_key] = coord
+    for flag_key in ("maximized", "fullscreen"):
+        flag = raw.get(flag_key)
+        if isinstance(flag, bool):
+            result[flag_key] = flag
+    return result or None
+
+
 def default_interface_font() -> dict[str, object]:
     return {"family": ["system-ui"], "size": 13, "weight": 400}
 
@@ -181,6 +211,8 @@ def default_settings() -> dict[str, object]:
         "graph_fps": GRAPH_FPS_DEFAULT,
         "selection_toolbar": {"mode": "off", "delay": 500},
         "highlight_colors": [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS],
+        "startup_mode": STARTUP_MODE_DEFAULT,
+        "window_state": None,
     }
 
 
@@ -277,6 +309,40 @@ def validate_settings(settings: dict[str, object]) -> None:
 
     validate_highlight_colors(settings["highlight_colors"])
 
+    startup_mode = settings["startup_mode"]
+    if not isinstance(startup_mode, str) or startup_mode not in STARTUP_MODES:
+        raise ValueError("startup_mode must be 'picker' or 'last'")
+
+    window_state = settings["window_state"]
+    if window_state is not None:
+        if not isinstance(window_state, dict):
+            raise ValueError("window_state must be an object or null")
+        unknown_window_keys = set(window_state.keys()) - _WINDOW_STATE_KEYS
+        if unknown_window_keys:
+            raise ValueError(
+                f"window_state contains unknown fields: {', '.join(sorted(unknown_window_keys))}"
+            )
+        for size_key, min_size in (
+            ("width", WINDOW_MIN_WIDTH),
+            ("height", WINDOW_MIN_HEIGHT),
+        ):
+            if size_key in window_state:
+                size_value = window_state[size_key]
+                if type(size_value) is not int or not min_size <= size_value <= WINDOW_MAX_SIZE:
+                    raise ValueError(
+                        f"window_state.{size_key} must be an integer between {min_size} and {WINDOW_MAX_SIZE}"
+                    )
+        for coord_key in ("x", "y"):
+            if coord_key in window_state:
+                coord_value = window_state[coord_key]
+                if type(coord_value) is not int or not WINDOW_MIN_COORD <= coord_value <= WINDOW_MAX_COORD:
+                    raise ValueError(
+                        f"window_state.{coord_key} must be an integer between {WINDOW_MIN_COORD} and {WINDOW_MAX_COORD}"
+                    )
+        for flag_key in ("maximized", "fullscreen"):
+            if flag_key in window_state and not isinstance(window_state[flag_key], bool):
+                raise ValueError(f"window_state.{flag_key} must be a boolean")
+
 
 def save_settings(path: Path, settings: dict[str, object]) -> None:
     """Save application settings as JSON."""
@@ -353,6 +419,8 @@ def load_settings(path: Path) -> dict[str, object]:
             path,
             ", ".join(recovered),
         )
+    if "window_state" in data:
+        data["window_state"] = normalize_window_state(data["window_state"])
     try:
         validate_settings(data)
         data["highlight_colors"] = validate_highlight_colors(data["highlight_colors"])

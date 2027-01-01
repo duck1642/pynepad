@@ -169,7 +169,7 @@ export function buildInlineDecorations(view: EditorView, options: LivePreviewOpt
         if (name === 'FencedCode') {
           const fence = getFencedCodeInfo(state, node, from, to)
           const { openLine, closeLine, hasClosingFence } = fence
-          const wrapped = state.field(wrappedCodeBlocksField, false)?.has(from) ?? false
+          const wrapped = !(state.field(wrappedCodeBlocksField, false)?.has(from) ?? false)
           const firstVisible = Math.max(openLine.number, visibleFirstLine)
           const lastVisible = Math.min(closeLine.number, visibleLastLine)
           const active = isCursorInRange(state, from, to)

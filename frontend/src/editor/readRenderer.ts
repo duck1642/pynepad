@@ -5,7 +5,9 @@ import { isMarkdownNoteEmbedPath, type MarkdownNoteEmbedData } from '../app/mark
 import { localMediaKind } from '../app/media'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
 import { icons } from '../components/icons'
-import { parseFrontmatter, parseFrontmatterInlineSegments, type FrontmatterValue } from './frontmatter'
+import { Text } from '@codemirror/state'
+import { parseFrontmatter } from './frontmatter'
+import { buildPassiveFrameLine, inspectLiveFrontmatter } from './frontmatterLive'
 import { highlightCodeElement } from './markdownEditor'
 import { slugifyHeading } from './markdownOutline'
 import { createTextEmbedView, type TextEmbedViewData } from './textEmbedView'
@@ -263,55 +265,40 @@ export function renderMarkdownHtml(
 
     const scroll = document.createElement('div')
     scroll.className = 'read-fm-scroll'
-    const grid = document.createElement('div')
-    grid.className = 'read-fm-grid'
-    const createReadValue = (val: FrontmatterValue): HTMLElement => {
-      if (val.kind === 'null' || val.kind === 'empty') {
-        const span = document.createElement('span')
-        span.className = 'read-fm-muted'
-        span.textContent = val.kind === 'null' ? 'null' : '""'
-        return span
-      }
-      const item = document.createElement('span')
-      item.className = 'read-fm-item'
-      for (const seg of parseFrontmatterInlineSegments(val.text)) {
-        if (seg.kind === 'text') {
-          const span = document.createElement('span')
-          span.className = 'read-fm-text'
-          span.textContent = seg.text
-          item.appendChild(span)
-          continue
+    const pre = document.createElement('pre')
+    pre.className = 'read-fm-raw'
+    const fmDoc = Text.of(fm.rawBlock.replace(/\r\n?/g, '\n').split('\n'))
+    const info = inspectLiveFrontmatter(fmDoc)
+    if (info.kind === 'valid' && info.endLine > info.startLine + 1) {
+      const lineCount = info.endLine - info.startLine - 1
+      for (let i = 0; i < lineCount; i++) {
+        const lineNumber = info.startLine + 1 + i
+        const line = fmDoc.line(lineNumber)
+        const frameLine = buildPassiveFrameLine(line.from, line.to, line.text, info, lineNumber)
+        const row = document.createElement('span')
+        row.className = 'read-fm-scroll-line'
+        for (const seg of frameLine.segments) {
+          if (seg.href) {
+            const link = document.createElement('a')
+            link.className = 'read-fm-link'
+            link.href = seg.href
+            link.title = seg.href
+            link.textContent = seg.text
+            row.appendChild(link)
+            continue
+          }
+          const el = document.createElement('span')
+          if (seg.cls) el.className = seg.cls
+          el.textContent = seg.text
+          row.appendChild(el)
         }
-        const link = document.createElement('a')
-        link.className = 'read-fm-link'
-        link.href = seg.href
-        link.title = seg.href
-        link.textContent = seg.label
-        item.appendChild(link)
+        if (i < lineCount - 1) row.appendChild(document.createTextNode('\n'))
+        pre.appendChild(row)
       }
-      return item
+    } else if (info.kind !== 'valid') {
+      pre.textContent = fm.rawBlock
     }
-    for (const field of fm.fields) {
-      const keyEl = document.createElement('div')
-      keyEl.className = 'read-fm-key'
-      keyEl.textContent = field.key
-      const valEl = document.createElement('div')
-      valEl.className = field.kind === 'list' ? 'read-fm-val read-fm-list' : 'read-fm-val'
-      if (field.kind === 'scalar') {
-        valEl.appendChild(createReadValue(field.value))
-      } else if (field.items.length === 0) {
-        const emptyList = document.createElement('span')
-        emptyList.className = 'read-fm-muted'
-        emptyList.textContent = '[]'
-        valEl.appendChild(emptyList)
-      } else {
-        for (const item of field.items) {
-          valEl.appendChild(createReadValue(item))
-        }
-      }
-      grid.append(keyEl, valEl)
-    }
-    scroll.appendChild(grid)
+    scroll.appendChild(pre)
     card.appendChild(scroll)
     template.content.prepend(card)
   } else if (fm?.kind === 'invalid') {

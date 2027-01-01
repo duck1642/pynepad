@@ -437,7 +437,7 @@ export interface FrameLineData {
   segments: FrameLineSegment[]
 }
 
-function buildPassiveFrameLine(
+export function buildPassiveFrameLine(
   lineFrom: number,
   lineTo: number,
   text: string,
@@ -790,7 +790,7 @@ export function buildLiveFrontmatterDecorations(
     if (n === info.startLine || n === info.endLine) {
       const fenceFrom = n === info.startLine ? info.blockFrom : line.from
       if (line.to > fenceFrom) {
-        const showFence = active || (folded && n === info.startLine)
+        const showFence = blockActive || (folded && n === info.startLine)
         ranges.push((showFence ? Decoration.mark({ class: 'cm-lp-fm-punct' }) : HIDE_DECO).range(fenceFrom, line.to))
       }
     } else if (!info.multilineScalarLines.has(n)) {
@@ -931,6 +931,31 @@ const frontmatterArrowUpKeymap = Prec.highest(keymap.of([
       const targetPos = Math.min(targetLine.to, targetLine.from + col)
       view.dispatch({
         selection: { anchor: targetPos },
+        scrollIntoView: true,
+      })
+      return true
+    },
+  },
+  {
+    key: 'End',
+    run(view) {
+      const fmState = view.state.field(liveFrontmatterField, false)
+      if (!fmState || fmState.info.kind !== 'valid' || fmState.folded) return false
+      const sel = view.state.selection
+      if (sel.ranges.length !== 1) return false
+      const { info } = fmState
+      if (!selectionTouches(sel, info.blockFrom, info.blockTo)) return false
+
+      const line = view.state.doc.lineAt(sel.main.head)
+      if (line.number < info.startLine || line.number > info.endLine) return false
+      const hasClosingQuoteAtEol = info.scalars.some(
+        (s) => s.canHideQuotes && s.to === line.to && s.innerTo < s.to,
+      )
+      if (!hasClosingQuoteAtEol) return false
+      if (sel.main.empty && sel.main.head === line.to) return false
+
+      view.dispatch({
+        selection: { anchor: line.to },
         scrollIntoView: true,
       })
       return true

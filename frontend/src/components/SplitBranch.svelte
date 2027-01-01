@@ -223,6 +223,8 @@
     display: flex;
     flex-direction: column;
     flex: 1 1 0%;
+    width: 100%;
+    height: 100%;
     min-width: 140px;
     min-height: 120px;
     overflow: hidden;

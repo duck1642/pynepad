@@ -74,6 +74,27 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await page.keyboard.press('Control+y');
     assert.equal((await state()).text, typed.text, 'redo restores typed bytes');
 
+    // The editor's selection remains the same across mode reconfiguration.
+    const selected = await panel.evaluate(root => {
+      let tile = root.querySelector('.cm-content').cmTile;
+      while (tile.parent) tile = tile.parent;
+      const view = tile.view;
+      const start = view.state.doc.toString().indexOf('bold text');
+      view.dispatch({selection: {anchor: start, head: start + 4}});
+      return {from: start, to: start + 4};
+    });
+    const initialSurface = await page.locator('html').getAttribute('data-surface');
+    for (const surface of ['framed', 'seamless']) {
+      await page.evaluate(value => { document.documentElement.dataset.surface = value }, surface);
+      for (const mode of ['Source', 'Live', 'Read', 'Live']) {
+        await panel.getByRole('button', {name: mode, exact: true}).click();
+        if (mode !== 'Read') {
+          assert.deepEqual((await state()).ranges[0], selected, `${surface} ${mode} keeps the CodeMirror selection`);
+        }
+      }
+    }
+    await page.evaluate(value => { document.documentElement.dataset.surface = value }, initialSurface);
+
     const link = panel.locator('.cm-lp-link', {hasText: 'Target Note'});
     await link.click();
     assert.equal(await page.locator('.note-panel[data-note-path="target.md"]').count(), 0, 'plain click edits, not navigates');

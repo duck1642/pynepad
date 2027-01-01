@@ -202,7 +202,7 @@ def run_window(
         bridge._close()
 
 
-def main() -> None:
+def main(*, vite_env: dict[str, str] | None = None) -> None:
     frontend_dir = Path(__file__).resolve().parent / "frontend"
     if getattr(sys, "frozen", False):
         run_window(str(frontend_dir / "index.html"), serve_files=True)
@@ -225,6 +225,7 @@ def main() -> None:
             "--strictPort",
         ],
         cwd=frontend_dir,
+        env=vite_env,
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
 

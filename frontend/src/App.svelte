@@ -51,6 +51,25 @@
   import SettingsView from './components/SettingsView.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
   import TopBar, { type TopBarMenuActions } from './components/TopBar.svelte'
+  import StatusBar from './components/StatusBar.svelte'
+  import {
+    formatTopBarShortcuts,
+    handleAppCaptureKeydown,
+    handleAppKeydown,
+    isContextMenuShortcut,
+    keyboardContextCoords,
+    type AppShortcutDeps,
+  } from './app/appShortcuts'
+  import {
+    computeNextExpandedFolders,
+    formatDeleteOutcome,
+    formatMoveOutcome,
+    normalizeRelativePath,
+    removeUnavailableHistoryEntry,
+    resolveDropDestination,
+    resolveRenameDestination,
+    workspaceLabel,
+  } from './app/appTreeActions'
   import {
     activateTab,
     activeKeyOfFocusedPane,
@@ -94,7 +113,6 @@
     executeWorkspaceMove,
     isPathUnderMove,
     normalizeNotePathKey,
-    parentDirectories,
     rebaseMovedPath,
   } from './app/fileOps'
   import {
@@ -105,7 +123,7 @@
     buildTreeEmptyContextItems,
     isProtectedPath,
   } from './app/menus'
-  import { formatShortcutDisplay, matchesShortcut } from './app/shortcuts'
+  import { formatShortcutDisplay } from './app/shortcuts'
   import type { PaletteCommand } from './app/paletteModes'
   import type {
     DocumentInfo,
@@ -347,7 +365,6 @@
   let activeFileKey = $derived(activeTab ? notePathKey(activeTab.path) : null)
   let activeDocumentKind = $derived<DocumentKind | null>(activeTab?.kind ?? null)
   let activeViewSettings = $derived(activeDocumentKind ? editorViewSettings[activeDocumentKind] : null)
-  function workspaceLabel(path: string): string { return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path }
   let workspaceName = $derived(selectedWorkspace ? workspaceLabel(selectedWorkspace) : '')
   let navHistory = $state<string[]>([])
   let navIndex = $state(-1)
@@ -567,145 +584,41 @@
       }
     }
     function onFocus() { void refreshTree(null); scheduleNoteChecks() }
+    const shortcutDeps: AppShortcutDeps = {
+      getEffectiveShortcuts: () => appSettings.effectiveShortcuts,
+      getGraphTabKey: () => GRAPH_TAB_KEY,
+      getActiveTabKey: () => activeTabKey,
+      getActiveTab: () => activeTab,
+      getEditor: (key) => editors[key],
+      isModalOpen: () => modalOpen,
+      isBlockingPromptOpen: () => Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt),
+      isSettingsTabOpen: () => settingsTabOpen,
+      isMoving: () => moving,
+      isCreating: () => creating,
+      isTabsLocked: () => tabsLocked,
+      hasWorkspace: () => Boolean(workspaceId),
+      canGoBack: () => canGoBack,
+      canGoForward: () => canGoForward,
+      onZoomIn: () => { void appSettings.handleZoomIn() },
+      onZoomOut: () => { void appSettings.handleZoomOut() },
+      onResetZoom: () => { void appSettings.handleResetZoom() },
+      onOpenSettings: openSettingsTab,
+      onCloseSettings: closeSettingsTab,
+      onNavigateBack: () => { void navigateBack() },
+      onNavigateForward: () => { void navigateForward() },
+      onToggleFilePanel: toggleFilePanel,
+      onToggleOutlinePanel: toggleOutlinePanel,
+      onOpenCommandPalette: handleOpenCommandPalette,
+      onOpenSearch: handleOpenSearch,
+      onCloseGraphTab: closeGraphTab,
+      onCloseNoteTab: (key) => { void closeNoteTab(key) },
+      onCreateNote: () => { void createEntry('note') },
+      onInsertTemplate: () => { void templates.openPicker() },
+      onInsertCurrentDate: () => { templates.insertCurrentValue('date') },
+      onInsertCurrentTime: () => { templates.insertCurrentValue('time') },
+    }
     function onKeydown(event: KeyboardEvent) {
-      if (event.target instanceof Element && event.target.closest('[data-shortcut-recorder]')) return
-      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
-        if (event.key === '+' || event.code === 'NumpadAdd' || (!event.shiftKey && event.key === '=')) {
-          event.preventDefault()
-          void appSettings.handleZoomIn()
-          return
-        }
-        if (!event.shiftKey && (event.key === '-' || event.code === 'NumpadSubtract')) {
-          event.preventDefault()
-          void appSettings.handleZoomOut()
-          return
-        }
-        if (!event.shiftKey && (event.key === '0' || event.code === 'Numpad0')) {
-          event.preventDefault()
-          void appSettings.handleResetZoom()
-          return
-        }
-      }
-      if (event.key === 'Escape' && settingsTabOpen && !event.defaultPrevented) {
-        if (bulkClose || movePrompt || deletePrompt || inputPrompt) return
-        if (document.querySelector('.settings-modal details.setting-select[open]')) return
-        event.preventDefault()
-        closeSettingsTab()
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.open_settings)) {
-        if (!event.repeat && !(bulkClose || movePrompt || deletePrompt || inputPrompt) && (!modalOpen || settingsTabOpen)) {
-          event.preventDefault()
-          if (settingsTabOpen) closeSettingsTab()
-          else openSettingsTab()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.navigate_back)) {
-        if (!modalOpen && !moving && !tabsLocked && canGoBack) {
-          event.preventDefault()
-          void navigateBack()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.navigate_forward)) {
-        if (!modalOpen && !moving && !tabsLocked && canGoForward) {
-          event.preventDefault()
-          void navigateForward()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.toggle_read_mode)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-          event.preventDefault()
-          editors[activeTab.key]?.toggleReadMode?.()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.toggle_source_live)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-          event.preventDefault()
-          editors[activeTab.key]?.toggleSourceLiveMode?.()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.toggle_files_panel)) {
-        if (!event.repeat && !modalOpen) {
-          event.preventDefault()
-          toggleFilePanel()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.toggle_outline_panel)) {
-        if (!event.repeat && !modalOpen) {
-          event.preventDefault()
-          toggleOutlinePanel()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.command_palette)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked) {
-          event.preventDefault()
-          handleOpenCommandPalette()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.search)) {
-        event.preventDefault()
-        if (tabsLocked || moving || modalOpen) return
-        handleOpenSearch()
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.close_tab)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked) {
-          if (activeTabKey === GRAPH_TAB_KEY) {
-            event.preventDefault()
-            closeGraphTab()
-          } else if (activeTabKey) {
-            event.preventDefault()
-            void closeNoteTab(activeTabKey)
-          }
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.new_note)) {
-        if (!event.repeat && !modalOpen && !moving && !creating && !tabsLocked && workspaceId) {
-          event.preventDefault()
-          void createEntry('note')
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.insert_template)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-          event.preventDefault()
-          void templates.openPicker()
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.insert_current_date)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-          event.preventDefault()
-          templates.insertCurrentValue('date')
-        }
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.insert_current_time)) {
-        if (!event.repeat && !modalOpen && !moving && !tabsLocked && activeTab?.kind === 'markdown') {
-          event.preventDefault()
-          templates.insertCurrentValue('time')
-        }
-        return
-      }
-      if (!matchesShortcut(event, appSettings.effectiveShortcuts.save)) return
-      const instance = activeTabKey ? editors[activeTabKey] : undefined
-      if (!instance) return
-      event.preventDefault()
-      if (tabsLocked) return
-      if (!instance.closeStatus().dirty) {
-        void instance.checkExternalNow()
-        return
-      }
-      void instance.save()
+      handleAppKeydown(event, shortcutDeps)
     }
     function beforeUnload(event: BeforeUnloadEvent) {
       if (!noteTabs.some((tab) => editors[tab.key]?.hasUnsavedWork())) return
@@ -713,30 +626,7 @@
       event.returnValue = ''
     }
     function onCaptureKeydown(event: KeyboardEvent) {
-      const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-shortcut-recorder]')) return
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
-        if (target?.closest('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"]')) return
-        if (modalOpen || moving || tabsLocked) return
-        const editor = activeTabKey ? editors[activeTabKey] : undefined
-        if (!editor?.openFind) return
-        event.preventDefault()
-        event.stopPropagation()
-        editor.openFind()
-        return
-      }
-      if (modalOpen || moving || tabsLocked) return
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.content_search)) {
-        event.preventDefault()
-        event.stopPropagation()
-        handleOpenSearch('content')
-        return
-      }
-      if (matchesShortcut(event, appSettings.effectiveShortcuts.content_replace)) {
-        event.preventDefault()
-        event.stopPropagation()
-        handleOpenSearch('content', { replace: true })
-      }
+      handleAppCaptureKeydown(event, shortcutDeps)
     }
     function onMouseButtonNavigate(event: MouseEvent) {
       if (event.button !== 3 && event.button !== 4) return
@@ -954,19 +844,9 @@
   }
 
   function removeUnavailableHistoryItem(index: number) {
-    const next = navHistory.filter((_, itemIndex) => itemIndex !== index)
-    let nextIndex = index < navIndex ? navIndex - 1 : navIndex
-    // Collapse adjacent duplicates exposed when removing the item between them.
-    const collapsed: string[] = []
-    for (let i = 0; i < next.length; i += 1) {
-      if (collapsed.length > 0 && collapsed[collapsed.length - 1] === next[i]) {
-        if (i <= nextIndex) nextIndex -= 1
-        continue
-      }
-      collapsed.push(next[i])
-    }
-    navHistory = collapsed
-    navIndex = collapsed.length ? Math.max(0, Math.min(nextIndex, collapsed.length - 1)) : -1
+    const next = removeUnavailableHistoryEntry(navHistory, navIndex, index)
+    navHistory = next.history
+    navIndex = next.index
   }
 
   function collectDirtySnapshots(): SearchSnapshot[] {
@@ -1474,13 +1354,6 @@
     if (bulkClose || movePrompt) return
     contextMenu = { x, y, label, items, trigger }
   }
-  function keyboardContextCoords(el: HTMLElement): { x: number; y: number } {
-    const rect = el.getBoundingClientRect()
-    return { x: Math.round(rect.left + Math.min(rect.width / 2, 48)), y: Math.round(rect.bottom + 2) }
-  }
-  function isContextMenuShortcut(event: KeyboardEvent): boolean {
-    return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
-  }
   function contextMenuDeps() {
     return {
       tabsLocked,
@@ -1939,25 +1812,7 @@
     canCompareWithDisk: Boolean(activeTabKey && tabStatuses[activeTabKey]?.conflict),
     disabled: tabsLocked || moving,
     creating,
-    shortcuts: {
-      newNote: appSettings.effectiveShortcuts.new_note ? formatShortcutDisplay(appSettings.effectiveShortcuts.new_note) : undefined,
-      save: appSettings.effectiveShortcuts.save ? formatShortcutDisplay(appSettings.effectiveShortcuts.save) : undefined,
-      closeTab: appSettings.effectiveShortcuts.close_tab ? formatShortcutDisplay(appSettings.effectiveShortcuts.close_tab) : undefined,
-      search: appSettings.effectiveShortcuts.search ? formatShortcutDisplay(appSettings.effectiveShortcuts.search) : undefined,
-      commandPalette: appSettings.effectiveShortcuts.command_palette ? formatShortcutDisplay(appSettings.effectiveShortcuts.command_palette) : undefined,
-      contentSearch: appSettings.effectiveShortcuts.content_search ? formatShortcutDisplay(appSettings.effectiveShortcuts.content_search) : undefined,
-      contentReplace: appSettings.effectiveShortcuts.content_replace ? formatShortcutDisplay(appSettings.effectiveShortcuts.content_replace) : undefined,
-      insertTemplate: appSettings.effectiveShortcuts.insert_template ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_template) : undefined,
-      insertDate: appSettings.effectiveShortcuts.insert_current_date ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_current_date) : undefined,
-      insertTime: appSettings.effectiveShortcuts.insert_current_time ? formatShortcutDisplay(appSettings.effectiveShortcuts.insert_current_time) : undefined,
-      toggleFilesPanel: appSettings.effectiveShortcuts.toggle_files_panel ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_files_panel) : undefined,
-      toggleOutlinePanel: appSettings.effectiveShortcuts.toggle_outline_panel ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_outline_panel) : undefined,
-      toggleReadMode: appSettings.effectiveShortcuts.toggle_read_mode ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_read_mode) : undefined,
-      toggleSourceLive: appSettings.effectiveShortcuts.toggle_source_live ? formatShortcutDisplay(appSettings.effectiveShortcuts.toggle_source_live) : undefined,
-      navigateBack: appSettings.effectiveShortcuts.navigate_back ? formatShortcutDisplay(appSettings.effectiveShortcuts.navigate_back) : undefined,
-      navigateForward: appSettings.effectiveShortcuts.navigate_forward ? formatShortcutDisplay(appSettings.effectiveShortcuts.navigate_forward) : undefined,
-      openSettings: appSettings.effectiveShortcuts.open_settings ? formatShortcutDisplay(appSettings.effectiveShortcuts.open_settings) : undefined,
-    },
+    shortcuts: formatTopBarShortcuts(appSettings.effectiveShortcuts),
     onNewNote: () => void createEntry('note'),
     onAddWorkspace: () => void addWorkspace(),
     onSave: () => {
@@ -2040,7 +1895,7 @@
     const api = window.pywebview?.api
     const id = workspaceId
     if (!api || !id || creating) return
-    const normalized = targetFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const normalized = normalizeRelativePath(targetFolder)
     filePanelOpen = true
     clearWorkspaceMessage()
     if (normalized) {
@@ -2081,9 +1936,7 @@
   async function renameEntry(source: string, isDirectory: boolean) {
     if (!workspaceId || moving || tabsLocked) return
     const normalized = source.replace(/\\/g, '/')
-    const slash = normalized.lastIndexOf('/')
-    const parent = slash >= 0 ? normalized.slice(0, slash) : ''
-    const currentName = slash >= 0 ? normalized.slice(slash + 1) : normalized
+    const currentName = normalized.split('/').pop() ?? normalized
     const raw = await askInputPrompt({
       title: isDirectory ? 'Rename folder' : 'Rename file',
       initialValue: currentName,
@@ -2091,18 +1944,12 @@
       selectMode: isDirectory ? 'all' : 'stem',
     })
     if (raw === null) return
-    const trimmed = raw.trim()
-    if (!trimmed) {
-      setWorkspaceMessage('Name cannot be empty.')
+    const resolved = resolveRenameDestination(normalized, raw)
+    if (!resolved.ok) {
+      if (resolved.error) setWorkspaceMessage(resolved.error)
       return
     }
-    if (trimmed.includes('/') || trimmed.includes('\\')) {
-      setWorkspaceMessage('Rename cannot contain path separators. Use Move to change folders.')
-      return
-    }
-    if (trimmed === currentName) return
-    const destination = parent ? `${parent}/${trimmed}` : trimmed
-    await performMove(normalized, destination, isDirectory)
+    await performMove(resolved.normalizedSource, resolved.destination, isDirectory)
   }
 
   async function moveEntry(source: string, isDirectory = false) {
@@ -2127,18 +1974,9 @@
 
   async function dropMoveEntry(source: string, targetDir: string, isDirectory: boolean) {
     if (!workspaceId || moving || tabsLocked) return
-    const normalizedSource = source.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    const normalizedTarget = targetDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    const baseName = normalizedSource.split('/').pop() ?? ''
-    if (!baseName) return
-    const destination = normalizedTarget ? `${normalizedTarget}/${baseName}` : baseName
-    if (notePathKey(destination) === notePathKey(normalizedSource)) return
-    if (isDirectory) {
-      const sourceKey = notePathKey(normalizedSource)
-      const targetKey = notePathKey(normalizedTarget)
-      if (targetKey === sourceKey || targetKey.startsWith(`${sourceKey}/`)) return
-    }
-    await performMove(normalizedSource, destination, isDirectory)
+    const resolved = resolveDropDestination(source, targetDir, isDirectory, notePathKey)
+    if (!resolved) return
+    await performMove(resolved.normalizedSource, resolved.destination, isDirectory)
   }
 
   async function performMove(source: string, destination: string, isDirectory: boolean) {
@@ -2270,16 +2108,7 @@
         navHistory = navHistory.map((path) => rebaseMovedPath(path, source, result.destination))
 
         const prevExpanded = new Set(expandedFolders)
-        const nextExpanded: string[] = []
-        const addExpanded = (folder: string) => {
-          if (folder && !nextExpanded.includes(folder)) nextExpanded.push(folder)
-        }
-        for (const folder of expandedFolders) {
-          if (isPathUnderMove(folder, source)) addExpanded(rebaseMovedPath(folder, source, result.destination))
-          else addExpanded(folder)
-        }
-        for (const parent of parentDirectories(result.destination)) addExpanded(parent)
-        if (isDirectory && prevExpanded.has(source)) addExpanded(result.destination)
+        const nextExpanded = computeNextExpandedFolders(expandedFolders, source, result.destination, isDirectory)
         expandedFolders = nextExpanded
         const syncErrors: string[] = []
         let folderSyncFailed = false
@@ -2308,41 +2137,8 @@
         if (!(await syncTree())) {
           syncErrors.push('Could not refresh the file tree.')
         }
-        const skippedItems = moveResult.skipped
-        const shownSkipped = skippedItems.slice(0, 5)
-        const remainingSkipped = skippedItems.length - shownSkipped.length
-        const skippedNote = skippedItems.length
-          ? ` Skipped link updates: ${shownSkipped.map((item) => `${item.path}: ${item.reason}`).join('; ')}${remainingSkipped > 0 ? `; and ${remainingSkipped} more` : ''}.`
-          : ''
-        const syncNote = syncErrors.length ? ` Interface sync issues: ${syncErrors.join(' ')}` : ''
-        const historyFailureNote = result.historyFailures.length
-          ? ` Local History could not follow the move for ${result.historyFailures.map((item) => `${item.sourcePath} → ${item.destinationPath}: ${item.error}`).join('; ')}. The move completed, and those snapshots remain stored under their old path keys.`
-          : ''
-        if (result.failures.length || result.historyFailures.length) {
-          const linkFailureNote = result.failures.length
-            ? ` Moved, but some notes could not be updated: ${result.failures.map((item) => `${item.path}: ${item.error}`).join('; ')}.`
-            : ' Moved.'
-          setWorkspaceMessage(
-            `${linkFailureNote}${historyFailureNote}${skippedNote}${syncNote}`,
-            'warning',
-          )
-        } else if (skippedItems.length) {
-          const updatedNote = result.updated.length > 0 ? ` Updated links in ${result.updated.length} notes.` : ''
-          setWorkspaceMessage(
-            `Moved.${updatedNote}${skippedNote}${syncNote}`,
-            'warning',
-          )
-        } else if (syncErrors.length) {
-          setWorkspaceMessage(
-            `Moved to ${result.destination}, but the interface could not finish syncing: ${syncErrors.join(' ')}`,
-            'warning',
-          )
-        } else {
-          setWorkspaceMessage(
-            wsSettings.automaticLinkUpdate ? `Moved. Updated links in ${result.updated.length} notes.` : 'Moved.',
-            'info',
-          )
-        }
+        const moveOutcome = formatMoveOutcome(moveResult, wsSettings.automaticLinkUpdate, syncErrors)
+        setWorkspaceMessage(moveOutcome.text, moveOutcome.kind)
       } catch (error) {
         if (moved) {
           setWorkspaceMessage(
@@ -2461,22 +2257,8 @@
           syncErrors.push('Could not refresh the file tree.')
         }
 
-        const syncNote = syncErrors.length ? ` Interface sync issues: ${syncErrors.join(' ')}` : ''
-        if (result.warning) {
-          setWorkspaceMessage(`${result.warning}${syncNote}`, 'warning')
-        } else if (syncErrors.length) {
-          setWorkspaceMessage(
-            `Deleted "${displayName}", but the interface could not finish syncing: ${syncErrors.join(' ')}`,
-            'warning',
-          )
-        } else {
-          setWorkspaceMessage(
-            result.mode === 'permanent'
-              ? `Permanently deleted "${displayName}".`
-              : `Moved "${displayName}" to Recycle Bin.`,
-            'info',
-          )
-        }
+        const deleteOutcome = formatDeleteOutcome(result, displayName, syncErrors)
+        setWorkspaceMessage(deleteOutcome.text, deleteOutcome.kind)
       } catch (error) {
         if (!deleted) {
           await syncTree()
@@ -2931,20 +2713,12 @@
       onRebuildIndex={() => links.rebuild()}
     />
   </div>
-  <footer class="status-bar">
-    <span class="status-path" title={selectedNote ?? selectedWorkspace ?? ''}>{selectedNote ?? selectedWorkspace ?? 'No workspace selected'}</span>
-    {#if activeDocumentInfo && activeTab}
-      <div class="status-details" aria-label="Active document information">
-        <span title="Unicode code points, including line endings">{activeDocumentInfo.characters.toLocaleString()} chars · {activeDocumentInfo.lines.toLocaleString()} lines</span>
-        {#if activeDocumentInfo.cursor}
-          <span>Ln {activeDocumentInfo.cursor.line}, Col {activeDocumentInfo.cursor.column}{#if activeDocumentInfo.cursor.selected} · Sel: {activeDocumentInfo.cursor.selected} chars{/if}</span>
-        {/if}
-        <span>{activeDocumentInfo.encoding}</span>
-        {#if activeDocumentInfo.lineEnding}<span>{activeDocumentInfo.lineEnding}</span>{/if}
-        <span>{activeDocumentInfo.language}</span>
-      </div>
-    {/if}
-  </footer>
+  <StatusBar
+    {selectedNote}
+    {selectedWorkspace}
+    {activeDocumentInfo}
+    hasActiveTab={Boolean(activeTab)}
+  />
   <AppDialogs
     {bulkClose}
     {movePrompt}

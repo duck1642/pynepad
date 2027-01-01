@@ -571,7 +571,7 @@
           {#each renderedRows as row, index (row.kind === 'item' ? `item:${row.path}` : row.kind === 'create' ? `create:${row.parent}:${row.entryKind}` : `status:${row.path}`)}
             <li class="tree-entry" data-row-index={startRow + index}>
               {#each Array(row.depth) as _, level}
-                <span class="tree-indent-guide" aria-hidden="true" style={`left: ${11 + level * 20}px`}></span>
+                <span class="tree-indent-guide" aria-hidden="true" style={`left: calc(var(--row-pad-x) + 7.5px + ${level * 20}px)`}></span>
               {/each}
               {#if row.kind === 'create'}
                 <div class="tree-row tree-create-row" style={`padding-left: ${row.depth * 20}px`}>
@@ -583,8 +583,8 @@
                     bind:value={inlineName}
                     type="text"
                     class="tree-inline-input"
-                    aria-label={row.entryKind === 'note' ? 'New note name' : 'New folder name'}
-                    placeholder={row.entryKind === 'note' ? 'Note name' : 'Folder name'}
+                    aria-label={row.entryKind === 'note' ? 'New file name' : 'New folder name'}
+                    placeholder={row.entryKind === 'note' ? 'File name' : 'Folder name'}
                     disabled={creating}
                     onkeydown={handleInlineKeydown}
                     onblur={(event) => {

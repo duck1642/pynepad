@@ -44,6 +44,7 @@ export type LivePreviewOptions = {
   resolveImageSrc: (src: string) => string | null
   onOpenLink: (href: string, options: { newTab: boolean }) => void
   notePath: string
+  getNotePath?: () => string
   loadTextEmbed: (src: string, label: string, notePath: string) => Promise<TextEmbedViewData>
   onOpenTextFile: (path: string) => void | Promise<void>
   loadMarkdownNoteEmbed: (src: string, label: string, notePath: string) => Promise<MarkdownNoteEmbedData>

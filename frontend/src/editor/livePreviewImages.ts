@@ -12,6 +12,7 @@ import type { LivePreviewOptions } from './livePreview'
 
 export function buildImageBlocks(state: EditorView['state'], options: LivePreviewOptions, fromGrowth = false): DecorationSet {
   const ranges: Range<Decoration>[] = []
+  const currentNotePath = options.getNotePath?.() ?? options.notePath
   const fmBlockTo = getFrontmatterBlockTo(state)
   const folds = foldedRanges(state)
   const isFolded = (pos: number) => {
@@ -42,8 +43,8 @@ export function buildImageBlocks(state: EditorView['state'], options: LivePrevie
           widget = new MarkdownNoteEmbedWidget(
             parsed.src,
             parsed.alt,
-            options.notePath,
-            () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
+            currentNotePath,
+            () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, currentNotePath),
             options.renderMarkdownNoteEmbed,
             options.onMarkdownNoteEmbedMounted,
             options.getMediaUrl?.() ?? '',
@@ -53,8 +54,8 @@ export function buildImageBlocks(state: EditorView['state'], options: LivePrevie
         widget = new TextEmbedWidget(
           parsed.src,
           parsed.alt,
-          options.notePath,
-          () => options.loadTextEmbed(parsed.src, parsed.alt, options.notePath),
+          currentNotePath,
+          () => options.loadTextEmbed(parsed.src, parsed.alt, currentNotePath),
           options.onOpenTextFile,
         )
       } else if (isPdfAttachmentPath(parsed.src)) {

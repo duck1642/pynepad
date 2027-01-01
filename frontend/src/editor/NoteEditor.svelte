@@ -673,6 +673,7 @@
       onHighlightCode: (codeEl, lang) => { void highlightCodeElement(codeEl, lang).catch(() => {}) },
       onOpenLink: (href, options) => { void openNoteOrExternalLink(href, options.newTab) },
       notePath: session.path ?? notePath,
+      getNotePath: () => session.path ?? notePath,
       loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
       onOpenTextFile: (path) => onOpenFile(path, undefined, { newTab: true }),
       loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
@@ -798,7 +799,13 @@
   export function canRestoreSavedVersion(): boolean { return session.canRestoreSavedVersion() }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
   export function discardForClose(): Promise<boolean> { return session.discardForClose() }
-  export function relocatePath(newPath: string) { session.relocate(newPath) }
+  export function relocatePath(newPath: string) {
+    session.relocate(newPath)
+    if (view && mode !== 'source') {
+      view.dispatch({ effects: refreshImagesEffect.of(null) })
+    }
+    void refreshUnresolvedLinks()
+  }
   export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
   export function toggleReadMode() {
     if (mode === 'read') {

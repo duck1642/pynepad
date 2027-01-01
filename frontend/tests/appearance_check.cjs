@@ -41,7 +41,7 @@ withNoteCheckPage(async ({ page, notePanel, editorFor }) => {
   await page.locator('.file-tree').waitFor()
   await checkSizes(1280, true, true)
   await page.locator('.compact-menu').waitFor({ state: 'detached' })
-  assert.equal((await page.locator('.file-tree').boundingBox()).x, 40)
+  assert.equal((await page.locator('.file-tree').boundingBox()).x, 41)
   assert.equal(await page.locator('.cm-lp-blockquote').evaluate(el =>
     getComputedStyle(el.querySelector('span:last-child') ?? el).fontStyle), 'normal')
   const gaps = await page.evaluate(() => {

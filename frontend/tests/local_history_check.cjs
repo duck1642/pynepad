@@ -209,6 +209,13 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await staleDialog.getByRole('button', { name: 'Compare with current edits' }).click();
     const staleDiff = page.locator('.diff-dialog[role="dialog"]');
     await staleDiff.getByText('Original text.', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.classList.contains('diff-dialog'));
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => {
+      const dialog = document.querySelector('.diff-dialog[role="dialog"]');
+      const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled), [tabindex]:not([tabindex="-1"])'));
+      return focusable.length > 0 && document.activeElement === focusable[focusable.length - 1];
+    }), true, 'Shift+Tab on focused diff dialog must wrap to the last focusable button');
     await staleDiff.getByRole('button', { name: 'Close comparison' }).click();
     await page.evaluate(() => {
       window.historyTest.note.content = '# External update\n\nExternal text.\n';

@@ -116,19 +116,43 @@ async function scrollToBottom(page, menu) {
     await compactMenu.waitFor();
     await compactMenu.locator('.view-menu > summary').click();
     const nestedView = compactMenu.locator('.view-menu-content');
-    assert.equal(await nestedView.evaluate((element) => getComputedStyle(element).position), 'static');
-    const compactMetrics = await menuMetrics(compactMenu);
-    assert.ok(compactMetrics.scrollHeight > compactMetrics.clientHeight, `expanded compact View should scroll with its parent menu: ${JSON.stringify(compactMetrics)}`);
-    assert.ok(await nestedView.evaluate((element) => !element.style.maxHeight), 'nested static View should not get a separate height cap');
-    await scrollToBottom(page, compactMenu);
-    assert.ok((await menuMetrics(compactMenu)).scrollTop > 0, 'expanded View should scroll inside the outer compact menu');
+    await nestedView.waitFor();
+    await page.waitForTimeout(100);
+    assert.equal(await nestedView.evaluate((element) => getComputedStyle(element).position), 'absolute');
+    const nestedViewMetrics = await nestedView.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        maxHeight: element.style.maxHeight || getComputedStyle(element).maxHeight,
+        overflowY: getComputedStyle(element).overflowY,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    });
+    assert.ok(
+      nestedViewMetrics.left >= -1 && nestedViewMetrics.right <= 461 && nestedViewMetrics.top >= -1 && nestedViewMetrics.bottom <= 301,
+      `compact View side flyout should fit in the 460x300 viewport: ${JSON.stringify(nestedViewMetrics)}`,
+    );
+    assert.ok(
+      nestedViewMetrics.maxHeight && nestedViewMetrics.maxHeight !== 'none',
+      `compact View side flyout should have a bounded maxHeight: ${JSON.stringify(nestedViewMetrics)}`,
+    );
+    assert.ok(
+      nestedViewMetrics.scrollHeight > nestedViewMetrics.clientHeight,
+      `compact View side flyout should scroll in 460x300 viewport: ${JSON.stringify(nestedViewMetrics)}`,
+    );
+    await scrollToBottom(page, nestedView);
+    assert.ok((await menuMetrics(nestedView)).scrollTop > 0, 'compact View side flyout should scroll to reveal its bottom items on wheel');
     await page.screenshot({ path: path.join(output, 'compact-view-wheel.png') });
     await page.keyboard.press('Escape');
 
-    await page.setViewportSize({ width: 600, height: 300 });
+    await page.setViewportSize({ width: 600, height: 240 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const fileTree = page.locator('.file-tree');
-    const toggleFiles = page.getByRole('button', { name: 'Toggle files panel', exact: true });
+    const toggleFiles = page.getByRole('button', { name: 'Toggle left sidebar', exact: true });
     if (await toggleFiles.getAttribute('aria-pressed') === 'false') await toggleFiles.click();
     await fileTree.waitFor({ state: 'visible' });
     await fileTree.locator('.sort-control > summary').click();

@@ -19,17 +19,19 @@ withNoteCheckPage(async ({ page }) => {
     const gaps = await page.locator('.workspace-picker-menu').evaluate(async el => {
       await Promise.all(el.getAnimations().map(animation => animation.finished));
       const rect = selector => el.querySelector(selector).getBoundingClientRect();
+      const menu = el.getBoundingClientRect();
       const option = rect('.workspace-option');
+      const lastOption = rect('.workspace-option:has(+ .popup-menu-divider)');
       const divider = rect('.popup-menu-divider');
       const add = rect('.popup-menu-divider + button');
       return [
-        option.top - rect('strong').bottom,
-        divider.top - rect('.workspace-option:has(+ .popup-menu-divider)').bottom,
+        option.top - (menu.top + el.clientTop),
+        divider.top - lastOption.bottom,
         add.top - divider.bottom,
-        el.getBoundingClientRect().bottom - el.clientTop - add.bottom,
+        menu.bottom - el.clientTop - add.bottom,
       ].map(Math.round);
     });
-    assert.deepEqual(gaps, [5, 5, 5, 5], 'Hover rows should be inset equally from menu edges and dividers');
+    assert.deepEqual(gaps, [4, 4, 4, 4], `Hover rows should be inset equally (4px) from menu edges and dividers (got ${JSON.stringify(gaps)})`);
     await page.locator('.workspace-picker').getByText('Add workspace...').click();
   };
   await menu();

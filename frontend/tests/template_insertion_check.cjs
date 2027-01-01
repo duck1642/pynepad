@@ -42,6 +42,13 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.equal(await editorFor('note.md').innerText(), originalTemplateDoc, 'a second undo removes only the preceding typing');
     await runPaletteCommand('Insert template');
     await page.locator('.template-picker-dialog').waitFor();
+    await page.waitForFunction(() => document.activeElement?.classList.contains('template-picker-dialog'));
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => {
+      const dialog = document.querySelector('.template-picker-dialog');
+      const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled), input:not(:disabled)'));
+      return focusable.length > 0 && document.activeElement === focusable[focusable.length - 1];
+    }), true, 'Shift+Tab on focused template picker dialog must wrap to the last focusable button');
     await page.getByRole('button', {name:'Cancel', exact:true}).click();
     assert.equal(await editorFor('note.md').innerText(), originalTemplateDoc, 'cancelling the picker leaves the document unchanged');
     await runPaletteCommand('Insert template');

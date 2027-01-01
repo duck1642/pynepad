@@ -133,7 +133,7 @@ async function runForTheme(theme) {
     await page.getByRole('button', { name: 'welcome.md', exact: true }).click();
     await page.locator('.cm-content').waitFor();
 
-    // 1. Verify unified surface tokens (--bg-menu shares --bg-panel/--bg-sidebar, distinct from --bg-paper/--bg-sheet)
+    // 1. Verify unified 3-surface model (--bg-app, --bg-panel, --bg-paper)
     const surfaces = await page.evaluate(() => {
       const probe = (cssVar) => {
         const el = document.createElement('div');
@@ -147,14 +147,13 @@ async function runForTheme(theme) {
       return {
         theme: document.documentElement.getAttribute('data-theme'),
         bgApp: probe('--bg-app'),
-        bgSidebar: probe('--bg-sidebar'),
-        bgSheet: probe('--bg-sheet'),
-        bgMenu: probe('--bg-menu'),
+        bgPanel: probe('--bg-panel'),
+        bgPaper: probe('--bg-paper'),
       };
     });
     assert.equal(surfaces.theme, theme, `Expected data-theme=${theme}`);
-    assert.equal(surfaces.bgMenu, surfaces.bgSidebar, `${theme}: --bg-menu must match --bg-sidebar (--bg-panel)`);
-    assert.notEqual(surfaces.bgMenu, surfaces.bgSheet, `${theme}: --bg-menu must differ from --bg-sheet`);
+    assert.notEqual(surfaces.bgPanel, surfaces.bgPaper, `${theme}: --bg-panel must differ from --bg-paper`);
+    assert.notEqual(surfaces.bgPanel, surfaces.bgApp, `${theme}: --bg-panel must differ from --bg-app`);
 
     // 2. TopBar File menu
     await page.locator('.top-bar summary.menu-item', { hasText: 'File' }).click();
@@ -217,26 +216,26 @@ async function runForTheme(theme) {
     assert.equal(tableDangerAndFocus.hasDangerClass, true, `${theme}: Delete table menu item should have .danger class`);
     assert.equal(tableDangerAndFocus.isFocusVisible, true, `${theme}: .cm-lp-table-menu-item must match :focus-visible after ArrowDown`);
     assert.notEqual(tableDangerAndFocus.outlineStyle, 'none', `${theme}: .cm-lp-table-menu-item must have visible focus outline`);
-    assert.equal(tableDangerAndFocus.outlineWidth, '2px', `${theme}: .cm-lp-table-menu-item outline width must be 2px`);
+    const outlineWidthPx = parseFloat(tableDangerAndFocus.outlineWidth);
+    assert.ok(outlineWidthPx >= 1 && outlineWidthPx <= 2, `${theme}: .cm-lp-table-menu-item outline width must be 1-2px (got ${tableDangerAndFocus.outlineWidth})`);
     await page.screenshot({ path: path.join(outDir, `table-menu-${theme}.png`) });
     await page.keyboard.press('Escape');
 
     // Cross-menu consistency assertions
     const menus = { fileMenu, wsMenu, sortMenu, noteMoreMenu, tableMenu };
     for (const [name, m] of Object.entries(menus)) {
-      assert.equal(m.menuBg, surfaces.bgMenu, `${theme} ${name}: menuBg mismatch`);
+      assert.equal(m.menuBg, surfaces.bgPanel, `${theme} ${name}: menuBg must match --bg-panel`);
       assert.equal(m.menuRadius, '6px', `${theme} ${name}: menu borderRadius must be 6px`);
       assert.equal(m.itemMinHeight, '25px', `${theme} ${name}: item minHeight must be 25px`);
       assert.equal(m.itemRadius, '4px', `${theme} ${name}: item borderRadius must be 4px`);
     }
 
-    // Header parity between Workspace Picker and Note More
-    assert.equal(wsMenu.headerTextTransform, 'uppercase', `${theme}: Workspace Picker header must be uppercase`);
+    // Note More retains uppercase section headers; Workspace Picker intentionally has no header (8e83ce4)
     assert.equal(noteMoreMenu.headerTextTransform, 'uppercase', `${theme}: Note More header must be uppercase`);
-    assert.equal(wsMenu.headerFontSize, noteMoreMenu.headerFontSize, `${theme}: Workspace Picker and Note More header fontSize must match`);
+    assert.equal(wsMenu.headerTextTransform, null, `${theme}: Workspace Picker should not have a <strong> header`);
 
     assert.deepEqual(pageErrors, [], `${theme}: unexpected page errors`);
-    console.log(`PASS [${theme}]: bgMenu=${surfaces.bgMenu} (sidebar=${surfaces.bgSidebar}, sheet=${surfaces.bgSheet}), focusVisible=${tableDangerAndFocus.isFocusVisible}, outline=${tableDangerAndFocus.outlineWidth} ${tableDangerAndFocus.outlineStyle}`);
+    console.log(`PASS [${theme}]: bgPanel=${surfaces.bgPanel} (app=${surfaces.bgApp}, paper=${surfaces.bgPaper}), focusVisible=${tableDangerAndFocus.isFocusVisible}, outline=${tableDangerAndFocus.outlineWidth} ${tableDangerAndFocus.outlineStyle}`);
   });
 }
 

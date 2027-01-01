@@ -224,10 +224,25 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
       await page.keyboard.press('Control+f')
       await panel.getByRole('textbox', { name: 'Find in note' }).fill('word')
       await page.waitForFunction(el => el.scrollTop < 200, await scroll.elementHandle())
+      const navigatedTop = await scroll.evaluate(el => el.scrollTop)
       if (close === 'Escape') await page.keyboard.press('Escape')
       else await panel.getByRole('button', { name: 'Close find' }).click()
-      assert.equal(await scroll.evaluate(el => el.scrollTop), 2500)
+      await page.waitForTimeout(100)
+      assert.ok(Math.abs(await scroll.evaluate(el => el.scrollTop) - navigatedTop) <= 20, `Read Find close (${close}) should preserve the navigated scroll position`)
     }
+    await page.evaluate(() => window.external(Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}: filler text for reading scroll stability.`).join('\n\n') + '\n\nTarget marker deep in the note.\n\n' + Array.from({ length: 120 }, (_, i) => `Trailing paragraph ${i + 1}: keeps the target away from the bottom edge.`).join('\n\n')))
+    await page.waitForFunction(() => document.querySelector('.note-read')?.textContent?.includes('Target marker deep in the note.'))
+    await scroll.evaluate(el => { el.scrollTop = 0 })
+    await page.keyboard.press('Control+f')
+    await panel.getByRole('textbox', { name: 'Find in note' }).fill('Target marker')
+    await page.waitForFunction(el => el.scrollTop > 100, await scroll.elementHandle())
+    const farMatchTop = await scroll.evaluate(el => el.scrollTop)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
+    const afterEscapeTop = await scroll.evaluate(el => el.scrollTop)
+    assert.ok(afterEscapeTop > 100 && Math.abs(afterEscapeTop - farMatchTop) <= 20, `Closing Read Find with Escape must keep scroll near navigated match (before=${farMatchTop}, after=${afterEscapeTop})`)
+    await page.evaluate(() => window.external('word '.repeat(5000)))
+    await page.waitForFunction(() => document.querySelector('.note-read')?.textContent?.includes('word word'))
     await page.keyboard.press('Control+f');
     await panel.getByRole('textbox', { name: 'Find in note' }).fill('word');
     await page.waitForFunction(() => document.querySelector('.read-search [role=status]')?.textContent?.includes('/ 5000'));

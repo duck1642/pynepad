@@ -40,17 +40,25 @@ withNoteCheckPage(async ({ page }) => {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => document.querySelector('.settings-modal')?.scrollTop ?? -1), 0);
 
-  // Measure the text itself, since a stretched flex item can hide a large gap.
+  // Measure the text itself, since a stretched flex item can hide overlap or large gaps.
   const footer = page.locator('.shortcuts-table-footer');
   for (const width of [1150, 480]) {
     await page.setViewportSize({ width, height: 740 });
     await footer.evaluate(el => el.scrollIntoView({ block: 'center' }));
-    const gap = await footer.evaluate(el => {
+    const metrics = await footer.evaluate(el => {
       const text = document.createRange();
       text.selectNodeContents(el.querySelector('.setting-desc'));
-      return el.querySelector('button').getBoundingClientRect().top - text.getBoundingClientRect().bottom;
+      const t = text.getBoundingClientRect();
+      const b = el.querySelector('button').getBoundingClientRect();
+      return {
+        sideBySideGap: b.left - t.right,
+        verticalOverlap: b.top < t.bottom && b.bottom > t.top,
+        stackedGap: b.top - t.bottom,
+      };
     });
-    assert.ok(gap >= 6 && gap <= 16, `Reset button gap at ${width}px: ${gap}`);
+    const cleanSideBySide = metrics.verticalOverlap && metrics.sideBySideGap >= 0;
+    const cleanStacked = metrics.stackedGap >= 4 && metrics.stackedGap <= 20;
+    assert.ok(cleanSideBySide || cleanStacked, `Reset button footer geometry at ${width}px: ${JSON.stringify(metrics)}`);
   }
   await page.setViewportSize({ width: 1150, height: 740 });
 

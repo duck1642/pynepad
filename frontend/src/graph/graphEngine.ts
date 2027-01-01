@@ -386,6 +386,12 @@ export class GraphEngine {
               }
             }
           }
+          // Keep neighbors responsive throughout long drags instead of decaying to a stop.
+          if (this.subgraph && this.subgraph.nodeCount <= SYNC_POSITION_READ_MAX_NODES) {
+            this.settleEmitted = false
+            this.simActive = true
+            this.graph.start(DRAG_WAKE_ALPHA)
+          }
         }
         this.wake(true)
       },

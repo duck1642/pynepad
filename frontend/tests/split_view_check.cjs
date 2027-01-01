@@ -457,10 +457,10 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     await checkActiveTabHitTest('right', 're-expanded right');
 
     // Toggle Files & Contents panels and verify active tabs remain accessible
-    await page.getByRole('button', { name: 'Toggle files panel', exact: true }).click();
+    await page.getByRole('button', { name: 'Toggle left sidebar', exact: true }).click();
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await checkActiveTabHitTest('left', 'files hidden left');
-    await page.getByRole('button', { name: 'Toggle files panel', exact: true }).click();
+    await page.getByRole('button', { name: 'Toggle left sidebar', exact: true }).click();
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await checkActiveTabHitTest('left', 'files restored left');
 

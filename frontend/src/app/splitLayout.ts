@@ -162,24 +162,54 @@ export function moveTabToPane(
   state: SplitLayoutState,
   key: string,
   targetPane: PaneId,
+  insertIndex?: number,
 ): TransferResult {
+  const sourcePane = findTabPane(state, key)
   if (!state.splitOpen) {
     if (targetPane === 'right') return openTabInSplit(state, key)
-    return { ok: false, reason: 'Tab is already in the left pane.', state }
+    if (sourcePane !== 'left' || insertIndex === undefined) {
+      return { ok: false, reason: 'Tab is already in the left pane.', state }
+    }
   }
-  const sourcePane = findTabPane(state, key)
   if (!sourcePane) {
     return { ok: false, reason: 'Tab is no longer open.', state }
   }
   if (sourcePane === targetPane) {
-    return { ok: false, reason: `Tab is already in the ${targetPane} pane.`, state }
+    if (insertIndex === undefined) {
+      return { ok: false, reason: `Tab is already in the ${targetPane} pane.`, state }
+    }
+    const pane = state.panes[sourcePane]
+    const fromIndex = pane.tabKeys.indexOf(key)
+    if (fromIndex === -1) return { ok: false, reason: 'Tab is no longer open.', state }
+    const without = pane.tabKeys.filter((item) => item !== key)
+    const bounded = Math.max(0, Math.min(without.length, insertIndex > fromIndex ? insertIndex - 1 : insertIndex))
+    if (bounded === fromIndex) return { ok: true, state }
+    const nextKeys = [...without.slice(0, bounded), key, ...without.slice(bounded)]
+    return {
+      ok: true,
+      state: {
+        ...state,
+        focusedPane: sourcePane,
+        panes: {
+          ...state.panes,
+          [sourcePane]: { ...pane, tabKeys: nextKeys, activeKey: key },
+        },
+      },
+    }
   }
 
   const source = state.panes[sourcePane]
   const target = state.panes[targetPane]
   const nextSourceKeys = source.tabKeys.filter((item) => item !== key)
   const nextSourceActive = pickNextActiveKey(nextSourceKeys, source.tabKeys, source.activeKey)
-  const nextTargetKeys = target.tabKeys.includes(key) ? target.tabKeys : [...target.tabKeys, key]
+  const baseTargetKeys = target.tabKeys.filter((item) => item !== key)
+  const nextTargetKeys = insertIndex === undefined
+    ? [...baseTargetKeys, key]
+    : [
+        ...baseTargetKeys.slice(0, Math.max(0, Math.min(baseTargetKeys.length, insertIndex))),
+        key,
+        ...baseTargetKeys.slice(Math.max(0, Math.min(baseTargetKeys.length, insertIndex))),
+      ]
 
   const moved: SplitLayoutState = {
     splitOpen: true,
@@ -190,7 +220,7 @@ export function moveTabToPane(
       [targetPane]: { tabKeys: nextTargetKeys, activeKey: key },
     },
   }
-  return { ok: true, state: moved }
+  return { ok: true, state: normalizeSplitCollapse(moved) }
 }
 
 export function collapseSplit(state: SplitLayoutState): TransferResult {

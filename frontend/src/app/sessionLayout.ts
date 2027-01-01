@@ -32,9 +32,11 @@ export function sessionLayoutFromTabs(
     const activeTab = activeKey ? tabsByKey.get(activeKey) : undefined
     return { paths, activePath: activeTab?.path ?? null }
   }
+  const left = pane('left')
+  const right = pane('right')
   return {
-    panes: { left: pane('left'), right: pane('right') },
-    splitOpen: layout.splitOpen,
+    panes: { left, right },
+    splitOpen: layout.splitOpen && left.paths.length > 0 && right.paths.length > 0,
     focusedPane: layout.splitOpen ? layout.focusedPane : 'left',
     ...(splitRatio !== undefined ? { splitRatio } : {}),
   }
@@ -66,17 +68,26 @@ export function layoutFromSession(
     }
   }
   const panes = { left: restoredPane('left'), right: restoredPane('right') }
-  const splitOpen = session.splitOpen && (panes.left.tabKeys.length > 0 || panes.right.tabKeys.length > 0)
-  const focusedPane = splitOpen
-    ? session.focusedPane === 'right' && panes.right.tabKeys.length === 0 && panes.left.tabKeys.length > 0
-      ? 'left'
-      : session.focusedPane === 'left' && panes.left.tabKeys.length === 0 && panes.right.tabKeys.length > 0
-        ? 'right'
-        : session.focusedPane
-    : 'left'
+  const hasLeft = panes.left.tabKeys.length > 0
+  const hasRight = panes.right.tabKeys.length > 0
+  const splitOpen = session.splitOpen && hasLeft && hasRight
+  if (!splitOpen) {
+    const mergedKeys = [...panes.left.tabKeys, ...panes.right.tabKeys]
+    const mergedActive = (hasLeft ? panes.left.activeKey : panes.right.activeKey)
+      ?? mergedKeys[mergedKeys.length - 1]
+      ?? null
+    return {
+      splitOpen: false,
+      focusedPane: 'left',
+      panes: {
+        left: { tabKeys: mergedKeys, activeKey: mergedActive },
+        right: { tabKeys: [], activeKey: null },
+      },
+    }
+  }
   return {
-    splitOpen,
-    focusedPane,
+    splitOpen: true,
+    focusedPane: session.focusedPane,
     panes,
   }
 }

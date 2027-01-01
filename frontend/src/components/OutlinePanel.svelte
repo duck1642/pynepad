@@ -101,9 +101,9 @@
   let stackEl = $state<HTMLDivElement | null>(null)
   let stackHeight = $state(0)
   let expandedCount = $derived(slots.filter(slot => !slot.collapsed).length)
-  // Collapsed headers are 38px including borders. Each divider takes 4px.
+  // Collapsed headers are 38px including borders. Each divider takes 5px.
   let minimumStackHeight = $derived(expandedCount * MIN_INSPECTOR_HEIGHT
-    + (slots.length - expandedCount) * 38 + Math.max(0, expandedCount - 1) * 4)
+    + (slots.length - expandedCount) * 38 + Math.max(0, slots.length - 1) * 5)
 
   let cancelDrag: (() => void) | undefined
   onDestroy(() => cancelDrag?.())
@@ -119,10 +119,8 @@
   } | null>(null)
 
   let filter = $state('')
-  let filterOpen = $state(false)
   let filterInput = $state<HTMLInputElement | null>(null)
   let linksFilter = $state('')
-  let linksFilterOpen = $state(false)
   let linksFilterInput = $state<HTMLInputElement | null>(null)
   let linksIncomingOpen = $state(true)
   let linksOutgoingOpen = $state(true)
@@ -135,9 +133,6 @@
   let items = $derived(headings ?? [])
   let tree = $derived(buildOutlineTree(items))
   let filterIsActive = $derived(Boolean(filter.trim()))
-  let showFilterBar = $derived(filterOpen || filterIsActive)
-  let linksFilterIsActive = $derived(Boolean(linksFilter.trim()))
-  let showLinksFilterBar = $derived(linksFilterOpen || linksFilterIsActive)
   let linksAnyOpen = $derived(linksIncomingOpen || linksOutgoingOpen || linksUnresolvedOpen)
   let filtered = $derived(filterOutline(tree, filter.trim().toLowerCase()))
   let expandableIds = $derived(collectExpandableIds(tree))
@@ -223,28 +218,6 @@
     expandedIds = allExpanded ? [] : [...expandableIds]
   }
 
-  async function toggleFilterFor(panel: 'contents' | 'links') {
-    if (panel === 'links') {
-      if (showLinksFilterBar) {
-        linksFilterOpen = false
-        linksFilter = ''
-        return
-      }
-      linksFilterOpen = true
-      await tick()
-      linksFilterInput?.focus()
-      return
-    }
-    if (showFilterBar) {
-      filterOpen = false
-      filter = ''
-      return
-    }
-    filterOpen = true
-    await tick()
-    filterInput?.focus()
-  }
-
   function toggleAllLinks() {
     const next = !linksAnyOpen
     linksIncomingOpen = next
@@ -267,13 +240,13 @@
     slots = toggleSlotCollapsed(slots, slotId)
   }
 
-  function handleResetSlots() {
+  export function resetLayout() {
     openMenuSlotId = null
     slots = createDefaultInspectorSlots()
   }
 
-  function toggleSlotMenu(slotId: string) {
-    openMenuSlotId = openMenuSlotId === slotId ? null : slotId
+  function handleResetSlots() {
+    resetLayout()
   }
 
   function handleSlotHeaderContextMenu(event: MouseEvent, slotId: string) {
@@ -428,6 +401,8 @@
             onpointerup={handleSashPointerUp}
             onpointercancel={handleSashPointerUp}
           ></div>
+        {:else if sIdx > 0}
+          <div class="inspector-sash is-static" aria-hidden="true"></div>
         {/if}
 
         <section
@@ -506,157 +481,29 @@
               </div>
             {/if}
 
-            <div class="outline-header-actions">
-              {#if !slot.collapsed && slot.active === 'contents'}
-                <button
-                  type="button"
-                  class="outline-header-btn inspector-inline-action"
-                  class:active={showFilterBar}
-                  aria-label="Toggle heading filter"
-                  aria-pressed={showFilterBar}
-                  title="Filter headings"
-                  onclick={() => void toggleFilterFor('contents')}
-                ><Icon name="search" size={14} /></button>
-                <button
-                  type="button"
-                  class="outline-header-btn outline-collapse-all inspector-inline-action"
-                  aria-label={filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}
-                  title={filterIsActive ? 'Clear the filter to change heading expansion' : allExpanded ? 'Collapse all headings' : 'Expand all headings'}
-                  aria-expanded={filterIsActive || allExpanded}
-                  disabled={expandableIds.length === 0 || filterIsActive}
-                  onclick={toggleAll}
-                ><Icon name={filterIsActive || allExpanded ? 'collapse' : 'expand'} size={14} /></button>
-              {:else if !slot.collapsed && slot.active === 'links'}
-                <button
-                  type="button"
-                  class="outline-header-btn inspector-inline-action"
-                  class:active={showLinksFilterBar}
-                  aria-label="Toggle link filter"
-                  aria-pressed={showLinksFilterBar}
-                  title="Filter links"
-                  onclick={() => void toggleFilterFor('links')}
-                ><Icon name="search" size={14} /></button>
-                <button
-                  type="button"
-                  class="outline-header-btn outline-collapse-all inspector-inline-action"
-                  aria-label={linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}
-                  title={linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}
-                  aria-expanded={linksAnyOpen}
-                  disabled={indexStatus.state !== 'ready'}
-                  onclick={toggleAllLinks}
-                ><Icon name={linksAnyOpen ? 'collapse' : 'expand'} size={14} /></button>
-              {:else if !slot.collapsed && slot.active === 'graph'}
-                <button
-                  type="button"
-                  class="outline-header-btn inspector-inline-action"
-                  aria-label="Fit local graph to view"
-                  title="Fit local graph to view"
-                  disabled={!localGraph}
-                  onclick={() => localGraph?.fitLocalGraph()}
-                ><Icon name="fit-view" size={14} /></button>
-              {/if}
-
+            {#if openMenuSlotId === slot.id}
               <div class="inspector-slot-menu-wrap">
-                <button
-                  type="button"
-                  class="outline-header-btn"
-                  class:active={openMenuSlotId === slot.id}
-                  aria-label="Pane options"
-                  aria-haspopup="menu"
-                  aria-expanded={openMenuSlotId === slot.id}
-                  title="Pane options"
-                  onclick={() => toggleSlotMenu(slot.id)}
-                ><Icon name="ellipsis" size={14} /></button>
-
-                {#if openMenuSlotId === slot.id}
-                  <PopupMenu class="inspector-slot-menu" label="Pane options">
-                    {#if !slot.collapsed && slot.active === 'graph'}
-                      <div class="graph-depth-control">
-                        <span>Depth</span>
-                        <div class="graph-segmented" role="group" aria-label="Local graph depth">
-                          {#each [1, 2, 3] as depth}
-                            <button
-                              type="button"
-                              class:active={graphPrefs?.localDepth === depth}
-                              aria-pressed={graphPrefs?.localDepth === depth}
-                              title={`Depth ${depth}`}
-                              disabled={!localGraph}
-                              onclick={() => localGraph?.setLocalDepth(depth)}
-                            >{depth}</button>
-                          {/each}
-                        </div>
-                      </div>
-                      {#if slot.tabs.length > 1}
-                        <button
-                          type="button"
-                          class="popup-menu-item inspector-overflow-action"
-                          disabled={!localGraph}
-                          onclick={() => {
-                            openMenuSlotId = null
-                            localGraph?.fitLocalGraph()
-                          }}
-                        >Fit local graph to view</button>
-                      {/if}
-                      <div class="popup-menu-divider"></div>
-                    {:else if slot.tabs.length > 1 && !slot.collapsed && slot.active === 'contents'}
-                      <button
-                        type="button"
-                        class="popup-menu-item inspector-overflow-action"
-                        onclick={() => {
-                          openMenuSlotId = null
-                          void toggleFilterFor('contents')
-                        }}
-                      ><span>{showFilterBar ? 'Hide heading filter' : 'Filter headings'}</span></button>
-                      <button
-                        type="button"
-                        class="popup-menu-item inspector-overflow-action"
-                        disabled={expandableIds.length === 0 || filterIsActive}
-                        onclick={() => {
-                          openMenuSlotId = null
-                          toggleAll()
-                        }}
-                      ><span>{filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}</span></button>
-                      <div class="popup-menu-divider inspector-overflow-action"></div>
-                    {:else if slot.tabs.length > 1 && !slot.collapsed && slot.active === 'links'}
-                      <button
-                        type="button"
-                        class="popup-menu-item inspector-overflow-action"
-                        onclick={() => {
-                          openMenuSlotId = null
-                          void toggleFilterFor('links')
-                        }}
-                      ><span>{showLinksFilterBar ? 'Hide link filter' : 'Filter links'}</span></button>
-                      <button
-                        type="button"
-                        class="popup-menu-item inspector-overflow-action"
-                        disabled={indexStatus.state !== 'ready'}
-                        onclick={() => {
-                          openMenuSlotId = null
-                          toggleAllLinks()
-                        }}
-                      ><span>{linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}</span></button>
-                      <div class="popup-menu-divider inspector-overflow-action"></div>
-                    {/if}
-                    {#if slots.length > 1}
-                      <button
-                        type="button"
-                        class="popup-menu-item"
-                        onclick={() => handleCollapseSlot(slot.id)}
-                      ><span>{slot.collapsed ? 'Expand pane' : 'Collapse pane'}</span></button>
-                      <div class="popup-menu-divider"></div>
-                    {/if}
-                    <button type="button" class="popup-menu-item" onclick={handleResetSlots}>Reset layout</button>
-                  </PopupMenu>
-                {/if}
+                <PopupMenu class="inspector-slot-menu" label="Pane options">
+                  {#if slots.length > 1}
+                    <button
+                      type="button"
+                      class="popup-menu-item"
+                      onclick={() => handleCollapseSlot(slot.id)}
+                    ><span>{slot.collapsed ? 'Expand pane' : 'Collapse pane'}</span></button>
+                    <div class="popup-menu-divider"></div>
+                  {/if}
+                  <button type="button" class="popup-menu-item" onclick={handleResetSlots}>Reset layout</button>
+                </PopupMenu>
               </div>
-            </div>
+            {/if}
           </div>
 
           {#if !slot.collapsed}
             <div class="inspector-slot-body">
               {#if slot.active === 'contents'}
-                {#if showFilterBar}
-                  <div class="outline-filter-wrap">
+                <div class="outline-panel-toolbar">
+                  <div class="outline-search-wrap">
+                    <Icon name="search" size={13} class="outline-search-icon" />
                     <input
                       bind:this={filterInput}
                       class="outline-filter"
@@ -666,7 +513,16 @@
                       bind:value={filter}
                     />
                   </div>
-                {/if}
+                  <button
+                    type="button"
+                    class="outline-header-btn outline-collapse-all"
+                    aria-label={filterIsActive || allExpanded ? 'Collapse all headings' : 'Expand all headings'}
+                    title={filterIsActive ? 'Clear the filter to change heading expansion' : allExpanded ? 'Collapse all headings' : 'Expand all headings'}
+                    aria-expanded={filterIsActive || allExpanded}
+                    disabled={expandableIds.length === 0 || filterIsActive}
+                    onclick={toggleAll}
+                  ><Icon name={filterIsActive || allExpanded ? 'collapse' : 'expand'} size={14} /></button>
+                </div>
                 {#if loading}
                   {#if showLoading}<p class="outline-empty" role="status">Loading headings...</p>{/if}
                 {:else if items.length === 0}
@@ -681,8 +537,9 @@
                   </nav>
                 {/if}
               {:else if slot.active === 'links'}
-                {#if showLinksFilterBar}
-                  <div class="outline-filter-wrap">
+                <div class="outline-panel-toolbar">
+                  <div class="outline-search-wrap">
+                    <Icon name="search" size={13} class="outline-search-icon" />
                     <input
                       bind:this={linksFilterInput}
                       class="outline-filter"
@@ -692,7 +549,16 @@
                       bind:value={linksFilter}
                     />
                   </div>
-                {/if}
+                  <button
+                    type="button"
+                    class="outline-header-btn outline-collapse-all"
+                    aria-label={linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}
+                    title={linksAnyOpen ? 'Collapse all link sections' : 'Expand all link sections'}
+                    aria-expanded={linksAnyOpen}
+                    disabled={indexStatus.state !== 'ready'}
+                    onclick={toggleAllLinks}
+                  ><Icon name={linksAnyOpen ? 'collapse' : 'expand'} size={14} /></button>
+                </div>
                 <BacklinksPanel
                   {notePath}
                   status={indexStatus}
@@ -713,6 +579,31 @@
                   onRebuildIndex={() => onRebuildIndex?.()}
                 />
               {:else}
+                <div class="outline-panel-toolbar outline-graph-toolbar">
+                  <div class="graph-depth-control">
+                    <span>Depth</span>
+                    <div class="graph-segmented" role="group" aria-label="Local graph depth">
+                      {#each [1, 2, 3] as depth}
+                        <button
+                          type="button"
+                          class:active={graphPrefs?.localDepth === depth}
+                          aria-pressed={graphPrefs?.localDepth === depth}
+                          title={`Depth ${depth}`}
+                          disabled={!localGraph}
+                          onclick={() => localGraph?.setLocalDepth(depth)}
+                        >{depth}</button>
+                      {/each}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="outline-header-btn"
+                    aria-label="Fit local graph to view"
+                    title="Fit local graph to view"
+                    disabled={!localGraph}
+                    onclick={() => localGraph?.fitLocalGraph()}
+                  ><Icon name="fit-view" size={14} /></button>
+                </div>
                 <div class="outline-graph-body">
                   {#if graphComponent}
                     {@const GraphPanel = graphComponent}

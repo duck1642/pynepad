@@ -152,6 +152,9 @@ export class GraphEngine {
   private resizeObserver: ResizeObserver | null = null
   private settleEmitted = false
   private needsResizeRedraw = false
+  private pendingFit = false
+  private pendingReheat = true
+  private pendingAllCached = false
 
   private onPointerDownBound: (e: PointerEvent) => void
   private onPointerMoveBound: (e: PointerEvent) => void
@@ -222,12 +225,18 @@ export class GraphEngine {
     this.resizeObserver = new ResizeObserver(() => {
       if (this.destroyed) return
       // Resize clears the 2D canvas immediately; redraw synchronously so labels do not flicker blank while resizing.
-      this.needsResizeRedraw = true
       if (this.graph && this.ready) {
+        this.needsResizeRedraw = false
+        this.lastFrameAt = performance.now()
         this.graph.renderOneFrame()
         this.drawLabels()
+        if (this.simActive || this.interacting || this.hoverBlend !== (this.hoveredIndex !== undefined ? 1 : 0)) {
+          this.wake(true)
+        }
+      } else {
+        this.needsResizeRedraw = true
+        this.wake(true)
       }
-      this.wake(true)
     })
     this.resizeObserver.observe(this.container)
 
@@ -235,7 +244,7 @@ export class GraphEngine {
       if (this.destroyed) return
       this.ready = true
       if (this.subgraph) {
-        this.uploadSubgraph(this.subgraph, this.positionsCache, true)
+        this.uploadSubgraph(this.subgraph, this.positionsCache, this.pendingFit, this.pendingReheat, this.pendingAllCached)
       } else {
         this.wake(true)
       }
@@ -425,11 +434,15 @@ export class GraphEngine {
         if (cache.has(subgraph.paths[i].toLowerCase())) cachedHits += 1
       }
     }
+    const allCached = subgraph.nodeCount > 0 && cachedHits === subgraph.nodeCount
     const mostlyCached = subgraph.nodeCount > 0 && cachedHits / subgraph.nodeCount >= 0.85
     const shouldReheat = options?.reheat ?? !mostlyCached
+    this.pendingFit = options?.fit ?? true
+    this.pendingReheat = shouldReheat
+    this.pendingAllCached = allCached
 
     if (this.graph && this.ready) {
-      this.uploadSubgraph(subgraph, initialPositions, options?.fit ?? true, shouldReheat)
+      this.uploadSubgraph(subgraph, initialPositions, this.pendingFit, shouldReheat, allCached)
     }
   }
 
@@ -438,6 +451,7 @@ export class GraphEngine {
     positions: Float32Array | null,
     fit: boolean,
     reheat = true,
+    allCached = false,
   ) {
     const graph = this.graph
     if (!graph || this.destroyed) return
@@ -461,20 +475,28 @@ export class GraphEngine {
       linkDefaultArrows: this.showArrows,
     })
 
-    const alpha = reheat ? 0.85 : 0.08
-    this.settleEmitted = false
-    this.simActive = true
-    graph.render(alpha, 0)
-    graph.unpause()
-    // Render one immediate frame so bounds and buffers exist before fitting.
-    graph.renderOneFrame()
-
-    if (fit) {
-      graph.fitView(0, 0.18, true)
+    if (!reheat && allCached) {
+      this.settleEmitted = true
+      this.simActive = false
+      graph.render(0, 0)
+      graph.pause()
+      graph.renderOneFrame()
+    } else {
+      const alpha = reheat ? 0.85 : 0.08
+      this.settleEmitted = false
+      this.simActive = true
+      graph.render(alpha, 0)
+      graph.unpause()
+      // Render one immediate frame so bounds and buffers exist before fitting.
       graph.renderOneFrame()
     }
 
-    this.emitStats(false)
+    if (fit) {
+      graph.fitView(0, 0.18, false)
+      graph.renderOneFrame()
+    }
+
+    this.emitStats(!this.simActive)
     this.refreshPositions(true)
     this.wake(true)
   }
@@ -940,6 +962,7 @@ export class GraphEngine {
 
     this.needsResizeRedraw = false
     this.lastFrameAt = now
+    const needsLabelDraw = this.simActive || this.interacting || transitioning || hoverAnimating || this.dirty || this.graceFrames > 0
     this.dirty = false
     this.hoverDirty = false
     if (this.graceFrames > 0) this.graceFrames -= 1
@@ -964,7 +987,9 @@ export class GraphEngine {
         this.applyActiveDragPositionToCache()
       }
 
-      this.drawLabels()
+      if (needsLabelDraw || this.dirty || this.graceFrames > 0) {
+        this.drawLabels()
+      }
 
       if (this.draggedIndex !== undefined && this.pendingDragSpacePos) {
         const changed = !this.appliedDragSpacePos

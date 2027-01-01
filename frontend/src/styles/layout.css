@@ -150,7 +150,7 @@
   min-width: 0;
   min-height: 0;
   padding: 0 8px 0 4px;
-  column-gap: 4px;
+  column-gap: 5px;
   grid-template-columns: 32px min(var(--files-width, 264px), max(140px, 100% - 220px)) minmax(0, 1fr);
   background: var(--bg-app);
   transition: background-color var(--dur-slow) var(--ease-standard);
@@ -158,15 +158,16 @@
 .workspace-layout.outline-open { grid-template-columns: 32px min(var(--files-width, 264px), max(140px, 36%)) minmax(0, 1fr) min(var(--contents-width, 224px), max(140px, 34%)); }
 .workspace-layout.files-hidden { grid-template-columns: 32px minmax(0, 1fr); }
 .workspace-layout.files-hidden.outline-open { grid-template-columns: 32px minmax(0, 1fr) min(var(--contents-width, 224px), max(140px, 42%)); }
-.panel-resize-handle { position: absolute; z-index: var(--z-base); top: 0; right: -7px; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
-.panel-resize-handle.right-handle { right: auto; left: -7px; }
+.panel-resize-handle { position: absolute; z-index: var(--z-base); top: 0; left: calc(100% + 1px); bottom: 0; width: 5px; cursor: col-resize; touch-action: none; }
+.panel-resize-handle::before { content: ''; position: absolute; inset: 0 -3px; }
+.panel-resize-handle.right-handle { left: auto; right: 100%; }
 .panel-resize-handle::after {
   position: absolute;
   top: 50%;
+  left: 50%;
   height: 28px;
-  transform: translateY(-50%);
-  left: 3px;
   width: 2px;
+  transform: translate(-50%, -50%);
   border-radius: var(--radius-pill);
   background: transparent;
   content: '';
@@ -225,7 +226,7 @@
   overflow: visible;
 }
 .document-host-grid.split-open {
-  grid-template-columns: minmax(min(180px, calc(50% - 2px)), var(--split-left, 50fr)) 4px minmax(min(180px, calc(50% - 2px)), var(--split-right, 50fr));
+  grid-template-columns: minmax(min(180px, calc(50% - 2.5px)), var(--split-left, 50fr)) 5px minmax(min(180px, calc(50% - 2.5px)), var(--split-right, 50fr));
 }
 .document-pane {
   grid-row: 1 / -1;
@@ -256,10 +257,10 @@
   content: '';
   position: absolute;
   top: 50%;
+  left: 50%;
   height: 28px;
-  transform: translateY(-50%);
-  left: 1px;
   width: 2px;
+  transform: translate(-50%, -50%);
   border-radius: var(--radius-pill);
   background: transparent;
   transition: background-color 150ms var(--ease-standard), height 150ms var(--ease-standard);

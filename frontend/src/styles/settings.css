@@ -51,7 +51,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 52px 0 20px;
+  padding: 14px 52px 0 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
 }
@@ -93,26 +93,30 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  padding-bottom: 10px;
 }
 .settings-scope-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: -1px;
-  padding: 7px 10px 8px;
+  padding: 5px 10px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink-muted);
   font-size: var(--text-base);
   font-weight: 500;
-  transition: color var(--dur-fast) var(--ease-standard);
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
-.settings-scope-tab:hover { color: var(--ink); }
-.settings-scope-tab.active {
-  border-bottom-color: var(--accent);
+.settings-scope-tab:hover {
+  background: var(--bg-hover-strong);
   color: var(--ink);
+}
+.settings-scope-tab.active,
+.settings-scope-tab.active:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -179,6 +183,7 @@
 .settings-stream {
   width: 100%;
   max-width: 740px;
+  margin: 0 auto;
   padding: 6px 28px 44px;
 }
 
@@ -214,11 +219,10 @@
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
-  padding: 0 2px;
+  padding: 0 14px;
 }
 .settings-group-header h2 {
   margin: 0;
-  padding-left: 12px;
   color: var(--ink);
   font-size: var(--text-xl);
   font-weight: 650;
@@ -231,36 +235,27 @@
 .settings-group-items {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
-/* VS Code vertical open rows */
+/* Two-geometry layout: horizontal for simple settings, stacked for wide controls */
 .setting-row {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
-  padding: 12px 14px 16px;
-  border-radius: var(--radius-control);
-}
-.setting-row.is-modified::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 14px;
-  bottom: 16px;
-  width: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-}
-
-/* Boolean switch rows remain horizontal with switch on right */
-.setting-row-toggle {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
+  padding: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 0;
+}
+.settings-group-items > .setting-row:last-child {
+  border-bottom: 0;
+}
+
+/* Boolean switch rows remain horizontal with switch on right */
+.setting-row-toggle {
   cursor: pointer;
 }
 .setting-row-toggle > .setting-control {
@@ -269,12 +264,24 @@
 .setting-row-disabled { cursor: default; }
 .setting-row-disabled:hover { background: transparent; }
 
-.setting-row-stack {
+.setting-row-stack,
+.setting-row:has(.setting-highlight-form),
+.setting-row:has(.setting-highlight-chips),
+.setting-row:has(.setting-control-wrap),
+.setting-row:has(#settings-new-items-folder),
+.setting-row:has(#settings-attachment-folder) {
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 10px;
 }
-.setting-row-stack > .setting-info { flex: 0 0 auto; }
+.setting-row-stack > .setting-info,
+.setting-row:has(.setting-highlight-form) > .setting-info,
+.setting-row:has(.setting-highlight-chips) > .setting-info,
+.setting-row:has(.setting-control-wrap) > .setting-info,
+.setting-row:has(#settings-new-items-folder) > .setting-info,
+.setting-row:has(#settings-attachment-folder) > .setting-info {
+  flex: 0 0 auto;
+}
 
 .setting-info {
   flex: 1 1 auto;
@@ -318,7 +325,6 @@
 .setting-highlight-dot { width: 11px; height: 11px; border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); flex: 0 0 auto; }
 .setting-highlight-chip button { border: 0; background: transparent; color: var(--ink-muted); padding: 0 2px; cursor: pointer; font-size: var(--text-md); line-height: 1; }
 .setting-highlight-chip button:hover { color: var(--ink); }
-.default-highlight { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; }
 .setting-inline-field { display: inline-flex; align-items: center; gap: 6px; }
 .setting-inline-label { color: var(--ink-muted); font-size: var(--text-md); }
 .setting-highlight-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
@@ -374,8 +380,17 @@
   max-width: 100%;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  margin-top: 9px;
+  margin-top: 0;
+}
+.setting-row-stack > .setting-control,
+.setting-row:has(.setting-highlight-form) > .setting-control,
+.setting-row:has(.setting-highlight-chips) > .setting-control,
+.setting-row:has(.setting-control-wrap) > .setting-control,
+.setting-row:has(#settings-new-items-folder) > .setting-control,
+.setting-row:has(#settings-attachment-folder) > .setting-control {
+  justify-content: flex-start;
 }
 .setting-control-wrap { flex-wrap: wrap; }
 .template-settings-fields {
@@ -395,7 +410,7 @@
 .template-settings-fields > .text-button { min-height: var(--control-h); }
 
 /* Form controls on --bg-input for crisp contrast against --bg-panel */
-.setting-select { position: relative; width: 175px; max-width: 100%; }
+.setting-select { position: relative; width: 180px; max-width: 100%; }
 .setting-select > summary span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .setting-select > summary {
   width: 100%;
@@ -480,13 +495,13 @@
 }
 .setting-input:hover:not(:disabled) { border-color: var(--border-strong); }
 .setting-input:focus { border-color: var(--border-focus); }
-.setting-ext-input { width: 120px; }
+.setting-ext-input { width: 110px; }
 
 .color-token-list {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 580px;
+  max-width: none;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -498,7 +513,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 11px;
+  padding: 0 14px;
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -519,7 +534,12 @@
 .color-token-row {
   height: auto;
   min-height: 36px;
-  padding: 5px 11px;
+  padding: 5px 14px;
+}
+.setting-row-stack .color-token-item,
+.setting-row-stack .color-token-row {
+  padding-left: 0;
+  padding-right: 0;
 }
 .color-token-picker {
   width: 24px;
@@ -545,7 +565,7 @@
   padding: 3px 8px;
   font-size: var(--text-sm);
 }
-.theme-actions-row { padding: 11px 14px; }
+.theme-actions-row { padding: 12px 14px; border-bottom: 0; }
 .theme-actions-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .setting-connection-status { margin-top: 2px; font-size: var(--text-md); }
@@ -577,7 +597,7 @@
 .setting-switch:checked { border-color: var(--accent); background: var(--accent); }
 .setting-switch:checked::after { background: var(--bg-paper); transform: translateX(15px); }
 .setting-switch:disabled { opacity: 0.45; cursor: not-allowed; }
-.setting-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setting-switch:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
 
 .shortcuts-group-items {
   padding-top: 0;
@@ -602,32 +622,16 @@
   text-align: left;
   background: transparent;
 }
-.shortcuts-table thead th:first-child { padding-left: 18px; }
-.shortcuts-table thead th:last-child { padding-right: 18px; }
+.shortcuts-table thead th:first-child { padding-left: 14px; }
+.shortcuts-table thead th:last-child { padding-right: 14px; }
 .shortcuts-table tbody td {
   padding: 10px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   vertical-align: middle;
   text-align: left;
 }
-.shortcuts-table tbody td:first-child { padding-left: 18px; position: relative; }
-.shortcuts-table tbody td:last-child { padding-right: 18px; }
-.shortcuts-row {
-  transition: background-color var(--dur-fast) var(--ease-standard);
-}
-.shortcuts-row:hover {
-  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
-}
-.shortcuts-row.is-modified td:first-child::before {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  content: '';
-}
+.shortcuts-table tbody td:first-child { padding-left: 14px; position: relative; }
+.shortcuts-table tbody td:last-child { padding-right: 14px; }
 .shortcuts-col-action {
   width: auto;
   min-width: 0;
@@ -688,15 +692,15 @@
   color: var(--accent-ink);
 }
 .shortcut-recorder-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1.5px;
 }
 .shortcut-recorder-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .shortcut-feedback {
-  margin: 0 18px 8px;
+  margin: 0 14px 8px;
 }
 .prefix-char-input {
   width: 44px;
@@ -722,7 +726,15 @@
   .settings-header { padding: 12px 48px 0 14px; }
   .settings-toc { display: none; }
   .settings-stream { padding: 6px 14px 32px; }
-  .setting-row { padding: 11px 12px 14px; }
+  .setting-row { padding: 12px 14px; }
+  .setting-row:not(.setting-row-toggle) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .setting-row:not(.setting-row-toggle) > .setting-control {
+    justify-content: flex-start;
+  }
   .setting-input { width: 100%; }
   .color-token-list { max-width: 100%; }
   .template-settings-fields { grid-template-columns: 1fr; }
@@ -743,7 +755,7 @@
 .settings-tab :is(input, select, textarea, kbd, code, pre) { font-family: var(--font-ui); }
 .settings-tab .markdown-sample.note-read :is(code, pre) { font-family: var(--font-mono); }
 .settings-tab select { min-width: 0; max-width: 100%; background: var(--bg-input); color: var(--ink); border: 1px solid var(--border-mid); border-radius: var(--radius-control); padding: 4px var(--control-pad-x); }
-.settings-tab select[aria-label="Theme"] { width: 175px; }
+.settings-tab select[aria-label="Theme"] { width: 180px; }
 .markdown-preview { margin: 0 14px 12px; min-width: 0; }
 .markdown-preview summary { display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ink-muted); padding: 6px 0; list-style: none; }
 .markdown-preview summary::-webkit-details-marker { display: none; }

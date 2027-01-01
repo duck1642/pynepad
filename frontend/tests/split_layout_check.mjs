@@ -56,14 +56,14 @@ layout = openTabInFocusedPane(layout, 'tab-3')
 assert.deepEqual(layout.panes.right.tabKeys, ['tab-2', 'tab-3'])
 assert.equal(layout.panes.right.activeKey, 'tab-3')
 
-// 7. Moving the last tab leaves the source pane empty.
+// 7. Moving the last tab collapses the empty source pane automatically.
 const moveLeftOut = moveTabToPane(layout, 'tab-1', 'right')
 assert.equal(moveLeftOut.ok, true)
-assert.equal(moveLeftOut.state.splitOpen, true)
-assert.equal(moveLeftOut.state.focusedPane, 'right')
-assert.deepEqual(moveLeftOut.state.panes.left.tabKeys, [])
-assert.deepEqual(moveLeftOut.state.panes.right.tabKeys, ['tab-2', 'tab-3', 'tab-1'])
-assert.equal(moveLeftOut.state.panes.right.activeKey, 'tab-1')
+assert.equal(moveLeftOut.state.splitOpen, false)
+assert.equal(moveLeftOut.state.focusedPane, 'left')
+assert.deepEqual(moveLeftOut.state.panes.left.tabKeys, ['tab-2', 'tab-3', 'tab-1'])
+assert.equal(moveLeftOut.state.panes.left.activeKey, 'tab-1')
+assert.deepEqual(moveLeftOut.state.panes.right.tabKeys, [])
 
 // 8. Collapsing split merges tabs in order and preserves focused pane's active tab.
 const collapsed = collapseSplit(layout)

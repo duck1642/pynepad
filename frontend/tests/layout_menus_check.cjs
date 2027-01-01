@@ -153,7 +153,7 @@ function rectsOverlap(a, b, tol = 0.5) {
     ]) {
       await page.setViewportSize(vp);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      const toggleFiles = page.getByRole('button', { name: 'Toggle files panel', exact: true });
+      const toggleFiles = page.getByRole('button', { name: 'Toggle left sidebar', exact: true });
       if ((await toggleFiles.getAttribute('aria-pressed')) === 'false') {
         await toggleFiles.click();
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -236,7 +236,7 @@ function rectsOverlap(a, b, tol = 0.5) {
     ]) {
       await page.setViewportSize(vp);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      const toggleFiles = page.getByRole('button', { name: 'Toggle files panel', exact: true });
+      const toggleFiles = page.getByRole('button', { name: 'Toggle left sidebar', exact: true });
       if ((await toggleFiles.getAttribute('aria-pressed')) === 'false') {
         await toggleFiles.click();
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -286,10 +286,8 @@ function rectsOverlap(a, b, tol = 0.5) {
         });
         assert.ok(menuBounds.parent.right <= menuBounds.vw + 1, `Parent menu clips right at ${vp.width}: ${JSON.stringify(menuBounds)}`);
         assert.ok(menuBounds.flyout.right <= menuBounds.vw + 1, `Flyout menu clips right at ${vp.width}: ${JSON.stringify(menuBounds)}`);
-        if (vp.width < 640) {
-          assert.equal(menuBounds.pos, 'static', `Expected stacked static submenu at ${vp.width}px`);
-        } else {
-          assert.equal(menuBounds.pos, 'absolute', `Expected side flyout at ${vp.width}px`);
+        assert.equal(menuBounds.pos, 'absolute', `Expected side flyout at ${vp.width}px`);
+        if (vp.width >= 640) {
           assert.equal(rectsOverlap(menuBounds.parent, menuBounds.flyout), false, `Flyout overlaps parent at ${vp.width}px: ${JSON.stringify(menuBounds)}`);
         }
         await page.screenshot({ path: path.join(outDir, `menu-compact-${vp.width}x${vp.height}.png`) });

@@ -8,6 +8,7 @@
         id: string
         label: string
         icon?: IconName
+        shortcut?: string
         danger?: boolean
         disabled?: boolean
         title?: string
@@ -172,7 +173,7 @@
           disabled={item.disabled}
           title={item.title}
           onclick={() => activate(item)}
-        ><span class="context-menu-icon" aria-hidden="true">{#if item.icon}<Icon name={item.icon} size={14} />{/if}</span><span>{item.label}</span></button>
+        ><span class="context-menu-icon" aria-hidden="true">{#if item.icon}<Icon name={item.icon} size={14} />{/if}</span><span>{item.label}</span>{#if item.shortcut}<span class="popup-menu-shortcut" aria-hidden="true">{item.shortcut}</span>{/if}</button>
       {/if}
     {/each}
   </div>

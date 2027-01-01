@@ -68,6 +68,7 @@ export class GraphLabelOverlay {
   private lastHeight = 0
   private lastDpr = 0
   private metricsCache = new Map<string, FontMetricsCache>()
+  private labelCache = new Map<string, { text: string; width: number }>()
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -278,6 +279,7 @@ export class GraphLabelOverlay {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
+    let lastFont = ''
     for (const c of candidates) {
       if (drawn >= MAX_LABELS && c.priority === 0) break
 
@@ -285,14 +287,24 @@ export class GraphLabelOverlay {
       const isNeighbor = c.priority === 1
       const fontSize = isStrong ? 12.5 : baseFontSize
       const font = `${isStrong ? 600 : 500} ${fontSize}px ${fontStack}`
+      if (!this.metricsCache.has(font)) lastFont = font
       const boxMetrics = this.getFontMetrics(ctx, font, fontSize)
 
       const rawLabel = subgraph.labels[c.idx]
-      const text = rawLabel.length > 34 ? `${rawLabel.slice(0, 33)}...` : rawLabel
-      ctx.font = font
-
-      const metrics = ctx.measureText(text)
-      const boxW = Math.round(Math.min(220, Math.ceil(metrics.width) + HALO_PAD_X * 2))
+      const cacheKey = `${font}\0${rawLabel}`
+      let cachedLabel = this.labelCache.get(cacheKey)
+      if (!cachedLabel) {
+        if (lastFont !== font) {
+          ctx.font = font
+          lastFont = font
+        }
+        const text = rawLabel.length > 34 ? `${rawLabel.slice(0, 33)}...` : rawLabel
+        cachedLabel = { text, width: ctx.measureText(text).width }
+        if (this.labelCache.size >= 2000) this.labelCache.clear()
+        this.labelCache.set(cacheKey, cachedLabel)
+      }
+      const { text, width: measuredWidth } = cachedLabel
+      const boxW = Math.round(Math.min(220, Math.ceil(measuredWidth) + HALO_PAD_X * 2))
       const boxH = Math.round(Math.ceil(boxMetrics.inkHeight) + HALO_PAD_Y * 2)
 
       const rawSize = pointSizes && c.idx < pointSizes.length ? pointSizes[c.idx] : 5
@@ -333,7 +345,10 @@ export class GraphLabelOverlay {
       const alpha = c.priority === 0 ? baseAlpha * normalZoomAlpha : baseAlpha
       if (alpha <= 0.01) continue
 
-      ctx.font = font
+      if (lastFont !== font) {
+        ctx.font = font
+        lastFont = font
+      }
       ctx.globalAlpha = alpha
       ctx.lineWidth = isStrong ? 3 : 2.5
       ctx.strokeStyle = theme.bgPaper

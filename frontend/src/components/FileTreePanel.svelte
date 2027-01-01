@@ -432,7 +432,7 @@
   }
 
   function openMouseContext(event: MouseEvent, target: TreeContextTarget) {
-    if (target.kind === 'empty' && !workspaceId) return
+    if (target.kind === 'empty' && (!workspaceId || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')))) return
     event.preventDefault()
     if (target.kind !== 'empty') event.stopPropagation()
     onContextMenu(target, event.clientX, event.clientY, event.currentTarget as HTMLElement)
@@ -520,7 +520,15 @@
       <h2>Files</h2>
       <div class="tree-actions">
         <details class="sort-control" bind:open={sortMenuOpen}>
-          <summary aria-label="Sort files" aria-disabled={!workspaceId} title="Sort files" onclick={(event) => { if (!workspaceId) event.preventDefault() }}><Icon name="sort" /></summary>
+          <summary
+            aria-label="Sort files"
+            aria-disabled={!workspaceId}
+            title="Sort files"
+            onpointerdown={(event) => { if (event.pointerType === 'mouse') event.currentTarget.dataset.mouseClick = '' }}
+            onkeydown={(event) => { delete event.currentTarget.dataset.mouseClick }}
+            onblur={(event) => { delete event.currentTarget.dataset.mouseClick }}
+            onclick={(event) => { if (!workspaceId) event.preventDefault() }}
+          ><Icon name="sort" /></summary>
           <PopupMenu class="sort-menu" label="Sort files">
             {#each sortGroups as group, index}
               {#if index > 0}<div class="popup-menu-divider"></div>{/if}
@@ -576,7 +584,10 @@
                     placeholder={row.entryKind === 'note' ? 'Note name' : 'Folder name'}
                     disabled={creating}
                     onkeydown={handleInlineKeydown}
-                    onblur={() => cancelInlineCreate()}
+                    onblur={(event) => {
+                      if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.context-menu')) return
+                      cancelInlineCreate()
+                    }}
                   />
                 </div>
               {:else if row.kind === 'item'}

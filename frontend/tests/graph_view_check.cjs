@@ -559,7 +559,6 @@ async function startFixtureServer() {
     const depthMenu = inspector.getByRole('group', { name: 'Local graph depth' })
     assert.equal(await localPanel.locator('.graph-toolbar').count(), 0)
     await fitLocal.click({ timeout: 3000 })
-    await inspector.getByRole('button', { name: 'Pane options' }).click()
     await depthMenu.getByRole('button', { name: '1', exact: true }).click({ timeout: 3000 })
     assert.equal(await depthMenu.locator('[aria-pressed=true]').innerText(), '1')
     await page.waitForTimeout(450)
@@ -569,9 +568,8 @@ async function startFixtureServer() {
 
     // Verify Global setting change propagates to Local Graph at Depth 2 (where Unresolved Topic lives)
     await depthMenu.getByRole('button', { name: '2', exact: true }).click()
-    assert.equal(await fitLocal.count(), 1, 'Show Fit only once while the menu is open')
+    assert.equal(await fitLocal.count(), 1, 'Fit remains visible in graph toolbar')
     await inspector.screenshot({ path: path.join(OUT_DIR, 'depth-menu.png') })
-    await page.keyboard.press('Escape')
     await inspector.screenshot({ path: path.join(OUT_DIR, 'fit-header.png') })
     const resizeInspector = page.getByRole('separator', { name: 'Resize contents panel' })
     const originalHandle = await resizeInspector.boundingBox()
@@ -584,10 +582,8 @@ async function startFixtureServer() {
       await page.waitForTimeout(220)
     }
     await moveHandle(originalHandle.x + 80)
-    assert.equal(await fitLocal.count(), 0)
-    await inspector.getByRole('button', { name: 'Pane options' }).click()
     await fitLocal.click({ timeout: 3000 })
-    assert.equal(await depthMenu.isVisible(), false)
+    assert.equal(await depthMenu.isVisible(), true)
     await moveHandle(originalHandle.x)
     await page.waitForTimeout(350)
     const localD2BeforeFilter = await localPanel.locator('.graph-status-pill').textContent()
@@ -650,7 +646,7 @@ async function startFixtureServer() {
       await page.waitForTimeout(250)
       const narrowCheck = await page.evaluate(() => {
         const fit = document.querySelector('.outline-header-btn[aria-label="Fit local graph to view"]')
-        const bar = fit?.closest('.outline-header')
+        const bar = fit?.closest('.outline-panel-toolbar')
         const barRect = bar ? bar.getBoundingClientRect() : null
         const fitRect = fit ? fit.getBoundingClientRect() : null
         const topStrip = document.querySelector('.note-outline .inspector-slot .dock-tab-strip')
@@ -666,16 +662,8 @@ async function startFixtureServer() {
       assert.equal(narrowCheck.fitFits, true, `Fit button clipped in narrow sidebar: ${JSON.stringify(narrowCheck)}`)
       assert.equal(narrowCheck.topTabsFit, true, `Top slot tabs clipped in narrow sidebar: ${JSON.stringify(narrowCheck)}`)
       await page.screenshot({ path: path.join(OUT_DIR, 'narrow-sidebar-dark.png') })
-      // Verify overflowed actions are reachable inside Pane options when narrow
-      await page.locator('.note-outline .inspector-slot').nth(0).locator('button[aria-label="Pane options"]').click()
-      await page.waitForSelector('.inspector-slot-menu')
-      const overflowVisible = await page.locator('.inspector-slot-menu button', { hasText: 'Filter headings' }).isVisible()
-      assert.equal(overflowVisible, true, 'Expected Filter headings action inside Pane options when narrow')
-      await page.keyboard.press('Escape')
-      await page.waitForSelector('.inspector-slot-menu', { state: 'hidden' })
-      await panes.last().getByRole('button', { name: 'Pane options' }).click()
+      assert.equal(await page.locator('.note-outline .inspector-slot').nth(0).getByLabel('Filter headings').isVisible(), true)
       assert.equal(await depthMenu.isVisible(), true)
-      await page.keyboard.press('Escape')
       const rhAfter = await rightHandle.boundingBox()
       await page.mouse.move(rhAfter.x + rhAfter.width / 2, rhAfter.y + 40)
       await page.mouse.down()
@@ -698,11 +686,11 @@ async function startFixtureServer() {
     assert.ok(topAfter.height < topBefore.height - 20, `Expected sash drag to shrink top slot: ${topBefore.height} -> ${topAfter.height}`)
 
     // Collapse Graph slot -> must unmount WebGL canvas completely
-    await page.locator('.note-outline .inspector-slot').nth(1).locator('button[aria-label="Pane options"]').click()
+    await page.locator('.note-outline .inspector-slot').nth(1).locator('.outline-header').click({ button: 'right' })
     await page.getByRole('button', { name: 'Collapse pane' }).click()
     await page.waitForTimeout(200)
     assert.equal(await page.locator('.note-outline .graph-view.is-local').count(), 0, 'Collapsed Graph slot must unmount Local Graph')
-    await page.locator('.note-outline .inspector-slot').nth(1).locator('button[aria-label="Pane options"]').click()
+    await page.locator('.note-outline .inspector-slot').nth(1).locator('.outline-header').click({ button: 'right' })
     await page.getByRole('button', { name: 'Expand pane' }).click()
     await page.waitForTimeout(450)
     assert.equal(await page.locator('.note-outline .graph-view.is-local').count(), 1, 'Expanding Graph slot must remount Local Graph')

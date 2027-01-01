@@ -312,26 +312,35 @@
   top: 0;
   z-index: var(--z-base);
   display: flex;
-  padding: 0 12px;
+  gap: 4px;
+  padding: 0 12px 10px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
 
 .graph-panel-nav button {
   flex: 1;
-  padding: 7px 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-row);
   background: transparent;
   color: var(--ink-muted);
   font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 
-.graph-panel-nav button:hover { background: var(--bg-hover); color: var(--ink); }
-.graph-panel-nav button[aria-pressed='true'] {
-  border-bottom-color: var(--accent);
-  color: var(--ink);
+.graph-panel-nav button:hover { background: var(--bg-hover-strong); color: var(--ink); }
+.graph-panel-nav button[aria-pressed='true'],
+.graph-panel-nav button[aria-pressed='true']:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 

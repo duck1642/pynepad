@@ -12,6 +12,7 @@
   --border-mid: color-mix(in srgb, var(--ink) 16%, transparent);
   --border-strong: color-mix(in srgb, var(--ink) 23%, transparent);
   --border-focus: color-mix(in srgb, var(--ink) 36%, transparent);
+  --focus-ring: color-mix(in srgb, var(--ink) 55%, transparent);
 
   /* Primary (soft tint locked) and interaction tokens. */
   --primary-bg: var(--accent-soft);
@@ -74,8 +75,8 @@
   --z-sticky: 10;
   --z-topbar: 20;
   --z-overlay: 40;
-  --z-context: 60;
   --z-modal: 80;
+  --z-context: 90;
   --z-drag: 100;
 
   font: var(--font-weight-ui) var(--font-size-ui) var(--font-ui);
@@ -106,8 +107,8 @@
   --warn: #d8a05a;
   --error: #d97264;
   --danger-ink: #f3b5ac;
-  --danger-hover-bg: #c04e40;
-  --danger-hover-ink: #fff7f5;
+  --danger-hover-bg: color-mix(in srgb, var(--error) 18%, transparent);
+  --danger-hover-ink: #f3b5ac;
   --bg-hover: rgba(234, 228, 216, 0.06);
   --bg-hover-strong: rgba(234, 228, 216, 0.105);
   --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.24);
@@ -136,8 +137,8 @@
   --warn: #a66321;
   --error: #b24334;
   --danger-ink: #8f2d21;
-  --danger-hover-bg: #a8392b;
-  --danger-hover-ink: #fffaf9;
+  --danger-hover-bg: color-mix(in srgb, var(--error) 16%, transparent);
+  --danger-hover-ink: #8f2d21;
   --bg-hover: rgba(38, 34, 28, 0.055);
   --bg-hover-strong: rgba(38, 34, 28, 0.095);
   --shadow-sheet: 0 1px 4px rgba(38, 34, 28, 0.06);
@@ -166,8 +167,8 @@
   --warn: #d8a25e;
   --error: #d97264;
   --danger-ink: #f3b5ac;
-  --danger-hover-bg: #c04e40;
-  --danger-hover-ink: #fff7f5;
+  --danger-hover-bg: color-mix(in srgb, var(--error) 18%, transparent);
+  --danger-hover-ink: #f3b5ac;
   --bg-hover: rgba(229, 227, 220, 0.06);
   --bg-hover-strong: rgba(229, 227, 220, 0.105);
   --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.24);
@@ -196,8 +197,8 @@
   --warn: #a66321;
   --error: #b24334;
   --danger-ink: #8f2d21;
-  --danger-hover-bg: #a8392b;
-  --danger-hover-ink: #fffaf9;
+  --danger-hover-bg: color-mix(in srgb, var(--error) 16%, transparent);
+  --danger-hover-ink: #8f2d21;
   --bg-hover: rgba(34, 37, 33, 0.05);
   --bg-hover-strong: rgba(34, 37, 33, 0.09);
   --shadow-sheet: 0 1px 4px rgba(38, 34, 28, 0.06);
@@ -256,8 +257,8 @@ select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1.5px;
 }
 
 .sr-only {

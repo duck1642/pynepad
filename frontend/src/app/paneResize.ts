@@ -71,13 +71,29 @@ export function beginSplitResize(
   if (event.button !== 0 || !host) return
   event.preventDefault()
   onDraggingChange(true)
+  let pendingRatio: number | null = null
+  let rafId = 0
+  const flush = () => {
+    rafId = 0
+    if (pendingRatio !== null) {
+      const next = pendingRatio
+      pendingRatio = null
+      onRatioChange(next)
+    }
+  }
   const onMove = (moveEvent: PointerEvent) => {
     const rect = host.getBoundingClientRect()
     if (rect.width <= 0) return
     const ratio = (moveEvent.clientX - rect.left) / rect.width
-    onRatioChange(clampSplitRatio(ratio))
+    pendingRatio = clampSplitRatio(ratio)
+    if (rafId === 0) rafId = requestAnimationFrame(flush)
   }
   const onStop = () => {
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+    flush()
     onDraggingChange(false)
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onStop)

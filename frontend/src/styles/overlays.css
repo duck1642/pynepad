@@ -53,8 +53,8 @@
 }
 .popup-menu-item:focus-visible:not(:disabled),
 .cm-lp-table-menu-item:focus-visible:not(:disabled) {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1.5px;
 }
 .popup-menu-item:active:not(:disabled),
 .cm-lp-table-menu-item:active:not(:disabled) {
@@ -121,7 +121,7 @@
 .quick-setting { position: relative; }
 .quick-setting input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .quick-setting:has(input:disabled) { opacity: 0.45; cursor: default; }
-.quick-setting:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.quick-setting:has(input:focus-visible) { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
 
 .bulk-close-backdrop {
   z-index: var(--z-modal);

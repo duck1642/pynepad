@@ -306,14 +306,14 @@ export function buildPaletteCommands(deps: PaletteCommandsDeps): PaletteCommand[
     },
     {
       id: 'toggle-files-panel',
-      label: 'Toggle Files panel',
+      label: 'Toggle Left sidebar',
       category: 'View',
       shortcut: s.toggle_files_panel ? formatShortcutDisplay(s.toggle_files_panel) : '',
       run: () => deps.toggleFilesPanel(),
     },
     {
       id: 'toggle-outline-panel',
-      label: 'Toggle Contents panel',
+      label: 'Toggle Right sidebar',
       category: 'View',
       shortcut: s.toggle_outline_panel ? formatShortcutDisplay(s.toggle_outline_panel) : '',
       run: () => deps.toggleOutlinePanel(),

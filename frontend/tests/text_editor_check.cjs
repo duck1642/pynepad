@@ -158,7 +158,7 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     assert.equal(await pyPanel.locator('.cm-lineNumbers').count(), 1);
     assert.equal(await pyPanel.locator('.cm-lineWrapping').count(), 0);
     assert.equal(await page.locator('.note-outline').count(), 0);
-    assert.equal(await page.getByRole('button', { name: 'Toggle contents panel' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Toggle right sidebar' }).isDisabled(), true);
     // Lazy-loaded Python syntax highlighting produces styled spans inside .cm-content.
     await pyPanel.locator('.cm-content span[class^="ͼ"]').first().waitFor();
     // Opaque sticky gutter background (#4), borderless VS Code line numbers, click-to-select line, and selected tree item accent color (#6).

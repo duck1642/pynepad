@@ -1,8 +1,25 @@
 .sort-control { position: relative; color: var(--ink-muted); }
-.sort-control > summary { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; list-style: none; cursor: pointer; }
+.sort-control > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-muted);
+  list-style: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
 .sort-control > summary::-webkit-details-marker { display: none; }
 .sort-control > summary[aria-disabled='true'] { opacity: 0.4; cursor: default; }
-.sort-control > summary:hover:not([aria-disabled='true']) { color: var(--ink); }
+.sort-control > summary:hover:not([aria-disabled='true']),
+.sort-control[open] > summary {
+  background: var(--bg-hover-strong);
+  color: var(--ink);
+}
+.sort-control > summary[data-mouse-click]:focus-visible { outline: none; }
 .sort-menu { top: calc(100% + 4px); left: 0; min-width: 210px; }
 
 .file-tree {
@@ -26,7 +43,7 @@
 .workspace-picker > summary span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-picker > summary > svg { flex: 0 0 16px; transform: rotate(180deg); }
 .workspace-picker > summary:hover { background: var(--bg-hover); color: var(--ink); }
-.workspace-picker > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-picker > summary:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
 .workspace-picker-menu { right: 0; bottom: calc(100% + 7px); left: 0; max-height: min(360px, 60vh); overflow: auto; }
 .workspace-picker-menu > .workspace-option { min-width: 0; }
 .workspace-option + .workspace-option { margin-top: 2px; }
@@ -135,7 +152,7 @@
   transition: border-color var(--dur-fast) var(--ease-standard);
 }
 .tree-inline-input:focus {
-  border-color: var(--accent);
+  border-color: var(--border-focus);
 }
 .tree-inline-input::placeholder {
   color: var(--ink-faint);

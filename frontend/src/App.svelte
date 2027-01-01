@@ -32,6 +32,7 @@
   import Icon from './components/Icon.svelte'
   import PopupMenu from './components/PopupMenu.svelte'
   import ContextMenu, { type ContextMenuItem } from './components/ContextMenu.svelte'
+  import { buildTextContextMenu } from './app/textContextMenu'
   import FileTreePanel from './components/FileTreePanel.svelte'
   import CommandSearch from './components/CommandSearch.svelte'
   import EmptyEditor from './components/EmptyEditor.svelte'
@@ -152,8 +153,6 @@
   let workspaceFileReadUrl = $state('')
   const GRAPH_TAB_KEY = '__pynepad_graph__'
   let settingsTabOpen = $state(false)
-  let graphTabOpen = $state(false)
-  let graphTabActive = $state(false)
   let graphPrefs = $state(createDefaultGraphPrefs())
   type GraphViewCtor = typeof import('./components/GraphView.svelte').default
   let GraphViewComponent = $state<GraphViewCtor | null>(null)
@@ -179,33 +178,19 @@
   function toggleGraphView() {
     if (modalOpen) return
     closeOpenPopups()
-    if (!graphTabOpen) {
-      graphTabOpen = true
-      graphTabActive = true
-      ensureGraphViewLoaded()
-    } else if (!graphTabActive) {
-      graphTabActive = true
-      ensureGraphViewLoaded()
-    } else {
-      graphTabOpen = false
-      graphTabActive = false
-    }
+    splitLayout = openTabInFocusedPane(splitLayout, GRAPH_TAB_KEY)
+    ensureGraphViewLoaded()
   }
 
   function closeGraphTab() {
-    graphTabOpen = false
-    graphTabActive = false
+    splitLayout = removeTabs(splitLayout, new Set([GRAPH_TAB_KEY]))
   }
 
   function handleActivatePaneTab(key: string) {
     if (key === GRAPH_TAB_KEY) {
-      graphTabActive = true
-      handleFocusPane('left')
+      splitLayout = activateTab(splitLayout, GRAPH_TAB_KEY)
       ensureGraphViewLoaded()
       return
-    }
-    if (findTabPane(splitLayout, key) === 'left') {
-      graphTabActive = false
     }
     activateNote(key)
   }
@@ -283,6 +268,9 @@
   let activeTabKey = $derived(activeKeyOfFocusedPane(splitLayout))
   let splitOpen = $derived(splitLayout.splitOpen)
   let focusedPane = $derived(splitLayout.focusedPane)
+  let graphTabPane = $derived(findTabPane(splitLayout, GRAPH_TAB_KEY))
+  let graphTabOpen = $derived(graphTabPane !== null)
+  let graphTabActive = $derived(graphTabPane !== null && splitLayout.panes[graphTabPane].activeKey === GRAPH_TAB_KEY)
   let diffPayload = $state<{
     title: string
     beforeLabel: string
@@ -367,7 +355,6 @@
   let canGoForward = $derived(navIndex >= 0 && navIndex < navHistory.length - 1)
   let openTabs = $derived(noteTabs.length > 0)
   function isTabVisible(key: string): boolean {
-    if (graphTabActive && splitLayout.panes.left.activeKey === key) return false
     return splitLayout.panes.left.activeKey === key
       || (splitLayout.splitOpen && splitLayout.panes.right.activeKey === key)
   }
@@ -375,6 +362,15 @@
     const byKey = new Map(noteTabs.map((tab) => [tab.key, tab]))
     const entries: PaneTabEntry[] = []
     for (const key of splitLayout.panes[pane].tabKeys) {
+      if (key === GRAPH_TAB_KEY) {
+        entries.push({
+          kind: 'graph',
+          key: GRAPH_TAB_KEY,
+          path: 'Global graph view',
+          title: 'Graph',
+        })
+        continue
+      }
       const tab = byKey.get(key)
       if (!tab) continue
       const title = tab.path.split(/[\\/]/).pop() ?? tab.path
@@ -387,30 +383,38 @@
         status: tabStatuses[tab.key],
       })
     }
-    if (pane === 'left' && graphTabOpen) {
-      entries.push({
-        kind: 'graph',
-        key: GRAPH_TAB_KEY,
-        path: 'Global graph view',
-        title: 'Graph',
-      })
-    }
     return entries
   }
   let leftPaneTabs = $derived(paneEntries('left'))
   let rightPaneTabs = $derived(splitOpen ? paneEntries('right') : [])
-  let leftPaneActiveKey = $derived(graphTabActive ? GRAPH_TAB_KEY : splitLayout.panes.left.activeKey)
-  function paneActiveKind(pane: PaneId): 'markdown' | 'text' | null {
+  let leftPaneActiveKey = $derived(splitLayout.panes.left.activeKey)
+  function paneActiveKind(pane: PaneId): 'markdown' | 'text' | 'graph' | null {
     const key = splitLayout.panes[pane].activeKey
     if (!key) return null
+    if (key === GRAPH_TAB_KEY) return 'graph'
     const tab = noteTabs.find((item) => item.key === key)
     if (!tab) return null
     return isMarkdownPath(tab.path) ? 'markdown' : 'text'
   }
   let leftActiveKind = $derived(paneActiveKind('left'))
   let rightActiveKind = $derived(splitOpen ? paneActiveKind('right') : null)
-  let activeMarkdownKey = $derived(activeTab?.kind === 'markdown' ? activeTab.key : null)
-  let activeMarkdownPath = $derived(activeTab?.kind === 'markdown' ? activeTab.path : null)
+  let lastMarkdownKey = $state<string | null>(null)
+  $effect(() => {
+    if (activeTab?.kind === 'markdown') lastMarkdownKey = activeTab.key
+  })
+  let sidebarMarkdownTab = $derived.by(() => {
+    if (activeTab?.kind === 'markdown') return activeTab
+    if (activeTabKey !== GRAPH_TAB_KEY) return null
+    if (splitOpen) {
+      const otherPane: PaneId = focusedPane === 'left' ? 'right' : 'left'
+      const otherKey = splitLayout.panes[otherPane].activeKey
+      const otherTab = noteTabs.find((tab) => tab.key === otherKey && tab.kind === 'markdown')
+      if (otherTab) return otherTab
+    }
+    return noteTabs.find((tab) => tab.key === lastMarkdownKey && tab.kind === 'markdown') ?? null
+  })
+  let activeMarkdownKey = $derived(sidebarMarkdownTab?.key ?? null)
+  let activeMarkdownPath = $derived(sidebarMarkdownTab?.path ?? null)
   let activeOutline = $derived(activeMarkdownKey ? tabOutlines[activeMarkdownKey] : undefined)
   let filesWidth = $state(DEFAULT_FILES_WIDTH)
   let contentsWidth = $state(DEFAULT_CONTENTS_WIDTH)
@@ -418,7 +422,7 @@
   let effectiveMinimumEditorWidth = $derived(splitOpen ? MINIMUM_SPLIT_EDITOR_WIDTH : MINIMUM_EDITOR_WIDTH)
   let revealPanel = $state<{ side: 'left' | 'right'; width: number }>()
   let panels = $derived(visiblePanels(layoutWidth, effectiveMinimumEditorWidth, filePanelOpen,
-    activeTab?.kind === 'markdown' && outlineOpen, revealPanel?.width === layoutWidth ? revealPanel.side : undefined))
+    sidebarMarkdownTab !== null && outlineOpen, revealPanel?.width === layoutWidth ? revealPanel.side : undefined))
   let showRightPanel = $derived(panels.contents)
   let showFiles = $derived(panels.files)
   $effect(() => {
@@ -654,7 +658,7 @@
       }
       if (matchesShortcut(event, appSettings.effectiveShortcuts.close_tab)) {
         if (!event.repeat && !modalOpen && !moving && !tabsLocked) {
-          if (graphTabActive && focusedPane === 'left') {
+          if (activeTabKey === GRAPH_TAB_KEY) {
             event.preventDefault()
             closeGraphTab()
           } else if (activeTabKey) {
@@ -734,10 +738,22 @@
         handleOpenSearch('content', { replace: true })
       }
     }
+    function onMouseButtonNavigate(event: MouseEvent) {
+      if (event.button !== 3 && event.button !== 4) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.type !== 'mouseup' || modalOpen || moving || tabsLocked) return
+      if (event.button === 3) navigateBack()
+      else navigateForward()
+    }
     window.addEventListener('pywebviewready', updateBridgeStatus)
     window.addEventListener('focus', onFocus)
     window.addEventListener('keydown', onCaptureKeydown, true)
     window.addEventListener('keydown', onKeydown)
+    window.addEventListener('mousedown', onMouseButtonNavigate, true)
+    window.addEventListener('mouseup', onMouseButtonNavigate, true)
+    window.addEventListener('auxclick', onMouseButtonNavigate, true)
+    window.addEventListener('contextmenu', handleGlobalContextMenu)
     window.addEventListener('beforeunload', beforeUnload)
     updateBridgeStatus()
     return () => {
@@ -745,6 +761,10 @@
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('keydown', onCaptureKeydown, true)
       window.removeEventListener('keydown', onKeydown)
+      window.removeEventListener('mousedown', onMouseButtonNavigate, true)
+      window.removeEventListener('mouseup', onMouseButtonNavigate, true)
+      window.removeEventListener('auxclick', onMouseButtonNavigate, true)
+      window.removeEventListener('contextmenu', handleGlobalContextMenu)
       window.removeEventListener('beforeunload', beforeUnload)
       subscribedState?.removeEventListener('change', handleStateChange)
     }
@@ -888,6 +908,8 @@
     tabOutlines = { ...tabOutlines, [key]: headings }
   }
 
+  let outlinePanel = $state<{ resetLayout(): void }>()
+
   function toggleOutlinePanel() {
     outlineOpen = !showRightPanel
     revealPanel = outlineOpen ? { side: 'right', width: layoutWidth } : undefined
@@ -975,7 +997,6 @@
       }
       unopenableFile = null
       clearWorkspaceMessage()
-      if (focusedPane === 'left') graphTabActive = false
       const markdown = isMarkdownPath(path)
       if (!markdown && isKnownExternalFile(path)) {
         if (historyIndex === undefined) await openTreeFile(path)
@@ -1119,10 +1140,10 @@
     })
   }
 
-  function moveTabAcrossPanes(key: string, targetPane: PaneId) {
+  function moveTabAcrossPanes(key: string, targetPane: PaneId, insertIndex?: number) {
     void serializeTabAction(async () => {
       if (tabsLocked || moving) return
-      const result = moveTabToPane(splitLayout, key, targetPane)
+      const result = moveTabToPane(splitLayout, key, targetPane, insertIndex)
       if (!result.ok) {
         setWorkspaceMessage(result.reason, 'warning')
         return
@@ -1312,11 +1333,16 @@
     return serializeTabAction(async () => {
       if (tabsLocked || requestedWorkspaceId !== workspaceId) return
       const targetKeys = new Set(noteTabs.map((tab) => tab.key))
+      if (graphTabOpen) targetKeys.add(GRAPH_TAB_KEY)
       await closeTabsInMutation(targetKeys, { nextActiveKey: null })
     })
   }
 
   async function closeNoteTab(key: string) {
+    if (key === GRAPH_TAB_KEY) {
+      closeGraphTab()
+      return
+    }
     const requestedWorkspaceId = workspaceId
     return serializeTabAction(async () => {
       if (tabsLocked || requestedWorkspaceId !== workspaceId) return
@@ -1461,7 +1487,7 @@
       moving,
       creating,
       deletionModeSaving: wsSettings.deletionModeSaving,
-      totalTabs: noteTabs.length,
+      totalTabs: noteTabs.length + (graphTabOpen ? 1 : 0),
       splitOpen,
       splitLayout,
       openFile: (path: string) => void openFile(path),
@@ -1508,6 +1534,17 @@
     event.preventDefault()
     event.stopPropagation()
     showContextMenu(event.clientX, event.clientY, 'Tab actions', tabContextItems(key, filePath), event.currentTarget as HTMLElement)
+  }
+  function handleGlobalContextMenu(event: MouseEvent) {
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    if (bulkClose || movePrompt) return
+    const menu = buildTextContextMenu(event)
+    if (!menu) return
+    const coords = event.clientX === 0 && event.clientY === 0
+      ? keyboardContextCoords(menu.trigger)
+      : { x: event.clientX, y: event.clientY }
+    showContextMenu(coords.x, coords.y, menu.label, menu.items, menu.trigger)
   }
   function handleContextKeydown(event: KeyboardEvent, label: string, buildItems: () => ContextMenuItem[]) {
     if (!isContextMenuShortcut(event)) return
@@ -1839,7 +1876,7 @@
     {
       id: 'graph',
       label: 'Graph view',
-      title: graphTabOpen && graphTabActive ? 'Close graph tab' : 'Open graph tab',
+      title: 'Open graph view',
       icon: 'network' as const,
       size: 18,
       disabled: false,
@@ -1946,6 +1983,10 @@
     onToggleReadMode: () => { if (activeTab) editors[activeTab.key]?.toggleReadMode?.() },
     onToggleSourceLive: () => { if (activeTab) editors[activeTab.key]?.toggleSourceLiveMode?.() },
     onToggleGraph: toggleGraphView,
+    onResetInspectorLayout: () => {
+      if (!showRightPanel) outlineOpen = true
+      outlinePanel?.resetLayout()
+    },
     onNavigateBack: navigateBack,
     onNavigateForward: navigateForward,
     onQuickSearch: () => handleOpenSearch('name'),
@@ -2647,10 +2688,11 @@
             focused={focusedPane === 'left'}
             {splitOpen}
             {tabsLocked}
-            activeKind={graphTabActive ? 'graph' : leftActiveKind}
+            activeKind={leftActiveKind}
             onFocusPane={handleFocusPane}
             onActivateTab={handleActivatePaneTab}
             onCloseTab={handleClosePaneTab}
+            onMoveTab={moveTabAcrossPanes}
             onTabContextMenu={openTabContextMenu}
             onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
           />
@@ -2680,27 +2722,30 @@
               onFocusPane={handleFocusPane}
               onActivateTab={handleActivatePaneTab}
               onCloseTab={handleClosePaneTab}
+              onMoveTab={moveTabAcrossPanes}
               onTabContextMenu={openTabContextMenu}
               onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
             />
           {/if}
           {#each (splitOpen ? ['left', 'right'] : ['left']) as paneId}
             {@const pane = paneId as PaneId}
-            {#if !splitLayout.panes[pane].activeKey && !(pane === 'left' && graphTabActive)}
+            {#if !splitLayout.panes[pane].activeKey}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="pane-editor-slot empty-state" class:pane-left={pane === 'left'} class:pane-right={pane === 'right'} data-pane={pane} onpointerdown={() => handleFocusPane(pane)}>
                 <EmptyEditor shortcuts={appSettings.effectiveShortcuts} />
               </div>
             {/if}
           {/each}
-          {#if graphTabOpen && graphTabActive}
+          {#if graphTabActive && graphTabPane}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
-              class="pane-editor-slot pane-left graph-tab-slot"
-              class:pane-focused={focusedPane === 'left'}
-              data-pane="left"
-              onpointerdown={() => handleFocusPane('left')}
-              onfocusin={() => handleFocusPane('left')}
+              class="pane-editor-slot graph-tab-slot"
+              class:pane-left={graphTabPane === 'left'}
+              class:pane-right={graphTabPane === 'right'}
+              class:pane-focused={focusedPane === graphTabPane}
+              data-pane={graphTabPane}
+              onpointerdown={() => handleFocusPane(graphTabPane)}
+              onfocusin={() => handleFocusPane(graphTabPane)}
             >
               {#if GraphViewComponent}
                 <GraphViewComponent
@@ -2712,7 +2757,6 @@
                   themeKey={wsSettings.appearance.theme}
                   prefs={graphPrefs}
                   onOpenNote={(path) => {
-                    graphTabActive = false
                     void openFile(path)
                   }}
                   onClose={closeGraphTab}
@@ -2855,6 +2899,7 @@
     </section>
 
     <OutlinePanel
+      bind:this={outlinePanel}
       open={showRightPanel}
       noteKey={activeMarkdownKey}
       notePath={activeMarkdownPath}

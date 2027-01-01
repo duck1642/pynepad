@@ -49,6 +49,7 @@
     onToggleReadMode: () => void
     onToggleSourceLive: () => void
     onToggleGraph: () => void
+    onResetInspectorLayout: () => void
     onNavigateBack: () => void
     onNavigateForward: () => void
     onQuickSearch: () => void
@@ -422,11 +423,15 @@
           <button
             class="popup-menu-item"
             onclick={() => runAction(onToggleFilePanel)}
-          ><span>Toggle Files panel</span>{#if menuActions.shortcuts.toggleFilesPanel}<span class="popup-menu-shortcut">{menuActions.shortcuts.toggleFilesPanel}</span>{/if}</button>
+          ><span>Toggle Left sidebar</span>{#if menuActions.shortcuts.toggleFilesPanel}<span class="popup-menu-shortcut">{menuActions.shortcuts.toggleFilesPanel}</span>{/if}</button>
           <button
             class="popup-menu-item"
             onclick={() => runAction(onToggleOutlinePanel)}
-          ><span>Toggle Contents panel</span>{#if menuActions.shortcuts.toggleOutlinePanel}<span class="popup-menu-shortcut">{menuActions.shortcuts.toggleOutlinePanel}</span>{/if}</button>
+          ><span>Toggle Right sidebar</span>{#if menuActions.shortcuts.toggleOutlinePanel}<span class="popup-menu-shortcut">{menuActions.shortcuts.toggleOutlinePanel}</span>{/if}</button>
+          <button
+            class="popup-menu-item"
+            onclick={() => runAction(menuActions.onResetInspectorLayout)}
+          ><span>Reset inspector layout</span></button>
         {/if}
         <div class="popup-menu-divider"></div>
         <button
@@ -499,9 +504,9 @@
     <button
       class="menu-sidebar-toggle"
       onclick={onToggleFilePanel}
-      aria-label="Toggle files panel"
+      aria-label="Toggle left sidebar"
       aria-pressed={filePanelOpen}
-      title="Toggle files panel"
+      title="Toggle left sidebar"
     ><Icon name={filePanelOpen ? 'panel-left' : 'panel-left-closed'} /></button>
     <div class="menu-probe" aria-hidden="true">
       {#each menuKeys as key, idx (key)}<span class="menu-item" bind:offsetWidth={catWidths[idx]}>{menuLabels[key]}</span>{/each}
@@ -552,9 +557,9 @@
       class="menu-sidebar-toggle menu-sidebar-toggle-right"
       onclick={onToggleOutlinePanel}
       disabled={activeDocumentKind !== 'markdown'}
-      aria-label="Toggle contents panel"
+      aria-label="Toggle right sidebar"
       aria-pressed={outlineOpen}
-      title="Toggle contents panel"
+      title="Toggle right sidebar"
     ><Icon name={outlineOpen ? 'panel-right' : 'panel-right-closed'} /></button>
   </div>
 </header>

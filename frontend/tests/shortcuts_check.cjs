@@ -232,8 +232,8 @@ const { withVitePage } = require('./helpers/playwrightHarness.cjs');
     // Open via Ctrl+P and switch to commands by typing '>'.
     await page.keyboard.press('Control+p');
     await dropdown.waitFor();
-    await searchInput.fill('>files panel');
-    await dropdown.locator('.cmd-palette-item', { hasText: 'Toggle Files panel' }).waitFor();
+    await searchInput.fill('>left sidebar');
+    await dropdown.locator('.cmd-palette-item', { hasText: 'Toggle Left sidebar' }).waitFor();
     await page.keyboard.press('Enter');
     await dropdown.waitFor({ state: 'detached' });
     await page.locator('.workspace-layout.files-hidden').waitFor();

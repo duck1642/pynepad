@@ -77,24 +77,33 @@ export function startDockDrag(
     const { position, index } = target
     let { top, left, height, width: w } = pane.rect
     if (index !== undefined) {
-      pane.el.classList.add('receiving-tab')
-      const gap = parseFloat(getComputedStyle(pane.tabs[0].el.parentElement!).columnGap) || 7
       const others = pane.tabs.filter(t => t.el !== button)
-      const tabWidth = origin.width
-      const first = Math.max(pane.tabs[0].rect.left, bounds.left + 8)
-      const before = others.slice(0, index).reduce((sum, t) => sum + t.rect.width + gap, 0)
-      let cursor = Math.min(first, bounds.right - 8 - tabWidth - before)
-      if (pane === source) button.classList.add('inserting')
-      for (let i = 0; i <= others.length; i++) {
-        if (i === index) { left = cursor; cursor += tabWidth + gap }
-        const t = others[i]
-        if (!t) break
-        t.el.style.translate = (cursor - t.rect.left) + 'px 0'
-        cursor += t.rect.width + gap
+      const gap = parseFloat(getComputedStyle(pane.tabs[0].el.parentElement!).columnGap) || 4
+      let lineX: number
+      if (others.length === 0) {
+        lineX = pane.tabs[0].rect.left - Math.min(3, gap / 2 + 1)
+      } else if (index <= 0) {
+        lineX = others[0].rect.left - Math.min(3, gap / 2 + 1)
+      } else if (index >= others.length) {
+        lineX = others[others.length - 1].rect.right + Math.min(3, gap / 2 + 1)
+      } else {
+        lineX = (others[index - 1].rect.right + others[index].rect.left) / 2
       }
-      w = tabWidth + 6
-      left = Math.max(bounds.left, Math.min(left - 3, bounds.right - w))
+      left = Math.max(bounds.left + 4, Math.min(lineX, bounds.right - 4))
+      top = pane.header.top
       height = pane.header.height
+      overlay.dataset.position = 'insert'
+      Object.assign(overlay.style, {
+        top: top - bounds.top + 'px',
+        left: left - bounds.left - 1 + 'px',
+        width: '2px',
+        height: height + 'px',
+      })
+      if (!overlay.isConnected) {
+        stack.append(overlay)
+        if (!reduced) overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 })
+      }
+      return
     } else if (position !== 'center') {
       if (source.tabs.length === 1) {
         // Moving a whole pane preserves its height.

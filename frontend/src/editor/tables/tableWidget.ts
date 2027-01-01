@@ -1,5 +1,5 @@
 import type { Range, Transaction } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, type DecorationSet, type Rect } from '@codemirror/view'
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type Rect, type ViewUpdate } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { makeIconSvg } from '../livePreviewWidgets'
 import { dismissTableMenu, openTableContextMenu } from './contextMenu'
@@ -77,6 +77,8 @@ export class TableBlockWidget extends WidgetType {
     if (this.raw !== state.raw) state.raw = this.raw
     state.from = this.from
     state.to = this.to
+    dom.dataset.tableFrom = String(this.from)
+    dom.dataset.tableTo = String(this.to)
     const cacheKey = this.cacheKey
     const prevHeight = TABLE_HEIGHT_CACHE.get(cacheKey) ?? 0
     const nextHeight = dom.getBoundingClientRect().height
@@ -132,6 +134,8 @@ export class TableBlockWidget extends WidgetType {
     const block = document.createElement('div')
     block.className = 'cm-lp-table-block'
     block.contentEditable = 'false'
+    block.dataset.tableFrom = String(this.from)
+    block.dataset.tableTo = String(this.to)
     if (!parsed) {
       const fallback = document.createElement('pre')
       fallback.textContent = this.raw
@@ -565,4 +569,27 @@ export function changeAffectsTables(tr: Transaction, existing: DecorationSet): b
     }
   })
   return affected
+}
+
+export function tableSelectionPlugin() {
+  const sync = (view: EditorView) => {
+    const ranges = view.state.selection.ranges
+    for (const el of view.contentDOM.querySelectorAll<HTMLElement>('.cm-lp-table-block')) {
+      const from = Number(el.dataset.tableFrom)
+      const to = Number(el.dataset.tableTo)
+      const selected = Number.isFinite(from) && Number.isFinite(to) && to > from
+        && ranges.some((r) => !r.empty && r.from < to && r.to > from)
+      el.classList.toggle('cm-lp-table-selected', selected)
+    }
+  }
+  return ViewPlugin.fromClass(
+    class {
+      constructor(view: EditorView) {
+        sync(view)
+      }
+      update(update: ViewUpdate) {
+        if (update.selectionSet || update.docChanged || update.viewportChanged) sync(update.view)
+      }
+    },
+  )
 }

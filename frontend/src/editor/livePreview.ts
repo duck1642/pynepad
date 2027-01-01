@@ -35,6 +35,7 @@ import {
 import {
   buildTableBlocks,
   changeAffectsTables,
+  tableSelectionPlugin,
 } from './livePreviewTables'
 export { extractFrontmatterPrefix }
 
@@ -293,6 +294,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     inlinePlugin,
     imageBlocksField,
     tableBlocksField,
+    tableSelectionPlugin(),
     codeBlocksField,
     livePreviewBackdropLayer(),
     createLinkHandlers(options),

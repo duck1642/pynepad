@@ -65,6 +65,16 @@
   font-family: var(--font-body);
   cursor: default;
 }
+.note-content.live-preview .cm-lp-table-block.cm-lp-table-selected .cm-lp-table {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.note-content.live-preview .cm-lp-table-block.cm-lp-table-selected .cm-lp-table thead th {
+  background: color-mix(in srgb, var(--accent) 14%, color-mix(in srgb, var(--ink) 7%, var(--bg-paper)));
+}
+.note-content.live-preview .cm-lp-table-block.cm-lp-table-selected .cm-lp-table td {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 /* Prevent CodeMirror from drawing a block-height caret at the boundary of replaced tables/embeds. */
 .note-content.live-preview .cm-cursor {
   max-height: calc(var(--live-h1-height, 2.41) * 1em + 2px);

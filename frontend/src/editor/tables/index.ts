@@ -1,1 +1,1 @@
-export { TableBlockWidget, buildTableBlocks, changeAffectsTables } from './tableWidget'
+export { TableBlockWidget, buildTableBlocks, changeAffectsTables, tableSelectionPlugin } from './tableWidget'

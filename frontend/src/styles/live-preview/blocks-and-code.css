@@ -235,44 +235,67 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 34px;
-  padding: 4px 8px 4px 12px;
+  padding: 6px 10px 4px 14px;
   border-bottom: 1px solid var(--border);
-  color: var(--ink-muted);
+  font-family: var(--font-ui);
   font-size: 0.9231rem;
+  color: var(--ink-muted);
+}
+.note-content.live-preview .cm-lp-text-embed-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 .note-content.live-preview .cm-lp-text-embed-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.note-content.live-preview .cm-lp-text-embed-path {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink-faint);
+  font-size: 0.85em;
 }
-.note-content.live-preview .cm-lp-text-embed-actions { display: inline-flex; flex: 0 0 auto; gap: 5px; }
-.note-content.live-preview .cm-lp-text-embed-actions button {
-  min-height: 24px;
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-app);
-  color: var(--ink-muted);
-  font: inherit;
-  cursor: pointer;
+.note-content.live-preview .cm-lp-text-embed-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
 }
-.note-content.live-preview .cm-lp-text-embed-actions button:hover { border-color: var(--border-strong); color: var(--ink); }
+.note-content.live-preview .cm-lp-text-embed-status:empty { display: none; }
 .note-content.live-preview .cm-lp-text-embed-status,
 .note-content.live-preview .cm-lp-text-embed-loading {
-  padding: 8px 12px;
+  padding: 8px 14px;
   color: var(--ink-muted);
+  font-family: var(--font-ui);
   font-size: 0.9231rem;
 }
 .note-content.live-preview .cm-lp-text-embed-code {
   max-height: 420px;
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px 14px;
   overflow: auto;
   color: var(--ink);
   font: 0.86em/1.5 var(--font-mono);
   tab-size: 4;
   white-space: pre;
+}
+.note-content.live-preview .cm-lp-text-embed-code.wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
 }
 .note-content.live-preview .cm-lp-text-embed-code code { font: inherit; }
 .note-content.live-preview .cm-lp-text-embed-truncated {

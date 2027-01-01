@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { styleSelectionRects } from '../src/editor/mergedSelection.ts'
+
+const require = createRequire(import.meta.url)
+const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs')
+
+const corners = rect => [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft]
+
+const straight = styleSelectionRects([
+  { left: 10, top: 0, right: 110, bottom: 20 },
+  { left: 10, top: 20, right: 110, bottom: 40 },
+  { left: 10, top: 40, right: 110, bottom: 60 },
+])
+assert.deepEqual(corners(straight[0]), ['external', 'external', 'flat', 'flat'])
+assert.deepEqual(corners(straight[1]), ['flat', 'flat', 'flat', 'flat'])
+assert.deepEqual(corners(straight[2]), ['flat', 'flat', 'external', 'external'])
+
+const inwardStep = styleSelectionRects([
+  { left: 10, top: 0, right: 110, bottom: 20 },
+  { left: 30, top: 20, right: 130, bottom: 40 },
+])
+assert.equal(inwardStep[0].bottomRight, 'internal', 'a lower row that extends farther right creates an inward corner above')
+assert.equal(inwardStep[1].topLeft, 'internal', 'a lower row inset on the left creates an inward corner')
+
+const oppositeStep = styleSelectionRects([
+  { left: 30, top: 0, right: 130, bottom: 20 },
+  { left: 10, top: 20, right: 110, bottom: 40 },
+])
+assert.equal(oppositeStep[0].bottomLeft, 'internal')
+assert.equal(oppositeStep[1].topRight, 'internal')
+
+const disjointVisualRow = styleSelectionRects([
+  { left: 10, top: 0, right: 50, bottom: 20 },
+  { left: 70, top: 0, right: 110, bottom: 20 },
+  { left: 10, top: 20, right: 90, bottom: 40 },
+])
+assert.deepEqual(disjointVisualRow.map(rect => corners(rect)), [
+  ['flat', 'flat', 'flat', 'flat'],
+  ['flat', 'flat', 'flat', 'flat'],
+  ['flat', 'flat', 'flat', 'flat'],
+], 'disjoint pieces stay square instead of visually bridging a gap')
+
+const separatedRows = styleSelectionRects([
+  { left: 10, top: 0, right: 100, bottom: 20 },
+  { left: 10, top: 24, right: 100, bottom: 44 },
+])
+assert.deepEqual(corners(separatedRows[0]), ['external', 'external', 'external', 'external'])
+assert.deepEqual(corners(separatedRows[1]), ['external', 'external', 'external', 'external'])
+
+await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
+  await page.setViewportSize({ width: 760, height: 820 })
+  const initial = await panel.evaluate(async root => {
+    const content = root.querySelector('.cm-content')
+    let tile = content?.cmTile ?? null
+    while (tile?.parent) tile = tile.parent
+    const view = tile?.view
+    if (!view) throw new Error('CodeMirror view unavailable')
+
+    const doc = `start of selected range\n${'wrapped selection segment '.repeat(18)}\nshort ending`
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } })
+    view.dispatch({ selection: { anchor: 0, head: doc.length } })
+    view.focus()
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+    const mergedLayer = root.querySelector('.cm-merged-selection-layer')
+    const nativeLayer = root.querySelector('.cm-selectionLayer')
+    const nativeBackground = nativeLayer?.querySelector('.cm-selectionBackground')
+    const basePieces = Array.from(mergedLayer?.querySelectorAll('[data-selection-piece="base"]') ?? [])
+    const cutouts = Array.from(mergedLayer?.querySelectorAll('[data-selection-piece="inner-cutout"]') ?? [])
+    const inlineSelection = view.state.selection.main
+    return {
+      layerInsideView: Boolean(view.dom.querySelector('.cm-merged-selection-layer')),
+      hasSvg: Boolean(mergedLayer?.querySelector('svg')),
+      hasSelectionBackground: Boolean(nativeBackground),
+      nativeBackgroundColor: nativeBackground ? getComputedStyle(nativeBackground).backgroundColor : null,
+      pieceCount: basePieces.length,
+      cutoutCount: cutouts.length,
+      selectedTextLength: view.state.doc.sliceString(inlineSelection.from, inlineSelection.to).length,
+      firstPiece: basePieces[0] ? {
+        left: Number.parseFloat(basePieces[0].style.left),
+        top: Number.parseFloat(basePieces[0].style.top),
+        width: Number.parseFloat(basePieces[0].style.width),
+        height: Number.parseFloat(basePieces[0].style.height),
+      } : null,
+      contentWidth: view.contentDOM.clientWidth,
+    }
+  })
+
+  assert.equal(initial.layerInsideView, true, 'CodeMirror owns the custom selection layer')
+  assert.equal(initial.hasSvg, false, 'selection paint no longer uses an SVG overlay')
+  assert.equal(initial.hasSelectionBackground, true, 'CodeMirror selection state remains the source of selected ranges')
+  assert.equal(initial.nativeBackgroundColor, 'rgba(0, 0, 0, 0)', 'native CM rectangles are transparent behind custom paint')
+  assert.ok(initial.selectedTextLength > 200)
+  assert.ok(initial.pieceCount >= 3, 'multi-line document selection is painted from measured visual-line rectangles')
+  assert.ok(initial.firstPiece.width > 0 && initial.firstPiece.height > 0)
+
+  const screenshotDir = process.env.SCREENSHOT_DIR
+  if (screenshotDir) {
+    fs.mkdirSync(screenshotDir, { recursive: true })
+    await page.screenshot({ path: path.join(screenshotDir, 'merged-selection-full.png'), fullPage: true })
+    await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-editor.png') })
+  }
+
+  const inlineProbe = await panel.evaluate(async root => {
+    const content = root.querySelector('.cm-content')
+    let tile = content?.cmTile ?? null
+    while (tile?.parent) tile = tile.parent
+    const view = tile?.view
+    if (!view) throw new Error('CodeMirror view unavailable')
+
+    const doc = 'prefix selected text ==highlighted== and `inline code` at the end\nshort ending'
+    const from = doc.indexOf('selected')
+    const to = doc.indexOf('short ending') + 'short ending'.length
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } })
+    view.dispatch({ selection: { anchor: from, head: to } })
+    view.focus()
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+    const highlight = root.querySelector('.cm-lp-highlight')
+    const inlineCode = root.querySelector('.cm-lp-inline-code')
+    const cutouts = Array.from(root.querySelectorAll('.cm-merged-selection-inner-cutout'))
+    return {
+      cutoutCount: cutouts.length,
+      highlightCount: root.querySelectorAll('.cm-lp-highlight').length,
+      inlineCodeCount: root.querySelectorAll('.cm-lp-inline-code').length,
+      highlightBackground: highlight ? getComputedStyle(highlight).backgroundColor : null,
+      inlineCodeBackground: inlineCode ? getComputedStyle(inlineCode).backgroundColor : null,
+      cutoutDimensions: cutouts.map(el => ({
+        width: Number.parseFloat(el.style.width),
+        height: Number.parseFloat(el.style.height),
+        radii: [el.style.borderTopLeftRadius, el.style.borderTopRightRadius, el.style.borderBottomRightRadius, el.style.borderBottomLeftRadius],
+      })),
+    }
+  })
+  assert.ok(inlineProbe.cutoutCount > 0, 'partial adjacent lines produce an internal corner cutout')
+  assert.ok(inlineProbe.cutoutDimensions.some(item => item.radii.includes('3px')), 'internal corner cutouts retain a 3px rounded notch')
+  assert.ok(inlineProbe.highlightCount > 0, 'selection does not remove Live Preview highlight decoration')
+  assert.ok(inlineProbe.inlineCodeCount > 0, 'selection does not remove inline code decoration')
+  assert.ok(!/transparent|rgba\(0, 0, 0, 0\)/.test(inlineProbe.highlightBackground), 'highlight background remains painted above the selection layer')
+  assert.ok(!/transparent|rgba\(0, 0, 0, 0\)/.test(inlineProbe.inlineCodeBackground), 'inline code background remains painted above the selection layer')
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, 'merged-selection-inline-full.png'), fullPage: true })
+    await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-inline-editor.png') })
+  }
+
+  const cleared = await panel.evaluate(async root => {
+    const content = root.querySelector('.cm-content')
+    let tile = content?.cmTile ?? null
+    while (tile?.parent) tile = tile.parent
+    const view = tile?.view
+    if (!view) throw new Error('CodeMirror view unavailable')
+    view.dispatch({ selection: { anchor: 0, head: 0 } })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return root.querySelectorAll('.cm-merged-selection-layer [data-selection-piece="base"]').length
+  })
+  assert.equal(cleared, 0, 'empty selection removes the custom paint through the CM layer update')
+  assert.deepEqual(pageErrors, [], 'headless selection fixture has no page errors')
+})
+
+console.log('merged selection checks passed')

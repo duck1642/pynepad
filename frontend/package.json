@@ -10,7 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test:embed-bridge": "node tests/embed_bridge_check.cjs",
     "test:settings": "node tests/workspace_add_check.cjs && node tests/find_preference_check.cjs && node tests/settings_check.cjs && node tests/settings_recovery_check.cjs && node tests/brand_check.cjs",
-    "test:live-preview": "node tests/live_preview_check.cjs && node tests/live_preview_interaction_check.cjs && node tests/live_preview_lists_check.cjs && node tests/live_preview_tables_check.cjs",
+    "test:live-preview": "node tests/live_preview_check.cjs && node tests/live_preview_interaction_check.cjs && node tests/merged_selection_check.mjs && node tests/live_preview_lists_check.cjs && node tests/live_preview_tables_check.cjs",
     "test:editor": "node tests/markdown_editor_shortcuts.mjs && node tests/note_line_endings.mjs && node tests/line_diff_check.mjs && node tests/templates_unit.mjs && node tests/attachments_unit.mjs && node tests/highlight_unit.mjs && node tests/pane_resize_unit.mjs && node tests/embed_loaders_unit.mjs && node tests/command_metadata_unit.mjs && node tests/note_check.cjs && node tests/markdown_link_open_check.cjs && node tests/note_find_check.cjs && node tests/highlight_toolbar_check.cjs && node tests/appearance_check.cjs && node tests/template_insertion_check.cjs && node tests/template_autosave_check.cjs && node tests/shortcuts_check.cjs",
     "test:text": "node tests/file_session_check.mjs && node tests/text_editor_check.cjs && node tests/local_history_check.cjs"
   },

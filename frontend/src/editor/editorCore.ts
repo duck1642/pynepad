@@ -417,36 +417,35 @@ export const pyneEditorTheme = EditorView.theme({
     borderLeftWidth: '1.2px',
     marginLeft: '-0.6px',
   },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--bg-selection)',
   },
   '.cm-selectionBackground': {
     borderRadius: '0',
-  },
-  '&.cm-has-merged-selection > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-has-merged-selection .cm-selectionBackground': {
-    backgroundColor: 'transparent',
+    backgroundColor: 'transparent !important',
   },
   '.cm-merged-selection-layer': {
     position: 'absolute',
     inset: '0',
     overflow: 'visible',
     pointerEvents: 'none',
-    transformOrigin: 'top left',
   },
-  '.cm-merged-selection-svg': {
+  '.cm-merged-selection-shape': {
     position: 'absolute',
     top: '0',
     left: '0',
-    width: '1px',
-    height: '1px',
+    width: '0',
+    height: '0',
     overflow: 'visible',
     pointerEvents: 'none',
   },
-  '.cm-merged-selection-path': {
-    fill: 'var(--bg-selection)',
+  '.cm-merged-selection-piece': {
+    position: 'absolute',
+    backgroundColor: 'var(--bg-selection)',
+    pointerEvents: 'none',
   },
-  '&:not(.cm-has-merged-selection) .cm-selectionBackground:only-child': {
-    borderRadius: 'var(--radius-sm)',
+  '.cm-merged-selection-inner-cutout': {
+    backgroundColor: 'var(--bg-paper)',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',

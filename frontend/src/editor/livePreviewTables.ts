@@ -867,7 +867,27 @@ export function buildTableBlocks(
   return Decoration.set(ranges, true)
 }
 
+function changeTouchesFence(tr: Transaction): boolean {
+  let touched = false
+  const lineHasFence = (doc: Transaction['state']['doc'], pos: number, endPos: number) => {
+    const startLine = doc.lineAt(Math.min(pos, doc.length))
+    const endLine = endPos > startLine.to ? doc.lineAt(Math.min(endPos, doc.length)) : startLine
+    for (let n = startLine.number; n <= endLine.number; n++) {
+      if (/^[ \t]{0,3}(?:`{3,}|~{3,})/.test(doc.line(n).text)) return true
+    }
+    return false
+  }
+  tr.changes.iterChanges((fromA, toA, fromB, toB) => {
+    if (touched) return
+    if (lineHasFence(tr.startState.doc, fromA, toA) || lineHasFence(tr.state.doc, fromB, toB)) {
+      touched = true
+    }
+  })
+  return touched
+}
+
 export function changeAffectsTables(tr: Transaction, existing: DecorationSet): boolean {
+  if (changeTouchesFence(tr)) return true
   let affected = false
   tr.changes.iterChanges((fromA, toA) => {
     if (affected) return

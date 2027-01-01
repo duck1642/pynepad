@@ -158,6 +158,10 @@
 .note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header)) .cm-lp-syntax {
   font-family: inherit;
 }
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(.cm-lp-codeblock-end):not(:has(.cm-lp-code-header)),
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(.cm-lp-codeblock-end):not(:has(.cm-lp-code-header)) .cm-lp-syntax {
+  font-family: var(--font-mono);
+}
 .note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header))::before {
   content: '';
   position: absolute;

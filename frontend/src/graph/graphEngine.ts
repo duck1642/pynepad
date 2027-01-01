@@ -48,6 +48,12 @@ function clampFps(fps: number): number {
   return Math.max(30, Math.min(144, Math.round(fps)))
 }
 
+function getDevicePixelRatio(): number {
+  if (typeof window === 'undefined') return 1
+  const dpr = window.devicePixelRatio
+  return Number.isFinite(dpr) && dpr > 0 ? Math.max(1, dpr) : 1
+}
+
 export class GraphEngine {
   private container: HTMLDivElement
   private graph: Graph | null = null
@@ -94,6 +100,9 @@ export class GraphEngine {
   private draggedIndex: number | undefined = undefined
   private pendingDragSpacePos: [number, number] | null = null
   private appliedDragSpacePos: [number, number] | null = null
+  private releasingDrag = false
+  private pixelRatio = 1
+  private dprMediaQuery: MediaQueryList | null = null
 
   private resizeObserver: ResizeObserver | null = null
   private settleEmitted = false
@@ -105,7 +114,11 @@ export class GraphEngine {
   private onPointerDownBound: (e: PointerEvent) => void
   private onPointerMoveBound: (e: PointerEvent) => void
   private onPointerUpBound: () => void
+  private onPointerCancelBound: () => void
   private onPointerLeaveBound: () => void
+  private onWindowBlurBound: () => void
+  private onVisibilityChangeBound: () => void
+  private onDprChangeBound: () => void
   private onWheelBound: () => void
 
   constructor(options: GraphEngineOptions) {
@@ -137,18 +150,84 @@ export class GraphEngine {
       this.pointerDown = false
       this.wake(false)
     }
+    this.onPointerCancelBound = () => {
+      this.releaseDragState(false)
+    }
     this.onPointerLeaveBound = () => {
       this.pointerDown = false
       if (this.hoveredIndex !== undefined) {
         this.applyHover(undefined)
       }
     }
+    this.onWindowBlurBound = () => {
+      this.releaseDragState(true)
+    }
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden) {
+        this.releaseDragState(true)
+      }
+    }
+    this.onDprChangeBound = () => {
+      this.watchDevicePixelRatio()
+      this.syncPixelRatio()
+    }
     this.onWheelBound = () => {
       this.transitionUntil = Math.max(this.transitionUntil, performance.now() + 260)
       this.wake(true)
     }
 
+    this.pixelRatio = getDevicePixelRatio()
     this.initGraph()
+  }
+
+  private watchDevicePixelRatio() {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    if (this.dprMediaQuery) {
+      this.dprMediaQuery.removeEventListener('change', this.onDprChangeBound)
+      this.dprMediaQuery = null
+    }
+    const mq = window.matchMedia(`(resolution: ${getDevicePixelRatio()}dppx)`)
+    mq.addEventListener('change', this.onDprChangeBound)
+    this.dprMediaQuery = mq
+  }
+
+  private syncPixelRatio() {
+    const next = getDevicePixelRatio()
+    if (Math.abs(next - this.pixelRatio) < 0.001) return
+    this.pixelRatio = next
+    if (this.graph && this.ready) {
+      this.graph.setConfigPartial({ pixelRatio: next })
+      this.graph.renderOneFrame()
+      this.drawLabels()
+      this.graceFrames = Math.max(this.graceFrames, 2)
+      this.wake(true)
+    }
+  }
+
+  private releaseDragState(clearHover: boolean) {
+    if (this.releasingDrag) return
+    this.releasingDrag = true
+    try {
+      const wasDragging = this.pointerDown || this.interacting || this.draggedIndex !== undefined
+      this.pointerDown = false
+      this.didDrag = false
+      this.interacting = false
+      this.draggedIndex = undefined
+      this.pendingDragSpacePos = null
+      this.appliedDragSpacePos = null
+      if (clearHover && this.hoveredIndex !== undefined) {
+        this.applyHover(undefined)
+      }
+      if (wasDragging && typeof window !== 'undefined') {
+        // End any active d3-drag / cosmos.gl drag gesture whose pointerup was swallowed by blur/tab switch.
+        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }))
+        this.graceFrames = Math.max(this.graceFrames, 2)
+        this.refreshPositions(true)
+        this.wake(true)
+      }
+    } finally {
+      this.releasingDrag = false
+    }
   }
 
   private initGraph() {
@@ -165,16 +244,28 @@ export class GraphEngine {
     this.container.addEventListener('pointerdown', this.onPointerDownBound, { passive: true })
     this.container.addEventListener('pointermove', this.onPointerMoveBound, { passive: true })
     window.addEventListener('pointerup', this.onPointerUpBound, { passive: true })
+    window.addEventListener('pointercancel', this.onPointerCancelBound, { passive: true })
     this.container.addEventListener('pointerleave', this.onPointerLeaveBound, { passive: true })
+    window.addEventListener('blur', this.onWindowBlurBound)
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound)
     this.container.addEventListener('wheel', this.onWheelBound, { passive: true })
+    this.watchDevicePixelRatio()
 
     this.resizeObserver = new ResizeObserver(() => {
       if (this.destroyed) return
+      this.syncPixelRatio()
       // Resize clears the 2D canvas immediately; redraw synchronously so labels do not flicker blank while resizing.
       if (this.graph && this.ready) {
         this.needsResizeRedraw = false
         this.lastFrameAt = performance.now()
         this.graph.renderOneFrame()
+        if (this.draggedIndex !== undefined) {
+          if (this.subgraph && this.subgraph.nodeCount <= SYNC_POSITION_READ_MAX_NODES) {
+            this.syncPositionsNow()
+          } else {
+            this.applyActiveDragPositionToCache()
+          }
+        }
         this.drawLabels()
         if (this.simActive || this.interacting || this.hoverBlend !== (this.hoveredIndex !== undefined ? 1 : 0)) {
           this.wake(true)
@@ -211,7 +302,7 @@ export class GraphEngine {
       enableRightClickRepulsion: false,
       rescalePositions: false,
       fitViewOnInit: false,
-      pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+      pixelRatio: this.pixelRatio,
       backgroundColor: this.theme.bgPaper,
       pointDefaultColor: this.theme.inkMuted,
       pointDefaultSize: 5,
@@ -802,33 +893,46 @@ export class GraphEngine {
     if (this.graph && this.ready) {
       this.graph.renderOneFrame()
 
-      if (this.simActive) {
-        if (this.subgraph && this.subgraph.nodeCount <= SYNC_POSITION_READ_MAX_NODES) {
+      const dragMoved = this.draggedIndex !== undefined
+        && this.pendingDragSpacePos !== null
+        && (
+          !this.appliedDragSpacePos
+          || this.appliedDragSpacePos[0] !== this.pendingDragSpacePos[0]
+          || this.appliedDragSpacePos[1] !== this.pendingDragSpacePos[1]
+        )
+      const isSyncGraph = Boolean(this.subgraph && this.subgraph.nodeCount <= SYNC_POSITION_READ_MAX_NODES)
+
+      // In cosmos.gl, points.drag() writes store.mousePosition to currentPositionFbo AFTER drawToRenderPass().
+      // Re-draw once without advancing physics when dragging moved so WebGL and the 2D overlay share the exact same
+      // post-drag node position and camera transform in this frame.
+      if (dragMoved && isSyncGraph) {
+        const wasSimActive = this.simActive
+        if (wasSimActive) this.graph.pause()
+        this.graph.renderOneFrame()
+        if (wasSimActive) this.graph.unpause()
+      }
+
+      if (this.draggedIndex !== undefined && this.pendingDragSpacePos) {
+        this.appliedDragSpacePos = this.pendingDragSpacePos
+      }
+
+      if (this.simActive || (this.draggedIndex !== undefined && isSyncGraph)) {
+        if (isSyncGraph) {
           this.syncPositionsNow()
         } else {
           this.refreshPositionsAsync(false)
         }
-        if (!this.graph.isSimulationRunning || this.graph.progress >= 0.99) {
+        if (this.simActive && (!this.graph.isSimulationRunning || this.graph.progress >= 0.99)) {
           this.finishSimulation()
         }
       }
 
-      if (this.draggedIndex !== undefined) {
+      if (this.draggedIndex !== undefined && !isSyncGraph) {
         this.applyActiveDragPositionToCache()
       }
 
       if (needsLabelDraw || this.dirty || this.graceFrames > 0) {
         this.drawLabels()
-      }
-
-      if (this.draggedIndex !== undefined && this.pendingDragSpacePos) {
-        const changed = !this.appliedDragSpacePos
-          || this.appliedDragSpacePos[0] !== this.pendingDragSpacePos[0]
-          || this.appliedDragSpacePos[1] !== this.pendingDragSpacePos[1]
-        this.appliedDragSpacePos = this.pendingDragSpacePos
-        if (changed) {
-          this.graceFrames = Math.max(this.graceFrames, 2)
-        }
       }
     }
 
@@ -847,10 +951,17 @@ export class GraphEngine {
     }
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
+    if (this.dprMediaQuery) {
+      this.dprMediaQuery.removeEventListener('change', this.onDprChangeBound)
+      this.dprMediaQuery = null
+    }
     this.container.removeEventListener('pointerdown', this.onPointerDownBound)
     this.container.removeEventListener('pointermove', this.onPointerMoveBound)
     window.removeEventListener('pointerup', this.onPointerUpBound)
+    window.removeEventListener('pointercancel', this.onPointerCancelBound)
     this.container.removeEventListener('pointerleave', this.onPointerLeaveBound)
+    window.removeEventListener('blur', this.onWindowBlurBound)
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound)
     this.container.removeEventListener('wheel', this.onWheelBound)
     this.labels.clear()
     try {

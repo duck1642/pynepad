@@ -80,6 +80,7 @@ export function writeDragPositionToCache(
 export function extractDragScreenCoords(
   event: unknown,
 ): [number, number] | null {
+  if (!event || typeof event !== 'object') return null
   const rawEvent = event as { offsetX?: number; offsetY?: number; x?: number; y?: number }
   const sx = rawEvent.offsetX ?? rawEvent.x
   const sy = rawEvent.offsetY ?? rawEvent.y

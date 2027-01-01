@@ -96,7 +96,7 @@ export class GraphLabelOverlay {
   }
 
   resize(width: number, height: number) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const dpr = Math.max(1, window.devicePixelRatio || 1)
     const pixelW = Math.max(1, Math.round(width * dpr))
     const pixelH = Math.max(1, Math.round(height * dpr))
     if (pixelW === this.lastWidth && pixelH === this.lastHeight && dpr === this.lastDpr) return

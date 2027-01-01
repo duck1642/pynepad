@@ -717,3 +717,12 @@
     </div>
   </div>
 </section>
+
+<style>
+  @container (min-width: 660px) {
+    .graph-stage:has(:global(.graph-popover)) > .graph-label-layer {
+      right: calc(var(--graph-panel-width) + 16px);
+      width: auto;
+    }
+  }
+</style>

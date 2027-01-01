@@ -63,16 +63,22 @@
     keyboardContextCoords,
     type AppShortcutDeps,
   } from './app/appShortcuts'
+  import { removeUnavailableHistoryEntry, workspaceLabel } from './app/appTreeActions'
   import {
-    computeNextExpandedFolders,
-    formatDeleteOutcome,
-    formatMoveOutcome,
-    normalizeRelativePath,
-    removeUnavailableHistoryEntry,
-    resolveDropDestination,
-    resolveRenameDestination,
-    workspaceLabel,
-  } from './app/appTreeActions'
+    treeChangeSortMode,
+    treeCreateEntry,
+    treeDeleteEntry,
+    treeDropMoveEntry,
+    treeEnsureFolderExpanded,
+    treeMoveEntry,
+    treePerformMove,
+    treeRefresh,
+    treeRenameEntry,
+    treeRevealFolder,
+    treeSubmitInlineCreate,
+    treeToggleFolder,
+    type AppTreeOpsDeps,
+  } from './app/appTreeOps'
   import {
     activateTab,
     activeKeyOfFocusedPane,
@@ -1879,17 +1885,67 @@
   function fileIconFor(name: string) {
     return classifyFileIcon(name, wsSettings.appearance.file_icons.extensions)
   }
-  async function toggleFolder(path: string) {
-    const api = window.pywebview?.api
-    const id = workspaceId
-    if (!api || !id) return
-    const closing = expandedFolders.includes(path)
-    const affected = closing ? expandedFolders.filter((p) => p === path || p.startsWith(`${path}/`)) : [path]
-    expandedFolders = closing ? expandedFolders.filter((p) => !affected.includes(p)) : [...expandedFolders, path]
-    try {
-      for (const folder of affected) applySnapshot(await api.set_directory_visible(id, folder, !closing))
-    } catch (error) { if (id === workspaceId) { setWorkspaceMessage('Could not update the folder.'); console.error(error) } }
+  function getTreeOpsDeps(): AppTreeOpsDeps {
+    return {
+      getWorkspaceId: () => workspaceId,
+      getCreating: () => creating,
+      setCreating: (v) => { creating = v },
+      getMoving: () => moving,
+      setMoving: (v) => { moving = v },
+      getTabsLocked: () => tabsLocked,
+      setTabsLocked: (v) => { tabsLocked = v },
+      getDeferredExternalCheck: () => deferredExternalCheck,
+      setDeferredExternalCheck: (v) => { deferredExternalCheck = v },
+      getExpandedFolders: () => expandedFolders,
+      setExpandedFolders: (v) => { expandedFolders = v },
+      getInlineCreate: () => inlineCreate,
+      setInlineCreate: (v) => { inlineCreate = v },
+      getNoteTabs: () => noteTabs,
+      setNoteTabs: (v) => { noteTabs = v },
+      getSplitLayout: () => splitLayout,
+      setSplitLayout: (v) => { splitLayout = v },
+      getNavHistory: () => navHistory,
+      setNavHistory: (v) => { navHistory = v },
+      getSortMode: () => sortMode,
+      setSortMode: (v) => { sortMode = v },
+      getMovePrompt: () => movePrompt,
+      setMovePrompt: (v) => { movePrompt = v },
+      getDeletePrompt: () => deletePrompt,
+      setDeletePrompt: (v) => { deletePrompt = v },
+      getBulkClose: () => bulkClose,
+      getCreationFolder: () => wsSettings.creationFolder,
+      setCreationFolder: (folder, input) => {
+        wsSettings.creationFolder = folder
+        wsSettings.creationFolderInput = input
+      },
+      getAutomaticLinkUpdate: () => wsSettings.automaticLinkUpdate,
+      getDeletionMode: () => wsSettings.deletionMode,
+      getDeletionModeSaving: () => wsSettings.deletionModeSaving,
+      getEditors: () => editors,
+      getTabStatuses: () => tabStatuses,
+      getTabOutlines: () => tabOutlines,
+      getDocumentInfo: () => documentInfo,
+      pendingInitialSnapshots,
+      pendingInitialTransfers,
+      mountedTabKeys,
+      isTabVisible,
+      setFilePanelOpen: (open) => { filePanelOpen = open },
+      applySnapshot,
+      syncTree,
+      updateOpenNotes,
+      checkRegisteredNotes,
+      setWorkspaceMessage,
+      clearWorkspaceMessage,
+      notePathKey,
+      askInputPrompt,
+      serializeTabAction,
+      waitForMoveChoice: () => new Promise<'save' | 'cancel'>((resolve) => { movePromptChoice = resolve }),
+      clearMoveChoice: () => { movePromptChoice = undefined },
+      waitForDeleteChoice: () => new Promise<'confirm' | 'cancel'>((resolve) => { deletePromptChoice = resolve }),
+      clearDeleteChoice: () => { deletePromptChoice = undefined },
+    }
   }
+  const toggleFolder = (path: string) => treeToggleFolder(getTreeOpsDeps(), path)
   function askInputPrompt(spec: InputPromptSpec): Promise<string | null> {
     if (inputPrompt) return Promise.resolve(null)
     return new Promise<string | null>((resolve) => {
@@ -1903,461 +1959,31 @@
     inputPrompt = null
     resolve?.(value)
   }
-  async function ensureFolderExpanded(id: string, targetFolder: string) {
-    const api = window.pywebview?.api
-    if (!api || !targetFolder) return
-    const parts = targetFolder.replace(/\\/g, '/').split('/').filter(Boolean)
-    let prefix = ''
-    for (const part of parts) {
-      prefix = prefix ? `${prefix}/${part}` : part
-      if (!expandedFolders.includes(prefix)) {
-        expandedFolders = [...expandedFolders, prefix]
-        try {
-          applySnapshot(await api.set_directory_visible(id, prefix, true))
-        } catch (error) {
-          console.error(error)
-        }
-      }
-    }
-  }
-  async function createEntry(kind: 'note' | 'folder', targetFolder = wsSettings.creationFolder) {
-    const api = window.pywebview?.api
-    const id = workspaceId
-    if (!api || !id || creating) return
-    const normalized = normalizeRelativePath(targetFolder)
-    filePanelOpen = true
-    clearWorkspaceMessage()
-    if (normalized) {
-      await ensureFolderExpanded(id, normalized)
-    }
-    if (id !== workspaceId) return
-    inlineCreate = { kind, parent: normalized }
-  }
+  const ensureFolderExpanded = (id: string, targetFolder: string) => treeEnsureFolderExpanded(getTreeOpsDeps(), id, targetFolder)
+  const createEntry = (kind: 'note' | 'folder', targetFolder = wsSettings.creationFolder) => treeCreateEntry(getTreeOpsDeps(), kind, targetFolder)
   function cancelInlineCreate() {
     inlineCreate = null
   }
-  async function submitInlineCreate(kind: 'note' | 'folder', targetFolder: string, name: string) {
-    const api = window.pywebview?.api
-    const id = workspaceId
-    if (!api || !id || creating) return
-    creating = true
-    clearWorkspaceMessage()
-    try {
-      if (kind === 'note') await api.create_note(id, targetFolder, name)
-      else await api.create_directory(id, targetFolder, name)
-      if (id === workspaceId) {
-        inlineCreate = null
-        if (targetFolder) await ensureFolderExpanded(id, targetFolder)
-        await syncTree()
-      }
-    } catch (error) {
-      if (id === workspaceId) setWorkspaceMessage('Could not create the item. Check its name, location, and whether it already exists.')
-      console.error(error)
-    } finally { creating = false }
-  }
+  const submitInlineCreate = (kind: 'note' | 'folder', targetFolder: string, name: string) => treeSubmitInlineCreate(getTreeOpsDeps(), kind, targetFolder, name)
   function chooseMovePrompt(choice: 'save' | 'cancel') {
     if (movePrompt?.busy) return
     const resolve = movePromptChoice
     movePromptChoice = undefined
     resolve?.(choice)
   }
-
-  async function renameEntry(source: string, isDirectory: boolean) {
-    if (!workspaceId || moving || tabsLocked) return
-    const normalized = source.replace(/\\/g, '/')
-    const currentName = normalized.split('/').pop() ?? normalized
-    const raw = await askInputPrompt({
-      title: isDirectory ? 'Rename folder' : 'Rename file',
-      initialValue: currentName,
-      confirmLabel: 'Rename',
-      selectMode: isDirectory ? 'all' : 'stem',
-    })
-    if (raw === null) return
-    const resolved = resolveRenameDestination(normalized, raw)
-    if (!resolved.ok) {
-      if (resolved.error) setWorkspaceMessage(resolved.error)
-      return
-    }
-    await performMove(resolved.normalizedSource, resolved.destination, isDirectory)
-  }
-
-  async function moveEntry(source: string, isDirectory = false) {
-    if (!workspaceId || moving || tabsLocked) return
-    const normalized = source.replace(/\\/g, '/')
-    const raw = await askInputPrompt({
-      title: isDirectory ? 'Move folder' : 'Move file',
-      initialValue: normalized,
-      hint: 'Workspace-relative path (e.g. folder/note.md)',
-      confirmLabel: 'Move',
-      selectMode: 'all',
-    })
-    if (raw === null) return
-    const destination = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    if (!destination) {
-      setWorkspaceMessage('Destination path cannot be empty.')
-      return
-    }
-    if (destination === normalized) return
-    await performMove(normalized, destination, isDirectory)
-  }
-
-  async function dropMoveEntry(source: string, targetDir: string, isDirectory: boolean) {
-    if (!workspaceId || moving || tabsLocked) return
-    const resolved = resolveDropDestination(source, targetDir, isDirectory, notePathKey)
-    if (!resolved) return
-    await performMove(resolved.normalizedSource, resolved.destination, isDirectory)
-  }
-
-  async function performMove(source: string, destination: string, isDirectory: boolean) {
-    const requestedWorkspaceId = workspaceId
-    return serializeTabAction(async () => {
-      const api = window.pywebview?.api
-      const id = requestedWorkspaceId
-      if (!api || !id || id !== workspaceId || moving || tabsLocked) return
-      if (!isDirectory) {
-        const sourceKind = fileOpenKind(source)
-        const destKind = fileOpenKind(destination)
-        const editable = (kind: string) => kind === 'markdown' || kind === 'text'
-        if (editable(sourceKind) !== editable(destKind)) {
-          setWorkspaceMessage('Cannot change between text and external file types.')
-          return
-        }
-      }
-      moving = true
-      tabsLocked = true
-      deferredExternalCheck = false
-      clearWorkspaceMessage()
-      let moved = false
-      let movedDestination = destination
-      try {
-        await tick()
-        const affectedTabs = noteTabs.filter((tab) =>
-          (wsSettings.automaticLinkUpdate && tab.kind === 'markdown') || isPathUnderMove(tab.path, source),
-        )
-        const inFlight = affectedTabs.filter((tab) => editors[tab.key]?.closeStatus().saving)
-        if (inFlight.length) {
-          await Promise.all(inFlight.map((tab) => editors[tab.key]?.waitForSave()))
-          await tick()
-        }
-        const isExtensionSwapMove =
-          !isDirectory
-          && fileOpenKind(source) !== fileOpenKind(destination)
-          && fileOpenKind(source) !== 'external'
-          && fileOpenKind(destination) !== 'external'
-        const swapTab = isExtensionSwapMove
-          ? noteTabs.find((tab) => notePathKey(tab.path) === notePathKey(source))
-          : undefined
-        const dirtyTabs = affectedTabs.filter((tab) => {
-          if (swapTab && tab.key === swapTab.key) return false
-          const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
-          return status?.dirty || status?.saving || status?.conflict
-        })
-        if (dirtyTabs.length) {
-          movePrompt = { paths: dirtyTabs.map((tab) => tab.path), error: '', busy: false }
-          const choice = await new Promise<'save' | 'cancel'>((resolve) => { movePromptChoice = resolve })
-          if (choice === 'cancel') return
-          movePrompt = { paths: dirtyTabs.map((tab) => tab.path), error: '', busy: true }
-          const results = await Promise.all(dirtyTabs.map(async (tab) => {
-            const instance = editors[tab.key]
-            if (!instance) return false
-            const status = instance.closeStatus()
-            if (status.conflict) return false
-            if (!status.dirty && !status.saving) return true
-            return instance.save()
-          }))
-          await tick()
-          const stillUnsaved = affectedTabs.filter((tab) => {
-            const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
-            return status?.dirty || status?.saving || status?.conflict
-          })
-          if (!results.every(Boolean) || stillUnsaved.length > 0) {
-            setWorkspaceMessage(`Could not save before moving: ${stillUnsaved.map((tab) => tab.path).join(', ')}. Resolve any errors or conflicts first.`)
-            return
-          }
-          movePrompt = null
-        }
-
-        const capturedTransfer = swapTab
-          ? (editors[swapTab.key]?.captureTransferState?.() ?? null)
-          : null
-
-        const moveResult = await executeWorkspaceMove(
-          api,
-          id,
-          source,
-          destination,
-          wsSettings.automaticLinkUpdate,
-          (progressText) => setWorkspaceMessage(progressText, 'progress'),
-        )
-        moved = true
-        movedDestination = moveResult.destination
-        const result = {
-          destination: moveResult.destination,
-          updated: moveResult.updated,
-          failures: moveResult.failures,
-          historyFailures: moveResult.historyFailures,
-        }
-        const rewrittenByKey = moveResult.rewrittenByKey
-        const updatedKeys = moveResult.updatedKeys
-
-        const closedMovedKeys = new Set<string>()
-        const kindChangedKeys = new Set<string>()
-        noteTabs = noteTabs.flatMap((tab) => {
-          if (!isPathUnderMove(tab.path, source)) return [tab]
-          const nextPath = rebaseMovedPath(tab.path, source, result.destination)
-          const nextKind = fileOpenKind(nextPath)
-          if (nextKind === 'external') {
-            closedMovedKeys.add(tab.key)
-            pendingInitialSnapshots.delete(tab.key)
-            mountedTabKeys.delete(tab.key)
-            delete documentInfo[tab.key]
-            delete tabStatuses[tab.key]
-            delete tabOutlines[tab.key]
-            return []
-          }
-          if (nextKind !== tab.kind) {
-            kindChangedKeys.add(tab.key)
-            pendingInitialSnapshots.delete(tab.key)
-            if (capturedTransfer && swapTab && tab.key === swapTab.key) {
-              editors[tab.key]?.markTransferredOut?.()
-              pendingInitialTransfers.set(tab.key, { ...capturedTransfer, path: nextPath })
-            }
-            if (!isTabVisible(tab.key)) mountedTabKeys.delete(tab.key)
-            if (tab.kind === 'markdown') delete tabOutlines[tab.key]
-            return [{ ...tab, path: nextPath, kind: nextKind }]
-          }
-          const editor = editors[tab.key]
-          if (editor) editor.relocatePath(nextPath)
-          else pendingInitialSnapshots.delete(tab.key)
-          return [{ ...tab, path: nextPath }]
-        })
-        if (closedMovedKeys.size > 0) {
-          splitLayout = removeTabs(splitLayout, closedMovedKeys)
-        }
-        navHistory = navHistory.map((path) => rebaseMovedPath(path, source, result.destination))
-
-        const prevExpanded = new Set(expandedFolders)
-        const nextExpanded = computeNextExpandedFolders(expandedFolders, source, result.destination, isDirectory)
-        expandedFolders = nextExpanded
-        const syncErrors: string[] = []
-        let folderSyncFailed = false
-        for (const folder of nextExpanded) {
-          if (!prevExpanded.has(folder)) {
-            try { applySnapshot(await api.set_directory_visible(id, folder, true)) } catch (error) {
-              folderSyncFailed = true
-              console.error(error)
-            }
-          }
-        }
-        if (folderSyncFailed) syncErrors.push('Could not expand moved folders.')
-
-        if (!(await updateOpenNotes(noteTabs, id))) {
-          syncErrors.push('Could not update the open file list.')
-        }
-        await tick()
-        for (const tab of noteTabs) {
-          const key = notePathKey(tab.path)
-          if (updatedKeys.has(key) && !kindChangedKeys.has(tab.key)) {
-            const editor = editors[tab.key]
-            if (editor) await editor.reloadAfterMove(rewrittenByKey.get(key))
-            else pendingInitialSnapshots.delete(tab.key)
-          }
-        }
-        if (!(await syncTree())) {
-          syncErrors.push('Could not refresh the file tree.')
-        }
-        const moveOutcome = formatMoveOutcome(moveResult, wsSettings.automaticLinkUpdate, syncErrors)
-        setWorkspaceMessage(moveOutcome.text, moveOutcome.kind)
-      } catch (error) {
-        if (moved) {
-          setWorkspaceMessage(
-            `Moved to ${movedDestination}, but the interface could not finish syncing: ${String(error)}`,
-            'warning',
-          )
-        } else {
-          setWorkspaceMessage(`Could not complete the move: ${String(error)}`, 'error')
-        }
-        console.error(error)
-      } finally {
-        movePromptChoice = undefined
-        movePrompt = null
-        moving = false
-        tabsLocked = false
-        if (moved || deferredExternalCheck) {
-          deferredExternalCheck = false
-          await checkRegisteredNotes()
-        }
-      }
-    })
-  }
+  const renameEntry = (source: string, isDirectory: boolean) => treeRenameEntry(getTreeOpsDeps(), source, isDirectory)
+  const moveEntry = (source: string, isDirectory = false) => treeMoveEntry(getTreeOpsDeps(), source, isDirectory)
+  const dropMoveEntry = (source: string, targetDir: string, isDirectory: boolean) => treeDropMoveEntry(getTreeOpsDeps(), source, targetDir, isDirectory)
+  const performMove = (source: string, destination: string, isDirectory: boolean) => treePerformMove(getTreeOpsDeps(), source, destination, isDirectory)
   function chooseDeletePrompt(choice: 'confirm' | 'cancel') {
     const resolve = deletePromptChoice
     deletePromptChoice = undefined
     resolve?.(choice)
   }
-
-  async function deleteEntry(targetPath: string, isDirectory: boolean) {
-    const requestedWorkspaceId = workspaceId
-    const normalized = targetPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    if (!requestedWorkspaceId || moving || tabsLocked || wsSettings.deletionModeSaving || deletePrompt || bulkClose || movePrompt) return
-    if (isProtectedPath(normalized)) {
-      setWorkspaceMessage('Workspace settings folder cannot be deleted.')
-      return
-    }
-    if (wsSettings.deletionMode !== 'recycle_bin' && wsSettings.deletionMode !== 'permanent') {
-      setWorkspaceMessage('Custom trash folder deletion is not supported yet. Choose System recycle bin or Permanently delete in Settings.')
-      return
-    }
-    const activeMode: SupportedDeletionMode = wsSettings.deletionMode
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    return serializeTabAction(async () => {
-      const api = window.pywebview?.api
-      const id = requestedWorkspaceId
-      if (!api?.delete_entry || !id || id !== workspaceId || moving || tabsLocked || wsSettings.deletionModeSaving) return
-      moving = true
-      tabsLocked = true
-      deferredExternalCheck = false
-      clearWorkspaceMessage()
-      let deleted = false
-      const displayName = normalized.split('/').pop() ?? normalized
-      try {
-        await tick()
-        const matchesDeleted = (candidate: string) => (
-          isDirectory
-            ? isPathUnderMove(candidate, normalized)
-            : notePathKey(candidate) === notePathKey(normalized)
-        )
-        const affectedTabs = noteTabs.filter((tab) => matchesDeleted(tab.path))
-        if (affectedTabs.length) {
-          await Promise.all(affectedTabs.map((tab) => editors[tab.key]?.waitForLoad()))
-          const inFlight = affectedTabs.filter((tab) => editors[tab.key]?.closeStatus().saving)
-          if (inFlight.length) {
-            await Promise.all(inFlight.map((tab) => editors[tab.key]?.waitForSave()))
-          }
-          await tick()
-        }
-        const dirtyTabs = affectedTabs.filter((tab) => {
-          const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
-          return status?.dirty || status?.saving || status?.conflict
-        })
-
-        deletePrompt = {
-          path: normalized,
-          isDirectory,
-          mode: activeMode,
-          dirtyPaths: dirtyTabs.map((tab) => tab.path),
-          busy: false,
-        }
-        await tick()
-        const choice = await new Promise<'confirm' | 'cancel'>((resolve) => { deletePromptChoice = resolve })
-        if (choice === 'cancel') return
-
-        deletePrompt = { ...deletePrompt, busy: true }
-        const result = await api.delete_entry(id, normalized, activeMode)
-        deleted = true
-        deletePrompt = null
-
-        const removedKeys = new Set(affectedTabs.map((tab) => tab.key))
-        const syncErrors: string[] = []
-        if (removedKeys.size > 0) {
-          const results = await Promise.all(affectedTabs.map((tab) => editors[tab.key]?.discardForClose() ?? true))
-          if (!results.every(Boolean)) syncErrors.push('Some recovery drafts could not be discarded.')
-          const remainingTabs = noteTabs.filter((tab) => !removedKeys.has(tab.key))
-          noteTabs = remainingTabs
-          for (const key of removedKeys) {
-            delete documentInfo[key]
-            delete tabStatuses[key]
-            delete tabOutlines[key]
-          }
-          splitLayout = removeTabs(splitLayout, removedKeys)
-        }
-
-        expandedFolders = expandedFolders.filter((folder) => !matchesDeleted(folder))
-        if (wsSettings.creationFolder && matchesDeleted(wsSettings.creationFolder) && !result.warning) {
-          wsSettings.creationFolder = ''
-          wsSettings.creationFolderInput = '.'
-        }
-
-        if (!(await updateOpenNotes(noteTabs, id))) {
-          syncErrors.push('Could not update the open file list.')
-        }
-        await tick()
-        if (!(await syncTree())) {
-          syncErrors.push('Could not refresh the file tree.')
-        }
-
-        const deleteOutcome = formatDeleteOutcome(result, displayName, syncErrors)
-        setWorkspaceMessage(deleteOutcome.text, deleteOutcome.kind)
-      } catch (error) {
-        if (!deleted) {
-          await syncTree()
-          setWorkspaceMessage(`Could not delete "${displayName}": ${String(error)}`, 'error')
-        } else {
-          setWorkspaceMessage(
-            `Deleted "${displayName}", but the interface could not finish syncing: ${String(error)}`,
-            'warning',
-          )
-        }
-        console.error(error)
-      } finally {
-        deletePromptChoice = undefined
-        deletePrompt = null
-        moving = false
-        tabsLocked = false
-        if (deleted || deferredExternalCheck) {
-          deferredExternalCheck = false
-          await checkRegisteredNotes()
-        }
-        if (previousFocus?.isConnected) {
-          await tick()
-          previousFocus.focus()
-        }
-      }
-    })
-  }
-
-  async function changeSortMode(mode: SortMode) {
-    const api = window.pywebview?.api
-    const id = workspaceId
-    if (!api || !id) return
-    try {
-      const snapshot = await api.set_tree_sort(id, mode)
-      if (id !== workspaceId) return
-      sortMode = mode
-      clearWorkspaceMessage()
-      applySnapshot(snapshot)
-    } catch (error) {
-      if (id === workspaceId) setWorkspaceMessage('Could not change sorting.')
-      console.error(error)
-    }
-  }
-  async function revealFolder(path: string): Promise<boolean> {
-    const id = workspaceId
-    const api = window.pywebview?.api
-    if (!id || !api) return false
-    try {
-      const parts = path.split('/').filter(Boolean)
-      for (let i = 1; i <= parts.length; i++) {
-        const folder = parts.slice(0, i).join('/')
-        if (!expandedFolders.includes(folder)) {
-          applySnapshot(await api.set_directory_visible(id, folder, true))
-          if (id !== workspaceId) return false
-          expandedFolders = [...expandedFolders, folder]
-        }
-      }
-      return true
-    } catch (error) {
-      console.error(error)
-      return false
-    }
-  }
-  async function refreshTree(path: string | null) {
-    const api = window.pywebview?.api
-    const id = workspaceId
-    if (!api || !id) return
-    try { applySnapshot(await api.refresh_tree(id, path)) }
-    catch (error) { if (id === workspaceId) { setWorkspaceMessage('Could not refresh the file tree.'); console.error(error) } }
-  }
+  const deleteEntry = (targetPath: string, isDirectory: boolean) => treeDeleteEntry(getTreeOpsDeps(), targetPath, isDirectory)
+  const changeSortMode = (mode: SortMode) => treeChangeSortMode(getTreeOpsDeps(), mode)
+  const revealFolder = (path: string) => treeRevealFolder(getTreeOpsDeps(), path)
+  const refreshTree = (path: string | null) => treeRefresh(getTreeOpsDeps(), path)
 </script>
 
 <main class="app-shell">

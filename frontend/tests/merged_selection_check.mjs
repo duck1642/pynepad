@@ -142,7 +142,7 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
   assert.ok(inlineProbe.highlightCount > 0, 'selection does not remove Live Preview highlight decoration')
   assert.ok(inlineProbe.inlineCodeCount > 0, 'selection does not remove inline code decoration')
   assert.ok(!/transparent|rgba\(0, 0, 0, 0\)/.test(inlineProbe.highlightBackground), 'highlight background remains painted above the selection layer')
-  assert.ok(!/transparent|rgba\(0, 0, 0, 0\)/.test(inlineProbe.inlineCodeBackground), 'inline code background remains painted above the selection layer')
+  assert.match(inlineProbe.inlineCodeBackground, /transparent|rgba\(0, 0, 0, 0\)/, 'selected inline code uses flat selection fill')
   if (screenshotDir) {
     await page.screenshot({ path: path.join(screenshotDir, 'merged-selection-inline-full.png'), fullPage: true })
     await panel.locator('.cm-scroller').screenshot({ path: path.join(screenshotDir, 'merged-selection-inline-editor.png') })

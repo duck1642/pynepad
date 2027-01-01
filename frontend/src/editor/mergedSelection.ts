@@ -1,4 +1,5 @@
-import { layer, RectangleMarker, type EditorView, type LayerMarker, type ViewUpdate } from '@codemirror/view'
+import { EditorSelection } from '@codemirror/state'
+import { BlockType, layer, RectangleMarker, type EditorView, type LayerMarker, type ViewUpdate } from '@codemirror/view'
 
 export interface SelectionRect {
   left: number
@@ -17,9 +18,10 @@ export interface StyledSelectionRect extends SelectionRect {
 }
 
 const CORNER_RADIUS = 3
-const X_SNAP_TOLERANCE = 0.75
-const Y_SNAP_TOLERANCE = 1.25
-const ROW_ADJACENCY_TOLERANCE = 2
+const X_SNAP_TOLERANCE = 1.0
+const Y_SNAP_TOLERANCE = 1.5
+const ROW_ADJACENCY_TOLERANCE = 2.5
+const EDGE_SNAP_TOLERANCE = 1.5
 const EPS = 0.01
 
 interface Point {
@@ -256,6 +258,19 @@ export function styleSelectionRects(rects: readonly SelectionRect[]): StyledSele
   // gaps whose filled/unfilled relationship is ambiguous.
   if (rows.some(row => row.length > 1)) return valid.map(square)
 
+  // Normalize tiny subpixel gaps/overlaps between adjacent rows so the merged
+  // clip path never leaves a 1px seam or downward tail artifact.
+  for (let index = 0; index + 1 < rows.length; index++) {
+    const upper = rows[index][0]
+    const lower = rows[index + 1][0]
+    const gap = lower.top - upper.bottom
+    if (gap !== 0 && Math.abs(gap) <= ROW_ADJACENCY_TOLERANCE) {
+      const seam = (upper.bottom + lower.top) / 2
+      upper.bottom = seam
+      lower.top = seam
+    }
+  }
+
   const styled: StyledSelectionRect[] = []
   for (let index = 0; index < rows.length; index++) {
     const rect = rows[index][0]
@@ -319,25 +334,141 @@ class MergedSelectionMarker implements LayerMarker {
   }
 }
 
+function getTextLineSides(view: EditorView): { leftSide: number; rightSide: number } | null {
+  const scrollRect = view.scrollDOM.getBoundingClientRect()
+  const baseLeft = (view.textDirection === 0
+    ? scrollRect.left
+    : scrollRect.right - view.scrollDOM.clientWidth * view.scaleX) - view.scrollDOM.scrollLeft * view.scaleX
+  const contentRect = view.contentDOM.getBoundingClientRect()
+  const lineEl = view.contentDOM.querySelector('.cm-line')
+  const lineStyle = lineEl ? window.getComputedStyle(lineEl) : null
+  const paddingLeft = lineStyle ? Number.parseFloat(lineStyle.paddingLeft) || 0 : 0
+  const paddingRight = lineStyle ? Number.parseFloat(lineStyle.paddingRight) || 0 : 0
+  const textIndent = lineStyle ? Math.min(0, Number.parseFloat(lineStyle.textIndent) || 0) : 0
+  return {
+    leftSide: contentRect.left + paddingLeft + textIndent - baseLeft,
+    rightSide: contentRect.right - paddingRight - baseLeft,
+  }
+}
+
+interface TextChunk {
+  from: number
+  to: number
+}
+
+/**
+ * Split a selection range into contiguous runs of text blocks so replaced
+ * block widgets (such as `.cm-lp-table-block`) are excluded from the painted
+ * selection fill instead of receiving CM6's full-height `between` slab.
+ */
+function textChunksForRange(view: EditorView, range: EditorView['state']['selection']['main']): TextChunk[] {
+  const clampedFrom = Math.max(range.from, view.viewport.from)
+  const clampedTo = Math.min(range.to, view.viewport.to)
+  if (clampedTo <= clampedFrom) return []
+
+  const blocks = view.viewportLineBlocks
+  let hasWidgetBreak = false
+  for (const block of blocks) {
+    if (block.to < clampedFrom) continue
+    if (block.from > clampedTo) break
+    if (block.type !== BlockType.Text && block.to > clampedFrom && block.from < clampedTo) {
+      hasWidgetBreak = true
+      break
+    }
+  }
+  if (!hasWidgetBreak) return [{ from: clampedFrom, to: clampedTo }]
+
+  const chunks: TextChunk[] = []
+  let current: { from: number; to: number; blocks: typeof blocks } | null = null
+  const flush = (trimTrailingEmpty: boolean) => {
+    if (!current || current.blocks.length === 0) {
+      current = null
+      return
+    }
+    let startIdx = 0
+    let endIdx = current.blocks.length - 1
+    // Skip empty spacer lines immediately adjacent to a replaced block widget.
+    if (chunks.length > 0 || current.blocks[0].from > clampedFrom) {
+      while (startIdx <= endIdx && current.blocks[startIdx].from === current.blocks[startIdx].to) {
+        startIdx++
+      }
+    }
+    if (trimTrailingEmpty) {
+      while (endIdx >= startIdx && current.blocks[endIdx].from === current.blocks[endIdx].to) {
+        endIdx--
+      }
+    }
+    if (startIdx <= endIdx) {
+      const firstBlock = current.blocks[startIdx]
+      const lastBlock = current.blocks[endIdx]
+      const from = Math.max(clampedFrom, firstBlock.from)
+      const to = Math.min(clampedTo, lastBlock.to)
+      if (to > from) chunks.push({ from, to })
+    }
+    current = null
+  }
+
+  for (const block of blocks) {
+    if (block.to < clampedFrom) continue
+    if (block.from > clampedTo) break
+    if (block.type !== BlockType.Text) {
+      if (block.to > clampedFrom && block.from < clampedTo) flush(true)
+      continue
+    }
+    const intersects = block.from === block.to
+      ? block.from > clampedFrom && block.from < clampedTo
+      : block.to > clampedFrom && block.from < clampedTo
+    if (!intersects) continue
+    if (!current) current = { from: block.from, to: block.to, blocks: [] }
+    current.blocks.push(block)
+    current.to = block.to
+  }
+  flush(false)
+  return chunks
+}
+
+function measureSelectionRects(view: EditorView, range: EditorView['state']['selection']['main']): SelectionRect[] {
+  const chunks = textChunksForRange(view, range)
+  if (chunks.length === 0) return []
+  const sides = getTextLineSides(view)
+  const rects: SelectionRect[] = []
+  for (const chunk of chunks) {
+    const measured = RectangleMarker.forRange(
+      view,
+      'cm-merged-selection-measure',
+      EditorSelection.range(chunk.from, chunk.to),
+    )
+    for (const marker of measured) {
+      if (marker.width == null) continue
+      let left = marker.left
+      let right = marker.left + marker.width
+      const top = marker.top
+      const bottom = marker.top + marker.height
+      if (right - left <= EPS || bottom - top <= EPS) continue
+      if (sides) {
+        if (Math.abs(left - sides.leftSide) <= EDGE_SNAP_TOLERANCE) left = sides.leftSide
+        if (Math.abs(right - sides.rightSide) <= EDGE_SNAP_TOLERANCE) right = sides.rightSide
+      }
+      rects.push({ left, top, right, bottom })
+    }
+  }
+  return rects
+}
+
 function selectionMarker(view: EditorView, range: EditorView['state']['selection']['main']): LayerMarker | null {
   if (range.empty) return null
-  const measured = RectangleMarker.forRange(view, 'cm-merged-selection-measure', range)
-  const rects: SelectionRect[] = measured.flatMap(marker => {
-    if (marker.width == null) return []
-    const rect = {
-      left: marker.left,
-      top: marker.top,
-      right: marker.left + marker.width,
-      bottom: marker.top + marker.height,
-    }
-    return rect.right - rect.left > EPS && rect.bottom - rect.top > EPS ? [rect] : []
-  })
+  const rects = measureSelectionRects(view, range)
   const styled = styleSelectionRects(rects)
   return styled.length > 0 ? new MergedSelectionMarker(styled) : null
 }
 
 function selectionLayerNeedsUpdate(update: ViewUpdate): boolean {
-  return update.docChanged || update.selectionSet || update.viewportChanged
+  return update.docChanged
+    || update.selectionSet
+    || update.viewportChanged
+    || update.geometryChanged
+    || update.heightChanged
+    || update.focusChanged
 }
 
 export function mergedSelection() {

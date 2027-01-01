@@ -43,7 +43,10 @@ export function selectionToolbarExtension(
     private releaseSelection = () => {
       if (!this.selecting) return
       this.selecting = false
-      if (options().mode === 'auto' && this.view.hasFocus) this.schedule()
+      if (options().mode === 'auto' && this.editorHasFocus()) this.schedule()
+    }
+    private editorHasFocus(): boolean {
+      return this.view.hasFocus || this.view.contentDOM.contains(document.activeElement)
     }
     private editorKeyDown = (event: KeyboardEvent) => {
       this.mouseSelection = false
@@ -55,6 +58,9 @@ export function selectionToolbarExtension(
     constructor(private view: EditorView) {
       document.addEventListener('pointerdown', this.outside, true)
       document.addEventListener('mouseup', this.releaseSelection)
+      document.addEventListener('pointerup', this.releaseSelection)
+      document.addEventListener('pointercancel', this.releaseSelection)
+      window.addEventListener('blur', this.releaseSelection)
       window.addEventListener('scroll', this.closeOnScroll, true)
       window.addEventListener('resize', this.closeOnScroll)
       this.view.contentDOM.addEventListener('keydown', this.editorKeyDown, true)
@@ -80,12 +86,26 @@ export function selectionToolbarExtension(
       const firstLine = state.doc.line(1).text.replace(/^\uFEFF/, '')
       const fm = /^---[ \t]*$/.test(firstLine) ? findFrontmatterBounds(state.doc.toString()) : null
       if (fm && selection.from < fm.blockTo) return false
-      for (const position of [selection.from, Math.max(selection.from, selection.to - 1)]) {
-        for (let node = syntaxTree(state).resolveInner(position, 1); node; node = node.parent!) {
-          if (['InlineCode', 'FencedCode', 'CodeBlock', 'Link', 'Image'].includes(node.name)) return false
+      const tree = syntaxTree(state)
+      const findAncestor = (pos: number, side: -1 | 1, names: readonly string[]) => {
+        for (let node = tree.resolveInner(pos, side); node; node = node.parent!) {
+          if (names.includes(node.name)) return node
           if (!node.parent) break
         }
+        return null
       }
+      // Block-level code regions are never eligible for inline formatting.
+      if (
+        findAncestor(selection.from, 1, ['FencedCode', 'CodeBlock'])
+        || findAncestor(selection.to, -1, ['FencedCode', 'CodeBlock'])
+      ) return false
+      // Exclude InlineCode/Image only when the entire selection stays inside the same node,
+      // so selections spanning inline code or touching its boundary remain eligible.
+      const containedExcluded = ['InlineCode', 'Image'] as const
+      const startNode = findAncestor(selection.from, 1, containedExcluded)
+      if (startNode && startNode.from <= selection.from && startNode.to >= selection.to) return false
+      const endNode = findAncestor(selection.to, -1, containedExcluded)
+      if (endNode && endNode.from <= selection.from && endNode.to >= selection.to) return false
       return true
     }
     private schedule() {
@@ -94,7 +114,7 @@ export function selectionToolbarExtension(
       if (!this.eligible()) return
       this.timer = setTimeout(() => {
         this.timer = undefined
-        if (!this.dismissed && options().mode === 'auto' && this.view.hasFocus) this.show(false)
+        if (!this.dismissed && options().mode === 'auto' && this.editorHasFocus()) this.show(false)
       }, options().delay)
     }
     private hide() {
@@ -122,11 +142,11 @@ export function selectionToolbarExtension(
       return false
     }
     private show(context: boolean, anchor?: { x: number; y: number }) {
-      if ((!context && options().mode !== 'auto') || !this.eligible() || !this.view.hasFocus) return
+      if ((!context && options().mode !== 'auto') || !this.eligible() || !this.editorHasFocus()) return
       this.hide()
       const selection = this.view.state.selection.main
-      const from = this.view.coordsAtPos(selection.from)
-      const to = this.view.coordsAtPos(selection.to)
+      const from = this.view.coordsAtPos(selection.from, 1)
+      const to = this.view.coordsAtPos(selection.to, -1)
       if (!from || !to) return
 
       const palette = getHighlightColors()
@@ -384,12 +404,15 @@ export function selectionToolbarExtension(
       this.hide()
       document.removeEventListener('pointerdown', this.outside, true)
       document.removeEventListener('mouseup', this.releaseSelection)
+      document.removeEventListener('pointerup', this.releaseSelection)
+      document.removeEventListener('pointercancel', this.releaseSelection)
+      window.removeEventListener('blur', this.releaseSelection)
       window.removeEventListener('scroll', this.closeOnScroll, true)
       window.removeEventListener('resize', this.closeOnScroll)
       this.view.contentDOM.removeEventListener('keydown', this.editorKeyDown, true)
     }
     onContextMenu(event: MouseEvent) {
-      if (options().mode !== 'context' || !this.eligible() || !this.view.hasFocus) return false
+      if (options().mode !== 'context' || !this.eligible() || !this.editorHasFocus()) return false
       if (event.target instanceof Element && event.target.closest('.cm-lp-table-block, .cm-lp-text-embed, .cm-lp-note-embed')) {
         return false
       }

@@ -68,6 +68,8 @@ export function renderInlineFormatting(
 
   if (name === 'InlineCode') {
     const active = isCursorInRange(state, from, to)
+    const isSelected = (rangeFrom: number, rangeTo: number) =>
+      state.selection.ranges.some((r) => !r.empty && r.from < rangeTo && r.to > rangeFrom)
     const marks = node.getChildren('CodeMark')
     if (marks.length >= 2) {
       const openMark = marks[0]
@@ -75,12 +77,18 @@ export function renderInlineFormatting(
       if (openMark.to < closeMark.from) {
         // Keep backticks outside the pill so partial selections never leave a dark trailing cap inside its border.
         addHideOrSyntax(openMark.from, openMark.to, active)
-        ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(openMark.to, closeMark.from))
+        const cls = isSelected(openMark.to, closeMark.from)
+          ? 'cm-lp-inline-code cm-lp-inline-code-selected'
+          : 'cm-lp-inline-code'
+        ranges.push(Decoration.mark({ class: cls }).range(openMark.to, closeMark.from))
         addHideOrSyntax(closeMark.from, closeMark.to, active)
         return true
       }
     }
-    ranges.push(Decoration.mark({ class: 'cm-lp-inline-code' }).range(from, to))
+    const cls = isSelected(from, to)
+      ? 'cm-lp-inline-code cm-lp-inline-code-selected'
+      : 'cm-lp-inline-code'
+    ranges.push(Decoration.mark({ class: cls }).range(from, to))
     for (const mark of marks) {
       addHideOrSyntax(mark.from, mark.to, active)
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { diffLines, type LineChange } from '../app/lineDiff'
 
   let {
@@ -82,8 +83,21 @@
   let changeCount = $derived(new Set(rows.filter((row) => row.changeIndex >= 0).map((row) => row.changeIndex)).size)
   let currentChange = $state(-1)
 
+  function cancelScrollSync() {
+    if (scrollSyncFrame) {
+      cancelAnimationFrame(scrollSyncFrame)
+      scrollSyncFrame = 0
+    }
+    activeScrollSource = null
+  }
+
+  onDestroy(cancelScrollSync)
+
   $effect(() => {
-    if (!open) return
+    if (!open) {
+      cancelScrollSync()
+      return
+    }
     currentChange = -1
     requestAnimationFrame(() => dialogEl?.focus())
   })
@@ -93,7 +107,7 @@
     currentChange = currentChange < 0
       ? (delta > 0 ? 0 : changeCount - 1)
       : (currentChange + delta + changeCount) % changeCount
-    const target = document.querySelector<HTMLElement>(`[data-diff-change="${currentChange}"]`)
+    const target = dialogEl?.querySelector<HTMLElement>(`[data-diff-change="${currentChange}"]`)
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
 
@@ -154,7 +168,7 @@
       if (!focusable.length) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogEl)) {
         event.preventDefault()
         last.focus()
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -170,18 +184,18 @@
   {p.head}{#if p.changed}<mark>{p.changed}</mark>{/if}{p.tail}
 {/snippet}
 
-<div class="diff-backdrop" role="presentation" hidden={!open}>
-    <div class="diff-dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label={title} onkeydown={handleKeys} tabindex="-1">
-      <header class="diff-toolbar">
+<div class="modal-backdrop diff-backdrop" role="presentation" hidden={!open}>
+    <div class="modal-dialog diff-dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label={title} onkeydown={handleKeys} tabindex="-1">
+      <header class="modal-header diff-toolbar">
         <div class="diff-title"><strong>{title}</strong><span>{changeCount} changes</span></div>
         <div class="diff-controls">
-          <div class="diff-mode" role="group" aria-label="Diff layout">
+          <div class="seg-group diff-mode" role="group" aria-label="Diff layout">
             <button aria-pressed={view === 'unified'} onclick={() => view = 'unified'}>Unified</button>
             <button aria-pressed={view === 'side-by-side'} onclick={() => view = 'side-by-side'}>Side by Side</button>
           </div>
-          <button class="diff-nav" disabled={!changeCount} aria-label="Previous change" title="Previous change (Alt+↑)" onclick={() => navigate(-1)}>↑</button>
-          <button class="diff-nav" disabled={!changeCount} aria-label="Next change" title="Next change (Alt+↓)" onclick={() => navigate(1)}>↓</button>
-          <button class="diff-close" aria-label="Close comparison" onclick={onClose}>×</button>
+          <button class="btn-secondary btn-icon diff-nav" disabled={!changeCount} aria-label="Previous change" title="Previous change (Alt+↑)" onclick={() => navigate(-1)}>↑</button>
+          <button class="btn-secondary btn-icon diff-nav" disabled={!changeCount} aria-label="Next change" title="Next change (Alt+↓)" onclick={() => navigate(1)}>↓</button>
+          <button class="btn-ghost btn-icon diff-close" aria-label="Close comparison" onclick={onClose}>×</button>
         </div>
       </header>
       {#if view === 'unified'}
@@ -191,7 +205,7 @@
             {#if row.kind === 'equal'}
               <div class="diff-row diff-equal"><span class="diff-number">{row.oldNumber}</span><span class="diff-number">{row.newNumber}</span><span class="diff-sign"> </span><code>{row.newLine}</code></div>
             {:else if row.kind === 'delete'}
-              <div class="diff-row diff-delete" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code>{#each [parts(row.oldLine, undefined)] as p}<mark>{p.changed}</mark>{/each}</code></div>
+              <div class="diff-row diff-delete" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number">{row.oldNumber}</span><span class="diff-number"></span><span class="diff-sign">−</span><code><mark>{row.oldLine}</mark></code></div>
             {:else if row.kind === 'insert'}
               <div class="diff-row diff-insert" class:diff-active-change={row.changeIndex === currentChange} data-diff-change={row.changeIndex}><span class="diff-number"></span><span class="diff-number">{row.newNumber}</span><span class="diff-sign">+</span><code><mark>{row.newLine}</mark></code></div>
             {:else}
@@ -219,19 +233,13 @@
           </div>
         </div>
       {/if}
-      <footer class="diff-footer">Read only · Esc to close · Alt+↑ / Alt+↓ to navigate changes</footer>
+      <footer class="modal-footer diff-footer">Read only · Esc to close · Alt+↑ / Alt+↓ to navigate changes</footer>
     </div>
 </div>
 
 <style>
   .diff-backdrop {
-    position: fixed;
-    inset: 0;
     z-index: calc(var(--z-modal) + 10);
-    display: grid;
-    place-items: center;
-    padding: 18px;
-    background: var(--backdrop-bg);
   }
 
   .diff-backdrop[hidden] {
@@ -239,23 +247,14 @@
   }
 
   .diff-dialog {
-    display: flex;
-    flex-direction: column;
     width: min(1120px, 96vw);
     height: min(840px, 92vh);
-    overflow: hidden;
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-panel);
-    background: var(--bg-paper);
-    color: var(--ink);
-    box-shadow: var(--shadow-pop);
+    max-height: 92vh;
     outline: none;
   }
 
-  .diff-toolbar,
   .diff-controls,
   .diff-title,
-  .diff-mode,
   .diff-labels,
   .diff-side-labels {
     display: flex;
@@ -263,12 +262,9 @@
   }
 
   .diff-toolbar {
-    justify-content: space-between;
     gap: 16px;
     min-height: 52px;
     padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
   }
 
   .diff-title {
@@ -292,84 +288,8 @@
     gap: 6px;
   }
 
-  .diff-mode {
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--bg-app);
-  }
-
-  .diff-mode button {
-    min-height: calc(var(--control-h) - 5px);
-    padding: 0 9px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-row);
-    background: transparent;
-    color: var(--ink-muted);
-    font: inherit;
-    font-size: var(--text-md);
-    line-height: 1;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      color var(--dur-fast) var(--ease-standard);
-  }
-
-  .diff-mode button:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--ink);
-  }
-
-  .diff-mode button[aria-pressed='true'] {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-
-  .diff-nav,
   .diff-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-h);
-    height: var(--control-h);
-    padding: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
-    font: inherit;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard),
-      color var(--dur-fast) var(--ease-standard);
-  }
-
-  .diff-nav {
-    border: 1px solid var(--border-mid);
-    color: var(--ink);
-  }
-
-  .diff-nav:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-  }
-
-  .diff-close {
-    border: 1px solid transparent;
-    color: var(--ink-muted);
     font-size: 20px;
-    line-height: 1;
-  }
-
-  .diff-close:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--ink);
-  }
-
-  .diff-controls button:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   .diff-labels,
@@ -474,12 +394,9 @@
   }
 
   .diff-footer {
-    display: flex;
-    align-items: center;
+    justify-content: flex-start;
     min-height: 28px;
     padding: 0 12px;
-    border-top: 1px solid var(--border);
-    background: var(--bg-panel);
   }
 
   @media (max-width: 650px) {
@@ -490,6 +407,7 @@
     .diff-dialog {
       width: 100vw;
       height: 100vh;
+      max-height: none;
       border-radius: 0;
     }
 

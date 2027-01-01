@@ -14,7 +14,6 @@
     workspaceId,
     path,
     editorVersion = '',
-    currentText,
     canRestore,
     onCompare,
     onRestored,
@@ -26,7 +25,6 @@
     workspaceId: string
     path: string
     editorVersion?: string
-    currentText: string
     canRestore: () => boolean
     onCompare: (snapshot: LocalHistorySnapshot) => void
     onRestored: (snapshot: LoadedFileSnapshot) => void | Promise<void>
@@ -309,21 +307,21 @@
 </script>
 
 {#if open}
-  <div class="history-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) onClose() }} onkeydown={handleKeys}>
+  <div class="modal-backdrop history-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) onClose() }} onkeydown={handleKeys}>
     <div
-      class="history-dialog"
+      class="modal-dialog history-dialog"
       bind:this={dialogEl}
       role="dialog"
       aria-modal="true"
       aria-label={`Local History for ${path}`}
       tabindex="-1"
     >
-      <header class="history-header">
+      <header class="modal-header history-header">
         <div class="history-heading">
           <span class="history-icon"><Icon name="refresh" size={16} /></span>
           <div><h2>Local History</h2><p title={path}>{path}</p></div>
         </div>
-        <button class="history-close" type="button" aria-label="Close Local History" onclick={onClose}>×</button>
+        <button class="btn-ghost btn-icon history-close" type="button" aria-label="Close Local History" onclick={onClose}>×</button>
       </header>
 
       <div class="history-content">
@@ -388,33 +386,33 @@
             <p class="history-muted">Choose a version to preview it.</p>
           {/if}
           {#if currentVersion && currentVersion !== editorVersion}
-            <p class="history-warning" role="status">The file on disk changed after this editor was loaded. Restore is disabled until the editor is checked again.</p>
+            <p class="notice notice-warn history-warning" role="status">The file on disk changed after this editor was loaded. Restore is disabled until the editor is checked again.</p>
           {:else if !canRestore()}
-            <p class="history-warning" role="status">Restore is disabled while this file has unsaved edits, a disk conflict, or an unresolved recovery draft. Compare remains available.</p>
+            <p class="notice notice-warn history-warning" role="status">Restore is disabled while this file has unsaved edits, a disk conflict, or an unresolved recovery draft. Compare remains available.</p>
           {/if}
         </div>
       </div>
 
-      {#if message}<p class="history-message" class:info={messageKind === 'info'} role={messageKind === 'info' ? 'status' : 'alert'}>{message}</p>{/if}
+      {#if message}<p class="notice history-message" class:notice-error={messageKind === 'error'} class:notice-info={messageKind === 'info'} class:info={messageKind === 'info'} role={messageKind === 'info' ? 'status' : 'alert'}>{message}</p>{/if}
       {#if copyOpen}
         <form class="history-copy-form" onsubmit={(event) => { event.preventDefault(); void copySelected() }}>
           <label for="history-copy-target">Copy target path inside this workspace</label>
-          <input id="history-copy-target" bind:value={copyTargetPath} spellcheck="false" autocomplete="off" />
+          <input id="history-copy-target" class="field" bind:value={copyTargetPath} spellcheck="false" autocomplete="off" />
           <p>Creates the exact saved bytes. Existing files are never replaced, and your current edits stay open.</p>
           <div>
-            <button type="button" class="history-secondary" disabled={copying} onclick={() => { copyOpen = false }}>Cancel</button>
-            <button type="submit" class="history-primary" disabled={!copyTargetPath.trim() || copying}>{copying ? 'Creating copy…' : 'Create copy'}</button>
+            <button type="button" class="btn-secondary history-secondary" disabled={copying} onclick={() => { copyOpen = false }}>Cancel</button>
+            <button type="submit" class="btn-primary history-primary" disabled={!copyTargetPath.trim() || copying}>{copying ? 'Creating copy…' : 'Create copy'}</button>
           </div>
         </form>
       {/if}
-      <footer class="history-actions">
+      <footer class="modal-footer history-actions">
         <span>Restore replaces the open file. Restore as copy leaves it unchanged.</span>
         <div>
-          <button type="button" class="history-secondary" disabled={!selected || busy || copying} onclick={openCopyForm}>Restore as copy</button>
-          <button type="button" class="history-secondary" disabled={!selected || busy || copying} onclick={compareSelected}>Compare with current edits</button>
+          <button type="button" class="btn-secondary history-secondary" disabled={!selected || busy || copying} onclick={openCopyForm}>Restore as copy</button>
+          <button type="button" class="btn-secondary history-secondary" disabled={!selected || busy || copying} onclick={compareSelected}>Compare with current edits</button>
           <button
             type="button"
-            class="history-primary"
+            class="btn-primary history-primary"
             disabled={!selected || !restoreAllowed || busy}
             onclick={() => void restoreSelected()}
           >
@@ -427,38 +425,16 @@
 {/if}
 
 <style>
-  .history-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal);
-    display: grid;
-    place-items: center;
-    padding: 18px;
-    background: var(--backdrop-bg);
-  }
-
   .history-dialog {
-    display: flex;
-    flex-direction: column;
     width: min(980px, 96vw);
     height: min(700px, 88vh);
-    overflow: hidden;
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-panel);
-    background: var(--bg-paper);
-    color: var(--ink);
-    box-shadow: var(--shadow-pop);
+    max-height: 88vh;
     outline: none;
   }
 
   .history-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 16px;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
   }
 
   .history-heading {
@@ -491,27 +467,7 @@
   }
 
   .history-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-h);
-    height: var(--control-h);
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink-muted);
-    font: inherit;
     font-size: 20px;
-    line-height: 1;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      color var(--dur-fast) var(--ease-standard);
-  }
-
-  .history-close:hover {
-    background: var(--bg-hover);
-    color: var(--ink);
   }
 
   .history-content {
@@ -681,23 +637,7 @@
 
   .history-copy-form input {
     min-width: 0;
-    min-height: var(--control-h);
-    padding: 0 var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: var(--bg-input);
-    color: var(--ink);
-    font: inherit;
     font-size: var(--text-md);
-    transition:
-      border-color var(--dur-fast) var(--ease-standard),
-      box-shadow var(--dur-fast) var(--ease-standard);
-  }
-
-  .history-copy-form input:focus,
-  .history-copy-form input:focus-visible {
-    border-color: var(--border-focus);
-    outline: none;
   }
 
   .history-copy-form p {
@@ -716,21 +656,16 @@
 
   .history-warning {
     margin: 10px 0 0;
-    padding: 8px 10px;
-    border: 1px solid var(--warn-border);
-    border-radius: var(--radius-control);
-    background: var(--warn-bg);
-    color: var(--ink);
     font-size: var(--text-sm);
-    line-height: 1.4;
   }
 
   .history-message {
+    flex: 0 0 auto;
     margin: 0;
     padding: 8px 16px;
-    border-top: 1px solid var(--border);
+    border-width: 1px 0 0;
+    border-radius: 0;
     color: var(--error);
-    font-size: var(--text-md);
   }
 
   .history-message.info {
@@ -738,13 +673,7 @@
   }
 
   .history-actions {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
-    border-top: 1px solid var(--border);
-    background: var(--bg-panel);
   }
 
   .history-actions > span {
@@ -757,53 +686,6 @@
     gap: 8px;
   }
 
-  .history-copy-form button,
-  .history-actions button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--control-h);
-    padding: 0 var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    font-size: var(--text-md);
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard),
-      color var(--dur-fast) var(--ease-standard);
-  }
-
-  .history-copy-form button:hover:not(:disabled),
-  .history-actions button:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-  }
-
-  .history-copy-form button:disabled,
-  .history-actions button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .history-copy-form .history-primary,
-  .history-actions .history-primary {
-    border-color: var(--primary-border);
-    background: var(--primary-bg);
-    color: var(--primary-ink);
-    font-weight: 600;
-  }
-
-  .history-copy-form .history-primary:hover:not(:disabled),
-  .history-actions .history-primary:hover:not(:disabled) {
-    background: var(--primary-hover-bg);
-  }
-
   @media (max-width: 680px) {
     .history-backdrop {
       padding: 0;
@@ -812,6 +694,7 @@
     .history-dialog {
       width: 100vw;
       height: 100vh;
+      max-height: none;
       border-radius: 0;
     }
 

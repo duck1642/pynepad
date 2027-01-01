@@ -1,4 +1,4 @@
-/* Shared 7-primitive UI system. */
+/* Shared 5-primitive UI system. */
 
 /* 1. Buttons */
 .btn-ghost,
@@ -97,53 +97,7 @@
   cursor: default;
 }
 
-/* 2. Toggle Chip */
-.btn-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 22px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-row);
-  background: transparent;
-  color: var(--ink-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--dur-fast) var(--ease-standard),
-    border-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard);
-}
-
-.btn-chip:hover:not(:disabled) {
-  background: var(--bg-hover-strong);
-  color: var(--ink);
-}
-
-.btn-chip[aria-pressed='true'],
-.btn-chip.active,
-.btn-chip:has(input:checked) {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.btn-chip:focus-visible {
-  outline: 1.5px solid var(--focus-ring);
-  outline-offset: -1.5px;
-}
-
-.btn-chip:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/* 3. Input Field */
+/* 2. Input Field */
 .field {
   min-height: var(--control-h);
   padding: 0 var(--control-pad-x);
@@ -174,13 +128,7 @@
   cursor: default;
 }
 
-.field-sm {
-  min-height: 24px;
-  padding: 0 7px;
-  font-size: var(--text-md);
-}
-
-/* 4. Segmented Group */
+/* 3. Segmented Group */
 .seg-group {
   display: inline-flex;
   align-items: center;
@@ -234,16 +182,7 @@
   cursor: default;
 }
 
-/* 5. Overlay / Menu Surface */
-.surface-menu {
-  padding: var(--menu-inset);
-  border: 1px solid var(--border-mid);
-  border-radius: var(--radius-panel);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-pop);
-}
-
-/* 6. Modal Anatomy */
+/* 4. Modal Anatomy */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -298,7 +237,7 @@
   background: var(--bg-panel);
 }
 
-/* 7. Notice / Banner */
+/* 5. Notice / Banner */
 .notice {
   display: flex;
   align-items: flex-start;

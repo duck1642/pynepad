@@ -38,22 +38,22 @@
 <dialog bind:this={dialog} class="bulk-close-dialog" aria-label="Recovery versions">
   <h2>Recovery versions</h2>
   <p>{session.path}</p>
-  <select aria-label="Draft version" bind:value={selected} disabled={busy}>
+  <select class="field" aria-label="Draft version" bind:value={selected} disabled={busy}>
     {#each drafts as item, index (item.revision)}
       <option value={item}>#{index + 1} · {new Date(item.savedAt).toLocaleString()} · {item.text.length} characters</option>
     {/each}
   </select>
   {#if selected}
     {@const item = selected}
-    <textarea aria-label="Draft preview" readonly rows="8" value={item.text}></textarea>
+    <textarea class="field" aria-label="Draft preview" readonly rows="8" value={item.text}></textarea>
     {#if session.dirty}
       <p>Save or close your current edits before opening another version. You can copy the preview.</p>
     {/if}
-    <button disabled={busy || session.dirty} onclick={async () => { if (await session.restoreDraft(item)) dialog?.close() }}>Open draft</button>
-    <button disabled={busy} onclick={() => void discard(item)}>Discard draft</button>
+    <button class="btn-primary" disabled={busy || session.dirty} onclick={async () => { if (await session.restoreDraft(item)) dialog?.close() }}>Open draft</button>
+    <button class="btn-danger" disabled={busy} onclick={() => void discard(item)}>Discard draft</button>
   {/if}
-  <button onclick={() => dialog?.close()}>Close</button>
-  {#if session.draftError}<p role="alert">{session.draftError}</p>{/if}
+  <button class="btn-secondary" onclick={() => dialog?.close()}>Close</button>
+  {#if session.draftError}<p class="notice notice-error" role="alert">{session.draftError}</p>{/if}
 </dialog>
 
 <style>
@@ -96,62 +96,19 @@
   select,
   textarea {
     width: 100%;
-    padding: 6px var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: var(--bg-input);
-    color: var(--ink);
     font-size: var(--text-md);
-    transition:
-      border-color var(--dur-fast) var(--ease-standard),
-      box-shadow var(--dur-fast) var(--ease-standard);
-  }
-
-  select {
-    min-height: var(--control-h);
   }
 
   textarea {
     display: block;
     margin-block: 8px;
+    padding: 6px var(--control-pad-x);
     font-family: var(--font-mono);
     line-height: 1.5;
     resize: vertical;
   }
 
-  select:focus,
-  select:focus-visible,
-  textarea:focus,
-  textarea:focus-visible {
-    border-color: var(--border-focus);
-    outline: none;
-  }
-
   dialog > button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--control-h);
     margin: 4px 6px 0 0;
-    padding: 0 var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--text-md);
-    line-height: 1;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard);
-  }
-
-  dialog > button:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-  }
-
-  dialog > button:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 </style>

@@ -2971,7 +2971,6 @@
       workspaceId={history.workspaceId}
       path={history.path}
       editorVersion={history.editorVersion}
-      currentText={history.currentText}
       canRestore={() => history.editor.canRestoreSavedVersion?.() ?? false}
       onCompare={(snapshot) => compareHistorySnapshot(history.token, snapshot)}
       onRestored={(snapshot) => handleHistoryRestored(history.token, history.editor, snapshot)}

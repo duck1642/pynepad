@@ -50,14 +50,14 @@
   <p class="setting-desc">Enter the full previous folder path manually after restarting. The folder can be missing. Records belong to the path, which may have been reused.</p>
   <p class="setting-desc">Copying recovers text only; the original BOM and line endings may not be preserved.</p>
   <fieldset disabled={busy}>
-    <label>Previous workspace path<input bind:value={root} oninput={reset} /></label>
-    <button class="text-button" disabled={!root} onclick={() => void read(async () => {
+    <label>Previous workspace path<input class="field" bind:value={root} oninput={reset} /></label>
+    <button class="text-button btn-secondary btn-sm" disabled={!root} onclick={() => void read(async () => {
       drafts = null
       drafts = await window.pywebview!.api!.list_previous_drafts(root)
     })}>Find drafts</button>
     {#if drafts}
       {#each drafts as draft, index (draft.revision)}
-        <button class="text-button" onclick={() => {
+        <button class="text-button btn-secondary btn-sm" onclick={() => {
           label = draft.path
           preview = draft.text
           status = ''
@@ -67,16 +67,16 @@
       {/each}
     {/if}
     <label>Previous file path relative to that folder
-      <input placeholder="Notes/example.md" bind:value={file} oninput={() => { history = preview = null; status = '' }} />
+      <input class="field" placeholder="Notes/example.md" bind:value={file} oninput={() => { history = preview = null; status = '' }} />
     </label>
     <span class="setting-desc">Local history requires the original relative file path, including the extension.</span>
-    <button class="text-button" disabled={!root || !file} onclick={() => void read(async () => {
+    <button class="text-button btn-secondary btn-sm" disabled={!root || !file} onclick={() => void read(async () => {
       history = null
       history = (await window.pywebview!.api!.list_previous_history(root, file)).reverse()
     })}>Find history</button>
     {#if history}
       {#each history as entry, index (entry.id)}
-        <button class="text-button" onclick={() => void read(async () => {
+        <button class="text-button btn-secondary btn-sm" onclick={() => void read(async () => {
           label = file
           preview = await window.pywebview!.api!.read_previous_history(root, file, entry.id)
         })}>#{index + 1} · {new Date(entry.created_ns / 1e6).toLocaleString()} · {entry.reason} · {entry.size_bytes} bytes</button>
@@ -86,9 +86,9 @@
     {/if}
     {#if preview !== null}
       <label>Read-only preview · {label}
-        <textarea readonly rows="7" bind:this={area} value={preview}></textarea>
+        <textarea class="field" readonly rows="7" bind:this={area} value={preview}></textarea>
       </label>
-      <button class="text-button" onclick={() => void copy()}>Copy text</button>
+      <button class="text-button btn-secondary btn-sm" onclick={() => void copy()}>Copy text</button>
     {/if}
   </fieldset>
   {#if status}<p role="status">{status}</p>{/if}
@@ -129,23 +129,9 @@
   button {
     justify-self: start;
     max-width: 100%;
-    min-height: var(--control-h);
     padding: 4px var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--text-md);
     text-align: left;
     white-space: normal;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard);
-  }
-
-  button:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
   }
 
   input,
@@ -153,32 +139,13 @@
     display: block;
     width: 100%;
     margin-top: 4px;
-    padding: 6px var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: var(--bg-input);
-    color: var(--ink);
     font-size: var(--text-md);
-    transition:
-      border-color var(--dur-fast) var(--ease-standard),
-      box-shadow var(--dur-fast) var(--ease-standard);
-  }
-
-  input {
-    min-height: var(--control-h);
   }
 
   textarea {
+    padding: 6px var(--control-pad-x);
     font-family: var(--font-mono);
     line-height: 1.5;
-  }
-
-  input:focus,
-  input:focus-visible,
-  textarea:focus,
-  textarea:focus-visible {
-    border-color: var(--border-focus);
-    outline: none;
   }
 
   p[role='status'] {

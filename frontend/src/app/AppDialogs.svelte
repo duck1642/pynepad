@@ -70,9 +70,9 @@
         {:else if bulkClose.busy && bulkClose.paths.length}<p class="bulk-close-wait" aria-live="polite">Saving open notes…</p>{/if}
       </div>
       <div class="modal-footer bulk-close-actions">
-        <button class="text-button" disabled={!bulkClose.cancelable} onclick={() => onBulkCloseChoice('cancel')}>Cancel</button>
-        <button class="text-button" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => onBulkCloseChoice('discard')}>Discard all</button>
-        <button class="primary-button" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => onBulkCloseChoice('save')}>Save all</button>
+        <button class="text-button btn-secondary" disabled={!bulkClose.cancelable} onclick={() => onBulkCloseChoice('cancel')}>Cancel</button>
+        <button class="text-button btn-secondary" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => onBulkCloseChoice('discard')}>Discard all</button>
+        <button class="primary-button btn-primary" disabled={bulkClose.busy || !bulkClose.paths.length} onclick={() => onBulkCloseChoice('save')}>Save all</button>
       </div>
     </div>
   </div>
@@ -90,8 +90,8 @@
         {#if movePrompt.busy}<p class="bulk-close-wait" aria-live="polite">Saving open files…</p>{/if}
       </div>
       <div class="modal-footer bulk-close-actions">
-        <button class="text-button" disabled={movePrompt.busy} onclick={() => onMovePromptChoice('cancel')}>Cancel</button>
-        <button class="primary-button" disabled={movePrompt.busy} onclick={() => onMovePromptChoice('save')}>Save and continue</button>
+        <button class="text-button btn-secondary" disabled={movePrompt.busy} onclick={() => onMovePromptChoice('cancel')}>Cancel</button>
+        <button class="primary-button btn-primary" disabled={movePrompt.busy} onclick={() => onMovePromptChoice('save')}>Save and continue</button>
       </div>
     </div>
   </div>
@@ -130,8 +130,8 @@
         {#if deletePrompt.busy}<p class="bulk-close-wait" aria-live="polite">Deleting…</p>{/if}
       </div>
       <div class="modal-footer bulk-close-actions">
-        <button class="text-button" bind:this={deleteDialogCancelButton} disabled={deletePrompt.busy} onclick={() => onDeletePromptChoice('cancel')}>Cancel</button>
-        <button class="primary-button" disabled={deletePrompt.busy} onclick={() => onDeletePromptChoice('confirm')}>
+        <button class="text-button btn-secondary" bind:this={deleteDialogCancelButton} disabled={deletePrompt.busy} onclick={() => onDeletePromptChoice('cancel')}>Cancel</button>
+        <button class="primary-button btn-primary" disabled={deletePrompt.busy} onclick={() => onDeletePromptChoice('confirm')}>
           {#if deletePrompt.dirtyPaths.length}
             {deletePrompt.mode === 'permanent' ? 'Discard changes and delete permanently' : 'Discard changes and delete'}
           {:else}

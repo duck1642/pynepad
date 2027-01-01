@@ -17,7 +17,7 @@
   <p>Choose a workspace from the sidebar or add a new folder.</p>
   <button
     type="button"
-    class="empty-add-workspace-btn"
+    class="empty-add-workspace-btn btn-secondary"
     disabled={addDisabled}
     onclick={onAdd}
   >
@@ -66,39 +66,13 @@
   }
 
   .empty-add-workspace-btn {
-    display: inline-flex;
-    align-items: center;
     gap: 7px;
-    min-height: var(--control-h);
     margin-top: 20px;
     padding: 5px 14px;
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink);
-    font-family: var(--font-ui);
     font-size: var(--text-md);
     font-weight: 500;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard),
-      color var(--dur-fast) var(--ease-standard);
-  }
-  .empty-add-workspace-btn:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-    color: var(--ink);
   }
   .empty-add-workspace-btn:active:not(:disabled) {
     background: var(--bg-hover-strong);
-  }
-  .empty-add-workspace-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .empty-add-workspace-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 </style>

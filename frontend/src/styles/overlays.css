@@ -123,17 +123,8 @@
 .quick-setting:has(input:disabled) { opacity: 0.45; cursor: default; }
 .quick-setting:has(input:focus-visible) { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
 
-.bulk-close-backdrop {
-  z-index: var(--z-modal);
-  background: var(--backdrop-bg);
-}
 .bulk-close-dialog {
-  width: min(520px, 100%);
   max-height: min(82vh, 620px);
-  border: 1px solid var(--border-mid);
-  border-radius: var(--radius-panel);
-  background: var(--bg-paper);
-  box-shadow: var(--shadow-pop);
 }
 .bulk-close-dialog h2 { margin: 0; color: var(--ink); font-size: var(--text-lg); font-weight: 650; }
 .bulk-close-body > p { margin: 8px 0; color: var(--ink-muted); font-size: var(--text-base); line-height: 1.45; }
@@ -154,25 +145,6 @@
 .bulk-close-list li { margin: 3px 0; overflow-wrap: anywhere; }
 .bulk-close-dialog .bulk-close-wait { color: var(--accent); }
 .bulk-close-dialog .bulk-close-error { color: var(--error); }
-.bulk-close-actions { display: flex; justify-content: flex-end; gap: 8px; }
-
-.primary-button,
-.input-prompt-submit {
-  min-height: var(--control-h);
-  padding: 3px var(--control-pad-x);
-  border: 1px solid var(--primary-border);
-  border-radius: var(--radius-control);
-  background: var(--primary-bg);
-  color: var(--primary-ink);
-  font-size: var(--text-md);
-  font-weight: 600;
-  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
-}
-.primary-button:hover:not(:disabled),
-.input-prompt-submit:hover:not(:disabled) {
-  border-color: var(--primary-border);
-  background: var(--primary-hover-bg);
-}
 
 .workspace-message {
   display: flex;
@@ -237,15 +209,9 @@
 .input-prompt-backdrop {
   align-items: flex-start;
   padding-top: min(14vh, 96px);
-  z-index: var(--z-modal);
-  background: var(--backdrop-bg);
 }
 .input-prompt-dialog {
   width: min(460px, calc(100vw - 32px));
-  border: 1px solid var(--border-mid);
-  border-radius: var(--radius-panel);
-  background: var(--bg-paper);
-  box-shadow: var(--shadow-pop);
   animation: pyne-pop-in var(--dur-med) var(--ease-emphasized-decel);
 }
 .input-prompt-form {
@@ -262,6 +228,7 @@
 .input-prompt-close {
   width: 24px;
   height: 24px;
+  min-height: 24px;
   border-radius: var(--radius-row);
 }
 .input-prompt-body {
@@ -273,25 +240,10 @@
   width: 100%;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--border-mid);
-  border-radius: var(--radius-control);
-  background: var(--bg-input);
-  color: var(--ink);
   font-family: var(--font-mono);
-  font-size: var(--text-base);
-  outline: none;
-  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
-}
-.input-prompt-field:focus {
-  border-color: var(--border-focus);
 }
 .input-prompt-hint {
   margin: 0;
   color: var(--ink-muted);
   font-size: var(--text-md);
-}
-.input-prompt-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }

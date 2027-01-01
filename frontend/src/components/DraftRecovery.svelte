@@ -91,21 +91,21 @@
   {#if draft}
     {@const path = draft.path}
     {#if drafts.length > 1}
-      <select aria-label="Draft version" bind:value={draft} disabled={busy}>
+      <select class="field" aria-label="Draft version" bind:value={draft} disabled={busy}>
         {#each drafts as item, index (item.revision)}
           <option value={item}>#{index + 1} · {new Date(item.savedAt).toLocaleString()} · {item.text.length} characters</option>
         {/each}
       </select>
     {/if}
     <label for="recovery-text">Draft for {path}</label>
-    <textarea id="recovery-text" readonly value={draft.text} rows="8"></textarea>
+    <textarea id="recovery-text" class="field" readonly value={draft.text} rows="8"></textarea>
     <div class="recovery-actions">
-      <button disabled={busy} onclick={() => void copyDraft()}>Copy draft</button>
-      <button disabled={busy} onclick={() => void discardDraft()}>Discard draft</button>
+      <button class="btn-secondary" disabled={busy} onclick={() => void copyDraft()}>Copy draft</button>
+      <button class="btn-danger" disabled={busy} onclick={() => void discardDraft()}>Discard draft</button>
     </div>
   {/if}
   {#if message}<p role="status">{message}</p>{/if}
-  <form method="dialog"><button>Close</button></form>
+  <form method="dialog"><button class="btn-secondary">Close</button></form>
 </dialog>
 
 <style>
@@ -169,66 +169,26 @@
   select,
   textarea {
     width: 100%;
-    padding: 6px var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: var(--bg-input);
-    color: var(--ink);
     font-size: var(--text-md);
-    transition:
-      border-color var(--dur-fast) var(--ease-standard),
-      box-shadow var(--dur-fast) var(--ease-standard);
   }
 
   select {
-    min-height: var(--control-h);
     margin-top: 4px;
   }
 
   textarea {
     display: block;
     margin: 6px 0 10px;
+    padding: 6px var(--control-pad-x);
     font-family: var(--font-mono);
     line-height: 1.5;
     resize: vertical;
-  }
-
-  select:focus,
-  select:focus-visible,
-  textarea:focus,
-  textarea:focus-visible {
-    border-color: var(--border-focus);
-    outline: none;
   }
 
   .recovery-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-  }
-
-  .recovery-actions button,
-  form button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--control-h);
-    padding: 0 var(--control-pad-x);
-    border: 1px solid var(--border-mid);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--text-md);
-    line-height: 1;
-    transition:
-      background-color var(--dur-fast) var(--ease-standard),
-      border-color var(--dur-fast) var(--ease-standard);
-  }
-
-  .recovery-actions button:hover:not(:disabled),
-  form button:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
   }
 
   p {

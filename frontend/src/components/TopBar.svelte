@@ -40,6 +40,7 @@
     onCompareDisk: () => void
     onOpenLocalHistory: () => void
     onOpenSettings: () => void
+    onOpenAbout?: () => void
     onFindInFile: () => void
     onSearchContent: () => void
     onReplaceContent: () => void
@@ -514,6 +515,12 @@
           disabled={!menuActions}
           onclick={() => runAction(menuActions?.onOpenSettings)}
         ><span>Settings &amp; shortcuts</span>{#if menuActions?.shortcuts.openSettings}<span class="popup-menu-shortcut">{menuActions.shortcuts.openSettings}</span>{/if}</button>
+        <div class="popup-menu-divider"></div>
+        <button
+          class="popup-menu-item"
+          disabled={!menuActions?.onOpenAbout}
+          onclick={() => runAction(menuActions?.onOpenAbout)}
+        ><span>About Pynepad</span></button>
       </PopupMenu>
     </details>
   {/if}

@@ -49,6 +49,7 @@
   import TemplatePicker from './components/TemplatePicker.svelte'
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
+  import AboutDialog from './components/AboutDialog.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import { getConfirmPrompt, resolveConfirm } from './app/confirmPrompt.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
@@ -488,6 +489,7 @@
   let inlineCreate = $state<{ kind: 'note' | 'folder'; parent: string } | null>(null)
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let pendingRemoveWorkspace = $state<string | null>(null)
+  let aboutOpen = $state(false)
   let inputPromptResolve: ((value: string | null) => void) | undefined
   let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templates.picker))
   $effect(() => {
@@ -727,18 +729,45 @@
     const api = window.pywebview?.api
     if (!path || !api || workspaceListBusy || loadingWorkspace || moving || wsSettings.appearanceSaving || wsSettings.deletionModeSaving) return
     const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
+    if (isActive) {
+      const previousId = workspaceId
+      const previousSession = previousId ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
+      sessionPersistencePaused = true
+      const closed = await closeAllTabsInMutation()
+      if (!closed) {
+        sessionPersistencePaused = false
+        return
+      }
+      if (previousId && previousSession) await writeSessionSnapshot(previousId, previousSession)
+    }
     workspaceListBusy = true
     try {
       workspaces = await api.remove_workspace(path)
-      setWorkspaceMessage(
-        isActive
-          ? 'Removed from saved workspaces. It will stay open until you switch workspaces.'
-          : 'Workspace removed from the list.',
-        'info',
-      )
+      if (isActive) {
+        selectedWorkspace = null
+        workspaceId = null
+        sessionReadyWorkspaceId = null
+        indexRevision = 0
+        links.resetAll()
+        navHistory = []
+        navIndex = -1
+        latestRevision = -1
+        directories = {}
+        expandedFolders = []
+        inlineCreate = null
+        wsSettings.reset()
+        templates.reset()
+        sortMode = 'alphabetic'
+        splitRatio = 0.5
+        if (workspacePicker) workspacePicker.open = false
+      }
+      setWorkspaceMessage('Workspace removed from the list.', 'info')
     } catch (error) {
       setWorkspaceMessage(`Could not update workspaces: ${String(error)}`, 'error')
-    } finally { workspaceListBusy = false }
+    } finally {
+      if (isActive) sessionPersistencePaused = false
+      workspaceListBusy = false
+    }
   }
 
   function serializeTabAction<T>(action: () => Promise<T>): Promise<T> {
@@ -1845,6 +1874,7 @@
     onCompareDisk: () => openDiff('disk'),
     onOpenLocalHistory: openLocalHistory,
     onOpenSettings: openSettingsTab,
+    onOpenAbout: () => { aboutOpen = true },
     onFindInFile: () => { if (activeTabKey) editors[activeTabKey]?.openFind?.() },
     onSearchContent: () => handleOpenSearch('content'),
     onReplaceContent: () => handleOpenSearch('content', { replace: true }),
@@ -2902,6 +2932,10 @@
       onCancel={() => resolveConfirm(false)}
     />
   {/if}
+  <AboutDialog
+    open={aboutOpen}
+    onClose={() => { aboutOpen = false }}
+  />
   <ContextMenu
     open={Boolean(contextMenu)}
     x={contextMenu?.x ?? 0}

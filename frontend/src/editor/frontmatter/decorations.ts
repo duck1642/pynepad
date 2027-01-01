@@ -153,7 +153,10 @@ export function buildLiveFrontmatterDecorations(
   for (const scalar of info.scalars) {
     const { from, to, innerFrom, innerTo, canHideQuotes, links } = scalar
     if (canHideQuotes) {
-      if (isActive(from, to)) {
+      const line = doc.lineAt(from)
+      const hasClosingQuoteAtEol = to === line.to && innerTo < to
+      const showQuotes = isActive(from, to) || (hasClosingQuoteAtEol && isActive(line.from, line.to))
+      if (showQuotes) {
         ranges.push(Decoration.mark({ class: 'cm-lp-fm-syntax' }).range(from, innerFrom))
         ranges.push(Decoration.mark({ class: 'cm-lp-fm-syntax' }).range(innerTo, to))
       } else {

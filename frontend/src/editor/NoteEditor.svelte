@@ -799,14 +799,21 @@
   export function canRestoreSavedVersion(): boolean { return session.canRestoreSavedVersion() }
   export function closeStatus(): EditorStatus { return session.closeStatus() }
   export function discardForClose(): Promise<boolean> { return session.discardForClose() }
-  export function relocatePath(newPath: string) {
+  export function relocatePath(newPath: string, options?: { deferLiveRefresh?: boolean }) {
     session.relocate(newPath)
+    if (options?.deferLiveRefresh) return
     if (view && mode !== 'source') {
       view.dispatch({ effects: refreshImagesEffect.of(null) })
     }
     void refreshUnresolvedLinks()
   }
-  export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
+  export async function reloadAfterMove(expectedContent?: string): Promise<void> {
+    await session.reloadAfterMove(expectedContent)
+    if (view && mode !== 'source') {
+      view.dispatch({ effects: refreshImagesEffect.of(null) })
+    }
+    void refreshUnresolvedLinks()
+  }
   export function toggleReadMode() {
     if (mode === 'read') {
       switchToMode(lastEditMode)

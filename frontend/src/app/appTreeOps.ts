@@ -351,7 +351,8 @@ export async function treePerformMove(
           return [{ ...tab, path: nextPath, kind: nextKind }]
         }
         const editor = editors[tab.key]
-        if (editor) editor.relocatePath(nextPath)
+        const deferLiveRefresh = updatedKeys.has(deps.notePathKey(nextPath)) && !kindChangedKeys.has(tab.key)
+        if (editor) editor.relocatePath(nextPath, deferLiveRefresh ? { deferLiveRefresh: true } : undefined)
         else deps.pendingInitialSnapshots.delete(tab.key)
         return [{ ...tab, path: nextPath }]
       })

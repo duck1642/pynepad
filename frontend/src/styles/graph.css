@@ -425,13 +425,6 @@
   inset: 0;
 }
 
-/* Keep the graph and its labels clear of the controls when there is room. */
-@container (min-width: 660px) {
-  .graph-stage:has(.graph-popover) > .graph-canvas-host {
-    right: calc(var(--graph-panel-width) + 16px);
-  }
-}
-
 .graph-canvas-host canvas {
   display: block;
   width: 100% !important;

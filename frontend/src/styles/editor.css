@@ -1,5 +1,5 @@
 .document-tabs {
-  grid-row: 1;
+  flex: 0 0 var(--panel-header-h);
   z-index: var(--z-base);
   height: var(--panel-header-h);
   min-width: 0;
@@ -17,8 +17,6 @@
 .document-tabs[data-active-kind='markdown'] > .document-tabs-list { margin-left: 6px; margin-right: 132px; }
 .document-tabs[data-active-kind='graph'] > .document-tabs-list,
 .document-tabs[data-active-kind='text'] > .document-tabs-list { margin-left: 6px; margin-right: 72px; }
-.document-tabs.pane-left { grid-column: 1; }
-.document-tabs.pane-right { grid-column: 3; }
 .document-tabs.pane-unfocused .document-tab.active { color: var(--ink-muted); font-weight: 500; }
 .document-tabs-list { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px; overflow: auto hidden; padding: 0 6px; scrollbar-width: none; }
 .document-tabs-list::-webkit-scrollbar { display: none; }

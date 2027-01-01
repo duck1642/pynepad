@@ -19,7 +19,7 @@ import type { InputPromptSpec } from '../components/InputPrompt.svelte'
 import { fileOpenKind } from './fileActions'
 import { executeWorkspaceMove, isPathUnderMove, rebaseMovedPath } from './fileOps'
 import { isProtectedPath } from './menus'
-import { removeTabs, type SplitLayoutState } from './splitLayout'
+import { removeTabs, type SplitTreeState } from './splitLayoutTree'
 import {
   computeNextExpandedFolders,
   formatDeleteOutcome,
@@ -46,8 +46,8 @@ export interface AppTreeOpsDeps {
   setInlineCreate: (v: { kind: 'note' | 'folder'; parent: string } | null) => void
   getNoteTabs: () => DocumentTab[]
   setNoteTabs: (v: DocumentTab[]) => void
-  getSplitLayout: () => SplitLayoutState
-  setSplitLayout: (v: SplitLayoutState) => void
+  getSplitLayout: () => SplitTreeState
+  setSplitLayout: (v: SplitTreeState) => void
   getNavHistory: () => string[]
   setNavHistory: (v: string[]) => void
   getSortMode: () => SortMode

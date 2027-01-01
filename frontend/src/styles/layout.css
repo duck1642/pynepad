@@ -216,69 +216,119 @@
 .workspace-layout.files-hidden .document-host { grid-column: 2; }
 .workspace-layout > .note-outline { grid-column: 4; grid-row: 1; min-height: 0; }
 .workspace-layout.files-hidden > .note-outline { grid-column: 3; }
-.document-host-grid {
+.document-host-tree {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--panel-header-h) minmax(0, 1fr);
-  overflow: visible;
+  overflow: auto;
 }
-.document-host-grid.split-open {
-  grid-template-columns: minmax(min(180px, calc(50% - 2.5px)), var(--split-left, 50fr)) 5px minmax(min(180px, calc(50% - 2.5px)), var(--split-right, 50fr));
-}
-.document-pane {
-  grid-row: 1 / -1;
-  z-index: 0;
-  pointer-events: none;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-panel);
-  box-shadow: none;
+.split-leaf-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
-.document-pane.pane-left { grid-column: 1; }
-.document-pane.pane-right { grid-column: 3; }
-.split-resize-handle {
-  grid-column: 2;
-  grid-row: 1 / -1;
+.split-leaf-viewport {
   position: relative;
-  z-index: var(--z-base);
-  cursor: col-resize;
-  background: transparent;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-paper);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
-.split-resize-handle::before {
+.pane-empty-slot {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.split-edge-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+.split-edge-zone {
+  position: absolute;
+  pointer-events: auto;
+}
+.split-edge-zone.edge-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 25%;
+}
+.split-edge-zone.edge-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 25%;
+}
+.split-edge-zone.edge-up {
+  top: 0;
+  left: 25%;
+  right: 25%;
+  height: 30%;
+}
+.split-edge-zone.edge-down {
+  bottom: 0;
+  left: 25%;
+  right: 25%;
+  height: 30%;
+}
+.split-edge-zone.is-over::after {
+  content: '';
+  position: fixed;
+  display: none;
+}
+.split-edge-overlay:has(.edge-left.is-over)::before,
+.split-edge-overlay:has(.edge-right.is-over)::before,
+.split-edge-overlay:has(.edge-up.is-over)::before,
+.split-edge-overlay:has(.edge-down.is-over)::before {
   content: '';
   position: absolute;
-  inset: 0 -3px;
+  background: color-mix(in srgb, var(--accent, #4a8cff) 20%, transparent);
+  border: 2px solid color-mix(in srgb, var(--accent, #4a8cff) 70%, transparent);
+  border-radius: var(--radius-panel);
+  pointer-events: none;
 }
-.split-resize-handle::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  height: 28px;
-  width: 2px;
-  transform: translate(-50%, -50%);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  transition: background-color 150ms var(--ease-standard), height 150ms var(--ease-standard);
+.split-edge-overlay:has(.edge-left.is-over)::before {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 50%;
 }
-.split-resize-handle:hover::after,
-.split-resize-handle:focus-visible::after,
-.split-resize-handle.dragging::after {
-  background: var(--handle-hover);
-  height: 52px;
+.split-edge-overlay:has(.edge-right.is-over)::before {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 50%;
 }
-.split-resize-handle.dragging::after { background: var(--handle-active); }
-.split-resize-handle:focus-visible {
-  outline: none;
+.split-edge-overlay:has(.edge-up.is-over)::before {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+}
+.split-edge-overlay:has(.edge-down.is-over)::before {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+}
+.document-host-tree.is-dragging-tab .pane-editor-slot {
+  pointer-events: none;
 }
 .pane-editor-slot {
-  grid-row: 2;
-  z-index: auto;
-  position: relative;
+  position: absolute;
+  z-index: 1;
   min-width: 0;
   min-height: 0;
   margin: 0;
@@ -286,12 +336,10 @@
   border: 1px solid var(--border);
   border-top: 0;
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
-  overflow: visible;
+  overflow: hidden;
   container-type: inline-size;
   container-name: editor-pane;
 }
-.pane-editor-slot.pane-left { grid-column: 1; }
-.pane-editor-slot.pane-right { grid-column: 3; }
 .pane-editor-slot.inactive { display: none; }
 .pane-editor-slot > .note-panel {
   position: absolute;

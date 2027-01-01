@@ -16,13 +16,14 @@ import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkd
 import { readNoteFast, readTextFileResultFast } from './fastFileRead'
 import {
   activateTab,
-  activeKeyOfFocusedPane,
-  findTabPane,
-  focusPane,
-  openTabInFocusedPane,
+  activeKeyOfFocusedLeaf,
+  findLeaf,
+  findTabLeaf,
+  focusLeaf,
+  openTabInFocusedLeaf,
   removeTabs,
-  type SplitLayoutState,
-} from './splitLayout'
+  type SplitTreeState,
+} from './splitLayoutTree'
 
 export interface PreloadedSessionTab {
   path: string
@@ -35,8 +36,8 @@ export interface AppTabOpsDeps {
   getWorkspaceFileReadUrl: () => string
   getNoteTabs: () => DocumentTab[]
   setNoteTabs: (v: DocumentTab[]) => void
-  getSplitLayout: () => SplitLayoutState
-  setSplitLayout: (v: SplitLayoutState) => void
+  getSplitLayout: () => SplitTreeState
+  setSplitLayout: (v: SplitTreeState) => void
   getActiveTabKey: () => string | null
   getGraphTabOpen: () => boolean
   graphTabKey: string
@@ -73,8 +74,8 @@ export interface AppTabOpsDeps {
   serializeTabAction: <T>(action: () => Promise<T>) => Promise<T>
 }
 
-export function recordFocusedNav(deps: AppTabOpsDeps, layout: SplitLayoutState = deps.getSplitLayout()): void {
-  const focusedKey = activeKeyOfFocusedPane(layout)
+export function recordFocusedNav(deps: AppTabOpsDeps, layout: SplitTreeState = deps.getSplitLayout()): void {
+  const focusedKey = activeKeyOfFocusedLeaf(layout)
   if (!focusedKey) return
   const tab = deps.getNoteTabs().find((item) => item.key === focusedKey)
   if (tab) deps.recordNavigation(tab.path)
@@ -196,7 +197,7 @@ export async function appOpenFileInMutation(
     }
     if (initialSnapshot) deps.pendingInitialSnapshots.set(key, initialSnapshot)
     deps.setNoteTabs(next)
-    deps.setSplitLayout(openTabInFocusedPane(deps.getSplitLayout(), key, canReplace && currentTab ? currentTab.key : null))
+    deps.setSplitLayout(openTabInFocusedLeaf(deps.getSplitLayout(), key, canReplace && currentTab ? currentTab.key : null))
     if (historyIndex === undefined) deps.recordNavigation(path)
     else deps.setNavIndex(historyIndex)
   } finally {
@@ -333,8 +334,8 @@ export async function appCloseOtherTabs(deps: AppTabOpsDeps, keepKey: string): P
   return deps.serializeTabAction(async () => {
     if (deps.getTabsLocked() || requestedWorkspaceId !== deps.getWorkspaceId()) return
     const layout = deps.getSplitLayout()
-    const pane = findTabPane(layout, keepKey)
-    const paneKeys = pane ? layout.panes[pane].tabKeys : deps.getNoteTabs().map((tab) => tab.key)
+    const leaf = findTabLeaf(layout, keepKey)
+    const paneKeys = leaf ? leaf.tabKeys : deps.getNoteTabs().map((tab) => tab.key)
     const targetKeys = new Set(paneKeys.filter((key) => key !== keepKey))
     if (await appCloseTabsInMutation(deps, targetKeys, { nextActiveKey: keepKey })) {
       await deps.checkRegisteredNotes()
@@ -347,9 +348,9 @@ export async function appCloseTabsToRight(deps: AppTabOpsDeps, fromKey: string):
   return deps.serializeTabAction(async () => {
     if (deps.getTabsLocked() || requestedWorkspaceId !== deps.getWorkspaceId()) return
     const layout = deps.getSplitLayout()
-    const pane = findTabPane(layout, fromKey)
-    if (!pane) return
-    const paneKeys = layout.panes[pane].tabKeys
+    const leaf = findTabLeaf(layout, fromKey)
+    if (!leaf) return
+    const paneKeys = leaf.tabKeys
     const index = paneKeys.indexOf(fromKey)
     if (index === -1) return
     const targetKeys = new Set(paneKeys.slice(index + 1))
@@ -383,9 +384,9 @@ export async function appCloseNoteTab(deps: AppTabOpsDeps, key: string): Promise
     const instance = deps.getEditors()[key]
     deps.setTabsLocked(true)
     const layout = deps.getSplitLayout()
-    const pane = findTabPane(layout, key)
-    const previousFocusedPane = layout.focusedPane
-    const previousPaneActive = pane ? layout.panes[pane].activeKey : null
+    const leaf = findTabLeaf(layout, key)
+    const previousFocusedLeafId = layout.focusedLeafId
+    const previousPaneActive = leaf ? leaf.activeKey : null
     const status = deps.getTabStatuses()[key]
     const needsPrompt = Boolean(instance && (instance.hasUnsavedWork() || status?.dirty || status?.saving))
     if (needsPrompt) {
@@ -413,7 +414,7 @@ export async function appCloseNoteTab(deps: AppTabOpsDeps, key: string): Promise
         new Set([key]),
         previousPaneActive && previousPaneActive !== key ? previousPaneActive : null,
       )
-      deps.setSplitLayout(afterRemove.splitOpen ? focusPane(afterRemove, previousFocusedPane) : afterRemove)
+      deps.setSplitLayout(findLeaf(afterRemove, previousFocusedLeafId) ? focusLeaf(afterRemove, previousFocusedLeafId) : afterRemove)
       await deps.checkRegisteredNotes()
     } finally {
       deps.setTabsLocked(false)

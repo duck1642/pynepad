@@ -1,15 +1,31 @@
-import type { DocumentTab, TreeSnapshot, WorkspaceAppearance } from './bridgeTypes'
+import type { AnyWorkspaceSession, DocumentTab, TreeSnapshot, WorkspaceAppearance } from './bridgeTypes'
 import type { DocumentKind, LoadedFileSnapshot } from '../sharedTypes'
 import { fileOpenKind } from './fileActions'
-import { clampSplitRatio } from './paneResize'
 import {
-  layoutFromSession,
-  sessionLayoutFromTabs,
-  type WorkspaceSession,
-} from './sessionLayout'
-import type { SplitLayoutState } from './splitLayout'
+  fromSessionTree,
+  toSessionTree,
+  type SessionTreeNode,
+  type SplitTreeState,
+  type WorkspaceSessionTree,
+} from './splitLayoutTree'
 import type { PreloadedSessionTab } from './appTabOps'
 import type { WorkspaceNoticeKind } from './workspaceSettingsController.svelte'
+
+function isTreeSession(session: AnyWorkspaceSession): session is WorkspaceSessionTree {
+  return 'root' in session && Boolean(session.root)
+}
+
+function collectTreeLeafPaths(node: SessionTreeNode, allPaths: string[], activePaths: string[]): void {
+  if (node.type === 'leaf') {
+    for (const path of node.paths) allPaths.push(path)
+    if (node.activePath) activePaths.push(node.activePath)
+    else if (node.paths.length > 0) activePaths.push(node.paths[node.paths.length - 1])
+    return
+  }
+  for (const child of node.nodes) {
+    collectTreeLeafPaths(child, allPaths, activePaths)
+  }
+}
 
 export interface AppSessionOpsDeps {
   getWorkspaceId: () => string | null
@@ -22,17 +38,15 @@ export interface AppSessionOpsDeps {
   setSessionPersistencePaused: (v: boolean) => void
   getNoteTabs: () => DocumentTab[]
   setNoteTabs: (v: DocumentTab[]) => void
-  getSplitLayout: () => SplitLayoutState
-  setSplitLayout: (v: SplitLayoutState) => void
-  getSplitRatio: () => number
-  setSplitRatio: (v: number) => void
+  getSplitLayout: () => SplitTreeState
+  setSplitLayout: (v: SplitTreeState) => void
   setMountedTabKeys: (v: Set<string>) => void
   pendingInitialSnapshots: Map<string, LoadedFileSnapshot>
   allocateTabKey: () => string
   preloadSessionTab: (id: string, path: string) => Promise<PreloadedSessionTab | null>
   updateOpenNotes: (tabs: DocumentTab[], id?: string | null) => Promise<boolean>
   closeAllTabsInMutation: () => Promise<boolean>
-  writeSessionSnapshot: (id: string, session: WorkspaceSession) => Promise<void>
+  writeSessionSnapshot: (id: string, session: AnyWorkspaceSession) => Promise<void>
   closeWorkspacePicker: () => void
   clearWorkspaceMessage: () => void
   setWorkspaceMessage: (text: string, kind?: WorkspaceNoticeKind) => void
@@ -54,7 +68,21 @@ export async function appRestoreWorkspaceSession(deps: AppSessionOpsDeps, id: st
     deps.setSessionReadyWorkspaceId(id)
     if (!session) return
 
-    const paths = [...session.panes.left.paths, ...session.panes.right.paths]
+    const paths: string[] = []
+    const sessionVisiblePaths: string[] = []
+    if (isTreeSession(session)) {
+      collectTreeLeafPaths(session.root, paths, sessionVisiblePaths)
+    } else {
+      const legacyLeft = session.panes?.left?.paths ?? []
+      const legacyRight = session.panes?.right?.paths ?? []
+      paths.push(...legacyLeft, ...legacyRight)
+      const leftActive = session.panes?.left?.activePath ?? legacyLeft[legacyLeft.length - 1]
+      if (leftActive) sessionVisiblePaths.push(leftActive)
+      if (session.splitOpen) {
+        const rightActive = session.panes?.right?.activePath ?? legacyRight[legacyRight.length - 1]
+        if (rightActive) sessionVisiblePaths.push(rightActive)
+      }
+    }
     const requested = [...new Map(paths.map((path) => [deps.notePathKey(path), path])).values()]
     const tabs: DocumentTab[] = []
     const snapshots: { key: string; snapshot: LoadedFileSnapshot }[] = []
@@ -71,23 +99,52 @@ export async function appRestoreWorkspaceSession(deps: AppSessionOpsDeps, id: st
         (path) => existingSet.has(deps.notePathKey(path)) && fileOpenKind(path) !== 'external',
       )
       const visibleKeys = new Set<string>()
-      const leftValid = session.panes.left.paths.filter(
-        (p) => existingSet.has(deps.notePathKey(p)) && fileOpenKind(p) !== 'external',
-      )
-      const leftClaimed = new Set(leftValid.map((p) => deps.notePathKey(p)))
-      const leftActive = session.panes.left.activePath && leftClaimed.has(deps.notePathKey(session.panes.left.activePath))
-        ? session.panes.left.activePath
-        : leftValid[leftValid.length - 1]
-      if (leftActive) visibleKeys.add(deps.notePathKey(leftActive))
-      if (session.splitOpen) {
-        const rightValid = session.panes.right.paths.filter(
-          (p) => existingSet.has(deps.notePathKey(p)) && fileOpenKind(p) !== 'external' && !leftClaimed.has(deps.notePathKey(p)),
+      for (const candidate of sessionVisiblePaths) {
+        const key = deps.notePathKey(candidate)
+        if (existingSet.has(key) && fileOpenKind(candidate) !== 'external') {
+          visibleKeys.add(key)
+        }
+      }
+      if (isTreeSession(session)) {
+        const ensureLeafActive = (node: SessionTreeNode, claimed: Set<string>) => {
+          if (node.type === 'leaf') {
+            const validLeaf = node.paths.filter((p) => {
+              const k = deps.notePathKey(p)
+              if (!existingSet.has(k) || fileOpenKind(p) === 'external' || claimed.has(k)) return false
+              claimed.add(k)
+              return true
+            })
+            if (validLeaf.length === 0) return
+            const activeValid = node.activePath && validLeaf.some((p) => deps.notePathKey(p) === deps.notePathKey(node.activePath!))
+              ? node.activePath
+              : validLeaf[validLeaf.length - 1]
+            visibleKeys.add(deps.notePathKey(activeValid))
+            return
+          }
+          for (const child of node.nodes) ensureLeafActive(child, claimed)
+        }
+        visibleKeys.clear()
+        ensureLeafActive(session.root, new Set())
+      } else {
+        visibleKeys.clear()
+        const leftValid = session.panes.left.paths.filter(
+          (p) => existingSet.has(deps.notePathKey(p)) && fileOpenKind(p) !== 'external',
         )
-        const rightClaimed = new Set(rightValid.map((p) => deps.notePathKey(p)))
-        const rightActive = session.panes.right.activePath && rightClaimed.has(deps.notePathKey(session.panes.right.activePath))
-          ? session.panes.right.activePath
-          : rightValid[rightValid.length - 1]
-        if (rightActive) visibleKeys.add(deps.notePathKey(rightActive))
+        const leftClaimed = new Set(leftValid.map((p) => deps.notePathKey(p)))
+        const leftActive = session.panes.left.activePath && leftClaimed.has(deps.notePathKey(session.panes.left.activePath))
+          ? session.panes.left.activePath
+          : leftValid[leftValid.length - 1]
+        if (leftActive) visibleKeys.add(deps.notePathKey(leftActive))
+        if (session.splitOpen) {
+          const rightValid = session.panes.right.paths.filter(
+            (p) => existingSet.has(deps.notePathKey(p)) && fileOpenKind(p) !== 'external' && !leftClaimed.has(deps.notePathKey(p)),
+          )
+          const rightClaimed = new Set(rightValid.map((p) => deps.notePathKey(p)))
+          const rightActive = session.panes.right.activePath && rightClaimed.has(deps.notePathKey(session.panes.right.activePath))
+            ? session.panes.right.activePath
+            : rightValid[rightValid.length - 1]
+          if (rightActive) visibleKeys.add(deps.notePathKey(rightActive))
+        }
       }
       const eagerSet = new Set<string>()
       const eagerPaths = validPaths.filter((path) => {
@@ -137,10 +194,7 @@ export async function appRestoreWorkspaceSession(deps: AppSessionOpsDeps, id: st
     for (const { key, snapshot } of snapshots) deps.pendingInitialSnapshots.set(key, snapshot)
     deps.setMountedTabKeys(initialMountedKeys)
     deps.setNoteTabs(tabs)
-    deps.setSplitLayout(layoutFromSession(session, tabs, deps.notePathKey))
-    if (typeof session.splitRatio === 'number' && Number.isFinite(session.splitRatio)) {
-      deps.setSplitRatio(clampSplitRatio(session.splitRatio))
-    }
+    deps.setSplitLayout(fromSessionTree(session, tabs, deps.notePathKey))
   } catch (error) {
     deps.setSessionReadyWorkspaceId(null)
     deps.setWorkspaceMessage('Could not restore the workspace session layout.', 'warning')
@@ -154,7 +208,7 @@ export async function appSelectWorkspace(deps: AppSessionOpsDeps, path: string):
     if (!api || deps.isBlockedForWorkspaceSwitch()) return
     const previousId = deps.getWorkspaceId()
     const previousSession = previousId
-      ? sessionLayoutFromTabs(deps.getNoteTabs(), deps.getSplitLayout(), deps.getSplitRatio())
+      ? toSessionTree(deps.getSplitLayout(), deps.getNoteTabs())
       : null
     deps.setSessionPersistencePaused(true)
     const closed = await deps.closeAllTabsInMutation()

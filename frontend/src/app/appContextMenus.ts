@@ -1,6 +1,6 @@
 import type { ContextMenuItem } from '../components/ContextMenu.svelte'
 import type { TreeContextTarget } from '../components/FileTreePanel.svelte'
-import type { PaneId, SplitLayoutState } from './splitLayout'
+import type { SplitDirection, SplitTreeState } from './splitLayoutTree'
 import {
   buildFileContextItems,
   buildFolderContextItems,
@@ -25,7 +25,7 @@ export interface AppContextMenuDeps {
   deletionModeSaving: boolean
   totalTabs: number
   splitOpen: boolean
-  splitLayout: SplitLayoutState
+  splitLayout: SplitTreeState
   workspaceId: string | null
   hasBlockingOverlay: () => boolean
   getMenu: () => AppContextMenuState | null
@@ -44,8 +44,8 @@ export interface AppContextMenuDeps {
   closeOtherTabs: (key: string) => void
   closeTabsToRight: (key: string) => void
   closeAllOpenTabs: () => void
-  openSplitForTab: (key: string) => void
-  moveTabAcrossPanes: (key: string, targetPane: PaneId) => void
+  openSplitForTab: (key: string, direction?: SplitDirection) => void
+  moveTabAcrossPanes: (key: string, targetLeafId: string) => void
   closeSplitView: () => void
 }
 

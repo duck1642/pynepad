@@ -44,9 +44,8 @@ export type SessionBranchNode = {
 export type SessionTreeNode = SessionBranchNode | SessionLeafNode
 
 export type WorkspaceSessionTree = {
-  version: 2
   root: SessionTreeNode
-  focusedLeafId: string
+  focusedPane: string
 }
 
 let idCounter = 1
@@ -163,6 +162,50 @@ export function getAllLeaves(state: SplitTreeState): LeafNode[] {
   const out: LeafNode[] = []
   collectLeaves(state.root, out)
   return out
+}
+
+export function isSplitOpen(state: SplitTreeState): boolean {
+  return getAllLeaves(state).length > 1
+}
+
+export function activeKeyOfFocusedLeaf(state: SplitTreeState): string | null {
+  const focused = findLeaf(state, state.focusedLeafId) ?? getAllLeaves(state)[0]
+  return focused?.activeKey ?? null
+}
+
+export function getOtherLeafId(state: SplitTreeState, leafId: string): string | null {
+  const leaves = getAllLeaves(state)
+  if (leaves.length < 2) return null
+  const index = leaves.findIndex((leaf) => leaf.id === leafId)
+  if (index === -1) return leaves[0].id
+  return leaves[(index + 1) % leaves.length].id
+}
+
+export function collapseAllToSingleLeaf(state: SplitTreeState): SplitTreeState {
+  const leaves = getAllLeaves(state)
+  if (leaves.length <= 1) return state
+  const seen = new Set<string>()
+  const mergedKeys: string[] = []
+  for (const leaf of leaves) {
+    for (const key of leaf.tabKeys) {
+      if (!seen.has(key)) {
+        seen.add(key)
+        mergedKeys.push(key)
+      }
+    }
+  }
+  const focusedLeaf = findLeaf(state, state.focusedLeafId)
+  const preferredActive = focusedLeaf?.activeKey
+    ?? leaves.find((leaf) => leaf.activeKey)?.activeKey
+    ?? null
+  const nextActive = preferredActive && mergedKeys.includes(preferredActive)
+    ? preferredActive
+    : (mergedKeys[mergedKeys.length - 1] ?? null)
+  const keepId = focusedLeaf?.id ?? leaves[0].id
+  return {
+    root: createLeaf(keepId, mergedKeys, nextActive),
+    focusedLeafId: keepId,
+  }
 }
 
 function pickNextActiveKey(
@@ -680,13 +723,12 @@ export function toSessionTree(
     paths: [],
     activePath: null,
   }
-  const focusedLeafId = findSessionLeafId(root, state.focusedLeafId)
+  const focusedPane = findSessionLeafId(root, state.focusedLeafId)
     ? state.focusedLeafId
     : (firstSessionLeafId(root) ?? root.id)
   return {
-    version: 2,
     root,
-    focusedLeafId,
+    focusedPane,
   }
 }
 
@@ -766,9 +808,10 @@ export function fromSessionTree(
     const restored = restoreSessionTreeNode(session.root, tabsByPath, pathKey, assignedKeys, usedIds)
     const fallbackId = createUniqueId('leaf', usedIds)
     const root = restored ?? createLeaf(fallbackId)
+    const rawFocused = (session as WorkspaceSessionTree).focusedPane
     const focusedLeafId =
-      typeof session.focusedLeafId === 'string' && findLeafInNode(root, session.focusedLeafId)
-        ? session.focusedLeafId
+      typeof rawFocused === 'string' && findLeafInNode(root, rawFocused)
+        ? rawFocused
         : (collectFirstLeafId(root) ?? root.id)
     return { root, focusedLeafId }
   }

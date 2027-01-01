@@ -1,13 +1,8 @@
-<script lang="ts" module>
-  const TAB_DRAG_MIME = 'application/x-pynepad-tab'
-  let draggingTabKey: string | null = null
-</script>
-
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import Icon from './Icon.svelte'
   import type { FileIconId } from './fileIcons'
-  import type { PaneId } from '../app/splitLayout'
+  import { getDraggingTabKey, setDraggingTabKey, TAB_DRAG_MIME } from '../app/tabDragState.svelte'
   import type { EditorStatus } from '../sharedTypes'
 
   export type PaneTabEntry =
@@ -29,17 +24,17 @@
     onTabContextMenu,
     onTabContextKeydown,
   }: {
-    pane: PaneId
+    pane: string
     tabs: PaneTabEntry[]
     activeKey: string | null
     focused: boolean
     splitOpen: boolean
     tabsLocked: boolean
     activeKind?: 'markdown' | 'text' | 'graph' | null
-    onFocusPane: (pane: PaneId) => void
+    onFocusPane: (pane: string) => void
     onActivateTab: (key: string) => void
     onCloseTab: (key: string) => void
-    onMoveTab?: (key: string, targetPane: PaneId, insertIndex?: number) => void
+    onMoveTab?: (key: string, targetPane: string, insertIndex?: number) => void
     onTabContextMenu: (event: MouseEvent, key: string, filePath?: string) => void
     onTabContextKeydown: (event: KeyboardEvent, key: string, filePath?: string) => void
   } = $props()
@@ -50,7 +45,7 @@
   let dropInsertIndex = $state<number | null>(null)
 
   function isTabDrag(event: DragEvent): boolean {
-    return draggingTabKey !== null || Boolean(event.dataTransfer?.types.includes(TAB_DRAG_MIME))
+    return getDraggingTabKey() !== null || Boolean(event.dataTransfer?.types.includes(TAB_DRAG_MIME))
   }
 
   function clearDropState() {
@@ -59,7 +54,7 @@
   }
 
   onDestroy(() => {
-    if (dragSelfKey !== null && draggingTabKey === dragSelfKey) draggingTabKey = null
+    if (dragSelfKey !== null && getDraggingTabKey() === dragSelfKey) setDraggingTabKey(null)
   })
 
   function handleTabDragStart(event: DragEvent, key: string) {
@@ -67,7 +62,7 @@
       event.preventDefault()
       return
     }
-    draggingTabKey = key
+    setDraggingTabKey(key)
     dragSelfKey = key
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'move'
@@ -76,7 +71,7 @@
   }
 
   function handleTabDragEnd() {
-    draggingTabKey = null
+    setDraggingTabKey(null)
     dragSelfKey = null
     clearDropState()
   }
@@ -110,15 +105,15 @@
   function handleBarDrop(event: DragEvent) {
     if (!onMoveTab || tabsLocked || !isTabDrag(event)) return
     if (!splitOpen && tabs.length <= 1) {
-      draggingTabKey = null
+      setDraggingTabKey(null)
       dragSelfKey = null
       clearDropState()
       return
     }
     event.preventDefault()
-    const key = event.dataTransfer?.getData(TAB_DRAG_MIME) || draggingTabKey
+    const key = event.dataTransfer?.getData(TAB_DRAG_MIME) || getDraggingTabKey()
     const insertIndex = computeInsertIndex(event.clientX)
-    draggingTabKey = null
+    setDraggingTabKey(null)
     dragSelfKey = null
     clearDropState()
     if (key) onMoveTab(key, pane, insertIndex)
@@ -169,8 +164,6 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="document-tabs"
-  class:pane-left={pane === 'left'}
-  class:pane-right={pane === 'right'}
   class:pane-unfocused={splitOpen && !focused}
   class:is-drop-target={dropTargetPane}
   data-pane={pane}

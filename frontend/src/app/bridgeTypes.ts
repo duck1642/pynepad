@@ -150,6 +150,10 @@ export type AppearanceState = AppearanceView & {
   file_icons: WorkspaceAppearance['file_icons']
 }
 
+import type { WorkspaceSessionTree } from './splitLayoutTree'
+
+export type AnyWorkspaceSession = WorkspaceSession | WorkspaceSessionTree
+
 export type TreeApi = {
   ping: () => Promise<string>
   get_settings: () => Promise<{
@@ -354,8 +358,8 @@ export type TreeApi = {
   set_open_files?: (id: string, paths: string[]) => Promise<void>
   set_open_notes?: (id: string, paths: string[]) => Promise<void>
   check_session_paths?: (id: string, paths: string[]) => Promise<string[]>
-  get_session?: (id: string) => Promise<WorkspaceSession | null>
-  save_session?: (id: string, session: WorkspaceSession) => Promise<void>
+  get_session?: (id: string) => Promise<AnyWorkspaceSession | null>
+  save_session?: (id: string, session: AnyWorkspaceSession) => Promise<void>
   finish_close: () => Promise<void>
 }
 

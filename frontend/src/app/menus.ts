@@ -3,7 +3,12 @@ import type { EditorViewSettings } from '../sharedTypes'
 import type { DocumentTab } from './bridgeTypes'
 import type { PaletteCommand } from './paletteModes'
 import { formatShortcutDisplay, type resolveShortcuts } from './shortcuts'
-import { findTabPane, type PaneId, type SplitLayoutState } from './splitLayout'
+import {
+  findTabLeaf,
+  getOtherLeafId,
+  type SplitDirection,
+  type SplitTreeState,
+} from './splitLayoutTree'
 
 export function isProtectedPath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
@@ -18,7 +23,7 @@ export type ContextMenuBuilderDeps = {
   deletionModeSaving: boolean
   totalTabs: number
   splitOpen: boolean
-  splitLayout: SplitLayoutState
+  splitLayout: SplitTreeState
   openFile: (path: string) => void
   openFileInNewTab: (path: string) => void
   openFileInSplit: (path: string) => void
@@ -33,8 +38,8 @@ export type ContextMenuBuilderDeps = {
   closeOtherTabs: (key: string) => void
   closeTabsToRight: (key: string) => void
   closeAllOpenTabs: () => void
-  openSplitForTab: (key: string) => void
-  moveTabAcrossPanes: (key: string, targetPane: PaneId) => void
+  openSplitForTab: (key: string, direction?: SplitDirection) => void
+  moveTabAcrossPanes: (key: string, targetLeafId: string) => void
   closeSplitView: () => void
 }
 
@@ -75,10 +80,11 @@ export function buildTreeEmptyContextItems(deps: ContextMenuBuilderDeps): Contex
 }
 
 export function buildTabContextItems(key: string, filePath: string | undefined, deps: ContextMenuBuilderDeps): ContextMenuItem[] {
-  const pane = findTabPane(deps.splitLayout, key) ?? 'left'
-  const paneKeys = deps.splitLayout.panes[pane].tabKeys
+  const leaf = findTabLeaf(deps.splitLayout, key)
+  const paneKeys = leaf?.tabKeys ?? []
   const tabIndex = paneKeys.indexOf(key)
   const hasRightTabs = tabIndex !== -1 && tabIndex < paneKeys.length - 1
+  const otherLeafId = leaf ? getOtherLeafId(deps.splitLayout, leaf.id) : null
   const items: ContextMenuItem[] = [
     { kind: 'action', id: 'close', label: 'Close', icon: 'x', disabled: deps.tabsLocked, onSelect: () => deps.closeNoteTab(key) },
     { kind: 'action', id: 'close-others', label: 'Close others', icon: 'x', disabled: deps.tabsLocked || paneKeys.length <= 1, onSelect: () => deps.closeOtherTabs(key) },
@@ -90,20 +96,46 @@ export function buildTabContextItems(key: string, filePath: string | undefined, 
     items.push({
       kind: 'action',
       id: 'open-split',
-      label: 'Open in split view',
+      label: 'Split right',
       icon: 'columns',
       disabled: deps.tabsLocked || deps.moving,
-      onSelect: () => deps.openSplitForTab(key),
+      onSelect: () => deps.openSplitForTab(key, 'horizontal'),
+    })
+    items.push({
+      kind: 'action',
+      id: 'open-split-down',
+      label: 'Split down',
+      icon: 'columns',
+      disabled: deps.tabsLocked || deps.moving,
+      onSelect: () => deps.openSplitForTab(key, 'vertical'),
     })
   } else {
     items.push({
       kind: 'action',
-      id: pane === 'left' ? 'move-right-pane' : 'move-left-pane',
-      label: pane === 'left' ? 'Move to right pane' : 'Move to left pane',
-      icon: pane === 'left' ? 'arrow-right' : 'arrow-left',
+      id: 'split-right',
+      label: 'Split right',
+      icon: 'columns',
       disabled: deps.tabsLocked || deps.moving,
-      onSelect: () => deps.moveTabAcrossPanes(key, pane === 'left' ? 'right' : 'left'),
+      onSelect: () => deps.openSplitForTab(key, 'horizontal'),
     })
+    items.push({
+      kind: 'action',
+      id: 'split-down',
+      label: 'Split down',
+      icon: 'columns',
+      disabled: deps.tabsLocked || deps.moving,
+      onSelect: () => deps.openSplitForTab(key, 'vertical'),
+    })
+    if (otherLeafId) {
+      items.push({
+        kind: 'action',
+        id: 'move-other-pane',
+        label: 'Move to next pane',
+        icon: 'arrow-right',
+        disabled: deps.tabsLocked || deps.moving,
+        onSelect: () => deps.moveTabAcrossPanes(key, otherLeafId),
+      })
+    }
     items.push({
       kind: 'action',
       id: 'close-split',

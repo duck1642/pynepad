@@ -38,6 +38,7 @@
   import EmptyEditor from './components/EmptyEditor.svelte'
   import EmptyWorkspace from './components/EmptyWorkspace.svelte'
   import PaneTabBar, { type PaneTabEntry } from './components/PaneTabBar.svelte'
+  import SplitBranch from './components/SplitBranch.svelte'
   import { fileIconFor as classifyFileIcon } from './components/fileIcons'
   import { setFileIconColors } from './components/fileIconColors'
   import NoteEditor from './editor/NoteEditor.svelte'
@@ -81,19 +82,27 @@
   } from './app/appTreeOps'
   import {
     activateTab,
-    activeKeyOfFocusedPane,
-    collapseSplit,
-    createSplitLayout,
-    findTabPane,
-    focusPane,
-    moveTabToPane,
-    openTabInFocusedPane,
-    openTabInSplit,
+    activeKeyOfFocusedLeaf,
+    collapseAllToSingleLeaf,
+    createSplitTree,
+    findLeaf,
+    findTabLeaf,
+    focusLeaf,
+    getAllLeaves,
+    getOtherLeafId,
+    isSplitOpen,
+    moveTabToLeaf,
+    openTabInFocusedLeaf,
     removeTabs,
-    type PaneId,
-    type SplitLayoutState,
-  } from './app/splitLayout'
-  import { layoutFromSession, sessionLayoutFromTabs } from './app/sessionLayout'
+    splitLeaf,
+    toSessionTree,
+    updateBranchSizes,
+    type LeafNode,
+    type SplitDirection,
+    type SplitInsertion,
+    type SplitTreeState,
+  } from './app/splitLayoutTree'
+  import { getDraggingTabKey, setDraggingTabKey, TAB_DRAG_MIME } from './app/tabDragState.svelte'
   import { fileOpenKind, formatUnopenableFileMessage, isKnownExternalFile, isMarkdownPath, openWorkspaceFile } from './app/fileActions'
   import AppDialogs from './app/AppDialogs.svelte'
   import { pageWidthPresets, syncWindowBackground, themeTokens, toCssFontStack } from './app/appearance'
@@ -103,20 +112,17 @@
   import { TemplateController } from './app/templateController.svelte'
   import { createDefaultGraphPrefs } from './graph/types'
   import {
+    MINIMUM_EDITOR_WIDTH,
+    MINIMUM_FILES_WIDTH,
+    MINIMUM_SPLIT_EDITOR_WIDTH,
     ACTIVITY_WIDTH,
     visiblePanels,
     DEFAULT_CONTENTS_WIDTH,
     DEFAULT_FILES_WIDTH,
     LAYOUT_CHROME_GAP,
     LAYOUT_HORIZONTAL_PADDING,
-    MINIMUM_EDITOR_WIDTH,
-    MINIMUM_FILES_WIDTH,
-    MINIMUM_SPLIT_EDITOR_WIDTH,
-    beginSplitResize as startSplitResize,
     clampPanelWidth,
-    clampSplitRatio,
     computePanelWidths,
-    handleSplitResizeKeydown as splitResizeKeydown,
   } from './app/paneResize'
   import {
     executeWorkspaceMove,
@@ -168,8 +174,7 @@
     SearchSnapshot,
     SupportedDeletionMode,
   } from './sharedTypes'
-  import type { LocalHistorySnapshot } from './app/bridgeTypes'
-  import type { WorkspaceSession } from './app/sessionLayout'
+  import type { AnyWorkspaceSession, LocalHistorySnapshot } from './app/bridgeTypes'
   import type { DirectorySnapshot, SortMode, TreeContextTarget } from './components/FileTreePanel.svelte'
 
 
@@ -228,7 +233,7 @@
   function toggleGraphView() {
     if (modalOpen) return
     closeOpenPopups()
-    splitLayout = openTabInFocusedPane(splitLayout, GRAPH_TAB_KEY)
+    splitLayout = openTabInFocusedLeaf(splitLayout, GRAPH_TAB_KEY)
     ensureGraphViewLoaded()
   }
 
@@ -311,16 +316,26 @@
   let workspacePicker: HTMLDetailsElement | undefined = $state()
   let commandSearch: CommandSearch | undefined = $state()
   let noteTabs = $state<DocumentTab[]>([])
-  let splitLayout = $state<SplitLayoutState>(createSplitLayout())
-  let splitRatio = $state(0.5)
-  let splitDragging = $state(false)
+  let splitLayout = $state<SplitTreeState>(createSplitTree())
   let splitHostEl = $state<HTMLDivElement | null>(null)
-  let activeTabKey = $derived(activeKeyOfFocusedPane(splitLayout))
-  let splitOpen = $derived(splitLayout.splitOpen)
-  let focusedPane = $derived(splitLayout.focusedPane)
-  let graphTabPane = $derived(findTabPane(splitLayout, GRAPH_TAB_KEY))
-  let graphTabOpen = $derived(graphTabPane !== null)
-  let graphTabActive = $derived(graphTabPane !== null && splitLayout.panes[graphTabPane].activeKey === GRAPH_TAB_KEY)
+  let leafRects = $state<Record<string, { top: number; left: number; width: number; height: number }>>({})
+  type SplitEdge = 'up' | 'down' | 'left' | 'right'
+  const splitEdges: Array<{ id: SplitEdge; direction: SplitDirection; insertion: SplitInsertion }> = [
+    { id: 'left', direction: 'horizontal', insertion: 'before' },
+    { id: 'right', direction: 'horizontal', insertion: 'after' },
+    { id: 'up', direction: 'vertical', insertion: 'before' },
+    { id: 'down', direction: 'vertical', insertion: 'after' },
+  ]
+  let hoveredEdge = $state<{ leafId: string; edge: SplitEdge } | null>(null)
+  let activeDraggedTabKey = $derived(getDraggingTabKey())
+  let allLeaves = $derived(getAllLeaves(splitLayout))
+  let activeTabKey = $derived(activeKeyOfFocusedLeaf(splitLayout))
+  let splitOpen = $derived(isSplitOpen(splitLayout))
+  let focusedPane = $derived(splitLayout.focusedLeafId)
+  let graphTabLeaf = $derived(findTabLeaf(splitLayout, GRAPH_TAB_KEY))
+  let graphTabPane = $derived(graphTabLeaf?.id ?? null)
+  let graphTabOpen = $derived(graphTabLeaf !== null)
+  let graphTabActive = $derived(graphTabLeaf !== null && graphTabLeaf.activeKey === GRAPH_TAB_KEY)
   let diffPayload = $state<{
     title: string
     beforeLabel: string
@@ -404,13 +419,12 @@
   let canGoForward = $derived(navIndex >= 0 && navIndex < navHistory.length - 1)
   let openTabs = $derived(noteTabs.length > 0)
   function isTabVisible(key: string): boolean {
-    return splitLayout.panes.left.activeKey === key
-      || (splitLayout.splitOpen && splitLayout.panes.right.activeKey === key)
+    return allLeaves.some((leaf) => leaf.activeKey === key)
   }
-  function paneEntries(pane: PaneId): PaneTabEntry[] {
+  function leafEntries(leaf: LeafNode): PaneTabEntry[] {
     const byKey = new Map(noteTabs.map((tab) => [tab.key, tab]))
     const entries: PaneTabEntry[] = []
-    for (const key of splitLayout.panes[pane].tabKeys) {
+    for (const key of leaf.tabKeys) {
       if (key === GRAPH_TAB_KEY) {
         entries.push({
           kind: 'graph',
@@ -434,19 +448,110 @@
     }
     return entries
   }
-  let leftPaneTabs = $derived(paneEntries('left'))
-  let rightPaneTabs = $derived(splitOpen ? paneEntries('right') : [])
-  let leftPaneActiveKey = $derived(splitLayout.panes.left.activeKey)
-  function paneActiveKind(pane: PaneId): 'markdown' | 'text' | 'graph' | null {
-    const key = splitLayout.panes[pane].activeKey
+  function leafActiveKind(leaf: LeafNode): 'markdown' | 'text' | 'graph' | null {
+    const key = leaf.activeKey
     if (!key) return null
     if (key === GRAPH_TAB_KEY) return 'graph'
     const tab = noteTabs.find((item) => item.key === key)
     if (!tab) return null
     return isMarkdownPath(tab.path) ? 'markdown' : 'text'
   }
-  let leftActiveKind = $derived(paneActiveKind('left'))
-  let rightActiveKind = $derived(splitOpen ? paneActiveKind('right') : null)
+  function clearSplitDragState() {
+    hoveredEdge = null
+    setDraggingTabKey(null)
+  }
+  function handleEdgeDragOver(event: DragEvent, leafId: string, edge: SplitEdge) {
+    if (tabsLocked || moving) return
+    const key = getDraggingTabKey()
+    if (!key && !event.dataTransfer?.types.includes(TAB_DRAG_MIME)) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    if (hoveredEdge?.leafId !== leafId || hoveredEdge?.edge !== edge) {
+      hoveredEdge = { leafId, edge }
+    }
+  }
+  function handleEdgeDragLeave(event: DragEvent, leafId: string, edge: SplitEdge) {
+    const el = event.currentTarget as HTMLElement | null
+    const next = event.relatedTarget as Node | null
+    if (el && next && el.contains(next)) return
+    if (hoveredEdge?.leafId === leafId && hoveredEdge?.edge === edge) {
+      hoveredEdge = null
+    }
+  }
+  function handleEdgeDrop(event: DragEvent, targetLeafId: string, edge: SplitEdge) {
+    if (tabsLocked || moving) {
+      clearSplitDragState()
+      return
+    }
+    const key = event.dataTransfer?.getData(TAB_DRAG_MIME) || getDraggingTabKey()
+    clearSplitDragState()
+    if (!key) return
+    event.preventDefault()
+    const spec = splitEdges.find((item) => item.id === edge)
+    if (!spec) return
+    void serializeTabAction(async () => {
+      if (tabsLocked || moving) return
+      const sourceLeaf = findTabLeaf(splitLayout, key)
+      if (!sourceLeaf) return
+      // Don't split a leaf that only holds the dragged tab onto its own edge.
+      if (sourceLeaf.id === targetLeafId && sourceLeaf.tabKeys.length <= 1) return
+      const next = splitLeaf(splitLayout, targetLeafId, spec.direction, spec.insertion, key)
+      splitLayout = next
+      recordFocusedTabNavigation(next)
+    })
+  }
+  function measureLeafRects() {
+    const host = splitHostEl
+    if (!host) return
+    const hostRect = host.getBoundingClientRect()
+    const viewports = host.querySelectorAll<HTMLElement>('[data-leaf-viewport]')
+    const next: Record<string, { top: number; left: number; width: number; height: number }> = {}
+    let changed = false
+    for (const el of viewports) {
+      const leafId = el.dataset.leafViewport
+      if (!leafId) continue
+      const r = el.getBoundingClientRect()
+      const entry = {
+        top: r.top - hostRect.top,
+        left: r.left - hostRect.left,
+        width: r.width,
+        height: r.height,
+      }
+      next[leafId] = entry
+      const prev = leafRects[leafId]
+      if (
+        !prev
+        || Math.abs(prev.top - entry.top) > 0.25
+        || Math.abs(prev.left - entry.left) > 0.25
+        || Math.abs(prev.width - entry.width) > 0.25
+        || Math.abs(prev.height - entry.height) > 0.25
+      ) {
+        changed = true
+      }
+    }
+    if (changed || Object.keys(next).length !== Object.keys(leafRects).length) {
+      leafRects = next
+    }
+  }
+  $effect(() => {
+    const host = splitHostEl
+    void splitLayout
+    void allLeaves.length
+    if (!host) return
+    const raf = requestAnimationFrame(measureLeafRects)
+    if (typeof ResizeObserver === 'undefined') {
+      return () => cancelAnimationFrame(raf)
+    }
+    const observer = new ResizeObserver(() => measureLeafRects())
+    observer.observe(host)
+    for (const el of host.querySelectorAll<HTMLElement>('[data-leaf-viewport]')) {
+      observer.observe(el)
+    }
+    return () => {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+    }
+  })
   let lastMarkdownKey = $state<string | null>(null)
   $effect(() => {
     if (activeTab?.kind === 'markdown') lastMarkdownKey = activeTab.key
@@ -455,9 +560,9 @@
     if (activeTab?.kind === 'markdown') return activeTab
     if (activeTabKey !== GRAPH_TAB_KEY) return null
     if (splitOpen) {
-      const otherPane: PaneId = focusedPane === 'left' ? 'right' : 'left'
-      const otherKey = splitLayout.panes[otherPane].activeKey
-      const otherTab = noteTabs.find((tab) => tab.key === otherKey && tab.kind === 'markdown')
+      const otherLeafId = getOtherLeafId(splitLayout, focusedPane)
+      const otherLeaf = otherLeafId ? findLeaf(splitLayout, otherLeafId) : null
+      const otherTab = otherLeaf ? noteTabs.find((tab) => tab.key === otherLeaf.activeKey && tab.kind === 'markdown') : undefined
       if (otherTab) return otherTab
     }
     return noteTabs.find((tab) => tab.key === lastMarkdownKey && tab.kind === 'markdown') ?? null
@@ -581,7 +686,7 @@
       try {
         await serializeTabAction(async () => {
           const id = workspaceId
-          const session = id ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
+          const session = id ? toSessionTree(splitLayout, noteTabs) : null
           sessionPersistencePaused = true
           let closed = false
           try {
@@ -672,8 +777,21 @@
       if (event.button === 3) navigateBack()
       else navigateForward()
     }
+    function onEscapeDrag(event: KeyboardEvent) {
+      if (event.key === 'Escape' && getDraggingTabKey() !== null) clearSplitDragState()
+    }
+    function onWindowBlurDrag() {
+      if (getDraggingTabKey() !== null) clearSplitDragState()
+    }
+    function onWindowDragEnd() {
+      if (getDraggingTabKey() !== null) clearSplitDragState()
+    }
     window.addEventListener('pywebviewready', updateBridgeStatus)
     window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onWindowBlurDrag)
+    window.addEventListener('dragend', onWindowDragEnd)
+    window.addEventListener('drop', onWindowDragEnd)
+    window.addEventListener('keydown', onEscapeDrag, true)
     window.addEventListener('keydown', onCaptureKeydown, true)
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('mousedown', onMouseButtonNavigate, true)
@@ -685,6 +803,10 @@
     return () => {
       window.removeEventListener('pywebviewready', updateBridgeStatus)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onWindowBlurDrag)
+      window.removeEventListener('dragend', onWindowDragEnd)
+      window.removeEventListener('drop', onWindowDragEnd)
+      window.removeEventListener('keydown', onEscapeDrag, true)
       window.removeEventListener('keydown', onCaptureKeydown, true)
       window.removeEventListener('keydown', onKeydown)
       window.removeEventListener('mousedown', onMouseButtonNavigate, true)
@@ -782,7 +904,7 @@
       const isActive = Boolean(selectedWorkspace && notePathKey(path) === notePathKey(selectedWorkspace))
       if (isActive) {
         const previousId = workspaceId
-        const previousSession = previousId ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio) : null
+        const previousSession = previousId ? toSessionTree(splitLayout, noteTabs) : null
         sessionPersistencePaused = true
         workspaceListBusy = true
         try {
@@ -808,7 +930,7 @@
           wsSettings.reset()
           templates.reset()
           sortMode = 'alphabetic'
-          splitRatio = 0.5
+          splitLayout = createSplitTree()
           if (workspacePicker) workspacePicker.open = false
           setWorkspaceMessage('Workspace removed from the list.', 'info')
         } catch (error) {
@@ -857,7 +979,7 @@
     }
   }
 
-  function queueSessionSave(id: string, session: WorkspaceSession): Promise<void> {
+  function queueSessionSave(id: string, session: AnyWorkspaceSession): Promise<void> {
     const api = window.pywebview?.api
     const saveSession = api?.save_session
     if (!api || !saveSession) return Promise.resolve()
@@ -867,7 +989,7 @@
     return pending
   }
 
-  async function writeSessionSnapshot(id: string, session: WorkspaceSession): Promise<void> {
+  async function writeSessionSnapshot(id: string, session: AnyWorkspaceSession): Promise<void> {
     if (id !== sessionReadyWorkspaceId || !window.pywebview?.api?.save_session) return
     try {
       await queueSessionSave(id, session)
@@ -881,7 +1003,7 @@
     const id = workspaceId
     if (!id || id !== sessionReadyWorkspaceId || sessionPersistencePaused) return
     if (!window.pywebview?.api?.save_session) return
-    const session = sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio)
+    const session = toSessionTree(splitLayout, noteTabs)
     const timer = window.setTimeout(() => {
       void writeSessionSnapshot(id, session)
     }, 350)
@@ -1018,13 +1140,13 @@
   const openFileInMutation = (path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation; requestedWorkspaceId?: string | null }) =>
     appOpenFileInMutation(getTabOpsDeps(), path, fragment, options)
 
-  function recordFocusedTabNavigation(layout: SplitLayoutState = splitLayout) {
+  function recordFocusedTabNavigation(layout: SplitTreeState = splitLayout) {
     recordFocusedNav(getTabOpsDeps(), layout)
   }
 
-  function handleFocusPane(pane: PaneId) {
+  function handleFocusPane(leafId: string) {
     if (tabsLocked) return
-    const nextLayout = focusPane(splitLayout, pane)
+    const nextLayout = focusLeaf(splitLayout, leafId)
     if (nextLayout === splitLayout) return
     splitLayout = nextLayout
     recordFocusedTabNavigation(nextLayout)
@@ -1040,56 +1162,42 @@
     })
   }
 
-  function openSplitForTab(key: string) {
+  function openSplitForTab(key: string, direction: SplitDirection = 'horizontal') {
     void serializeTabAction(async () => {
       if (tabsLocked || moving) return
-      const result = openTabInSplit(splitLayout, key)
-      if (!result.ok) {
-        setWorkspaceMessage(result.reason, 'warning')
+      const sourceLeaf = findTabLeaf(splitLayout, key)
+      if (!sourceLeaf) {
+        setWorkspaceMessage('Tab is no longer open.', 'warning')
         return
       }
-      splitLayout = result.state
-      recordFocusedTabNavigation(result.state)
+      const next = splitLeaf(splitLayout, sourceLeaf.id, direction, 'after', key)
+      splitLayout = next
+      recordFocusedTabNavigation(next)
     })
   }
 
-  function moveTabAcrossPanes(key: string, targetPane: PaneId, insertIndex?: number) {
+  function moveTabAcrossPanes(key: string, targetLeafId: string, insertIndex?: number) {
     void serializeTabAction(async () => {
       if (tabsLocked || moving) return
-      const result = moveTabToPane(splitLayout, key, targetPane, insertIndex)
-      if (!result.ok) {
-        setWorkspaceMessage(result.reason, 'warning')
-        return
-      }
-      splitLayout = result.state
-      recordFocusedTabNavigation(result.state)
+      const next = moveTabToLeaf(splitLayout, key, targetLeafId, insertIndex)
+      splitLayout = next
+      recordFocusedTabNavigation(next)
     })
+  }
+
+  function handleResizeBranch(branchId: string, sizes: number[]) {
+    if (tabsLocked) return
+    splitLayout = updateBranchSizes(splitLayout, branchId, sizes)
   }
 
   function closeSplitView() {
     void serializeTabAction(async () => {
       if (tabsLocked || moving) return
-      const result = collapseSplit(splitLayout)
-      if (!result.ok) {
-        setWorkspaceMessage(result.reason, 'warning')
-        return
-      }
-      splitLayout = result.state
-      recordFocusedTabNavigation(result.state)
+      if (!isSplitOpen(splitLayout)) return
+      const next = collapseAllToSingleLeaf(splitLayout)
+      splitLayout = next
+      recordFocusedTabNavigation(next)
     })
-  }
-
-  function beginSplitResize(event: PointerEvent) {
-    startSplitResize(
-      event,
-      splitHostEl,
-      (ratio) => { splitRatio = ratio },
-      (dragging) => { splitDragging = dragging },
-    )
-  }
-
-  function handleSplitResizeKeydown(event: KeyboardEvent) {
-    splitResizeKeydown(event, splitRatio, (ratio) => { splitRatio = ratio })
   }
 
   function navigateBack() {
@@ -1199,25 +1307,18 @@
       return
     }
     const originalWorkspace = workspaceId
-    const sourcePane = focusedPane
+    const sourceLeafId = focusedPane
     await openFile(path, undefined, { newTab: true })
     await serializeTabAction(async () => {
       if (!originalWorkspace || workspaceId !== originalWorkspace || moving || tabsLocked) return
       const tab = noteTabs.find((item) => notePathKey(item.path) === notePathKey(path))
       if (!tab) return
-      const targetPane = sourcePane === 'left' ? 'right' : 'left'
-      const currentPane = findTabPane(splitLayout, tab.key)
-      if (splitLayout.splitOpen && currentPane === targetPane) {
-        splitLayout = activateTab(splitLayout, tab.key)
+      const otherLeafId = getOtherLeafId(splitLayout, sourceLeafId)
+      if (otherLeafId) {
+        splitLayout = moveTabToLeaf(splitLayout, tab.key, otherLeafId)
       } else {
-        const result = splitLayout.splitOpen
-          ? moveTabToPane(splitLayout, tab.key, targetPane)
-          : openTabInSplit(splitLayout, tab.key)
-        if (!result.ok) {
-          setWorkspaceMessage(result.reason, 'warning')
-          return
-        }
-        splitLayout = result.state
+        const targetId = findTabLeaf(splitLayout, tab.key)?.id ?? sourceLeafId
+        splitLayout = splitLeaf(splitLayout, targetId, 'horizontal', 'after', tab.key)
       }
       recordFocusedTabNavigation()
     })
@@ -1249,8 +1350,8 @@
       closeOtherTabs: (key: string) => void closeOtherTabs(key),
       closeTabsToRight: (key: string) => void closeTabsToRight(key),
       closeAllOpenTabs: () => void closeAllOpenTabs(),
-      openSplitForTab: (key: string) => openSplitForTab(key),
-      moveTabAcrossPanes: (key: string, targetPane: PaneId) => moveTabAcrossPanes(key, targetPane),
+      openSplitForTab: (key: string, direction?: SplitDirection) => openSplitForTab(key, direction),
+      moveTabAcrossPanes: (key: string, targetLeafId: string) => moveTabAcrossPanes(key, targetLeafId),
       closeSplitView: () => closeSplitView(),
     }
   }
@@ -1283,8 +1384,6 @@
       setNoteTabs: (v) => { noteTabs = v },
       getSplitLayout: () => splitLayout,
       setSplitLayout: (v) => { splitLayout = v },
-      getSplitRatio: () => splitRatio,
-      setSplitRatio: (v) => { splitRatio = v },
       setMountedTabKeys: (v) => { mountedTabKeys = v },
       pendingInitialSnapshots,
       allocateTabKey: () => `tab-${++nextTabId}`,
@@ -1311,7 +1410,7 @@
         wsSettings.reset()
         templates.reset()
         sortMode = 'alphabetic'
-        splitRatio = 0.5
+        splitLayout = createSplitTree()
       },
       isBlockedForWorkspaceSwitch: () => Boolean(wsSettings.appearanceSaving || wsSettings.deletionModeSaving || wsSettings.defaultNoteModeSaving || moving),
       applyLoadedPreferences: (prefs) => wsSettings.applyLoadedPreferences(prefs as Parameters<typeof wsSettings.applyLoadedPreferences>[0]),
@@ -1766,79 +1865,88 @@
     <section class="document-host" aria-label="Open documents">
       {#if openTabs || graphTabOpen}
         <div
-          class="document-host-grid"
+          class="document-host-tree"
           class:split-open={splitOpen}
+          class:is-dragging-tab={activeDraggedTabKey !== null}
           bind:this={splitHostEl}
-          style:--split-left={`${Math.round(splitRatio * 1000) / 10}fr`}
-          style:--split-right={`${Math.round((1 - splitRatio) * 1000) / 10}fr`}
         >
-          <div class="document-pane pane-left" aria-hidden="true"></div>
-          {#if splitOpen}
-            <div class="document-pane pane-right" aria-hidden="true"></div>
-          {/if}
-          <PaneTabBar
-            pane="left"
-            tabs={leftPaneTabs}
-            activeKey={leftPaneActiveKey}
-            focused={focusedPane === 'left'}
-            {splitOpen}
-            {tabsLocked}
-            activeKind={leftActiveKind}
-            onFocusPane={handleFocusPane}
-            onActivateTab={handleActivatePaneTab}
-            onCloseTab={handleClosePaneTab}
-            onMoveTab={moveTabAcrossPanes}
-            onTabContextMenu={openTabContextMenu}
-            onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
-          />
-          {#if splitOpen}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-            <div
-              class="split-resize-handle"
-              class:dragging={splitDragging}
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize split view"
-              aria-valuenow={Math.round(splitRatio * 100)}
-              aria-valuemin={20}
-              aria-valuemax={80}
-              tabindex="0"
-              onpointerdown={beginSplitResize}
-              onkeydown={handleSplitResizeKeydown}
-            ></div>
-            <PaneTabBar
-              pane="right"
-              tabs={rightPaneTabs}
-              activeKey={splitLayout.panes.right.activeKey}
-              focused={focusedPane === 'right'}
-              {splitOpen}
-              {tabsLocked}
-              activeKind={rightActiveKind}
-              onFocusPane={handleFocusPane}
-              onActivateTab={handleActivatePaneTab}
-              onCloseTab={handleClosePaneTab}
-              onMoveTab={moveTabAcrossPanes}
-              onTabContextMenu={openTabContextMenu}
-              onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
-            />
-          {/if}
-          {#each (splitOpen ? ['left', 'right'] : ['left']) as paneId}
-            {@const pane = paneId as PaneId}
-            {#if !splitLayout.panes[pane].activeKey}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="pane-editor-slot empty-state" class:pane-left={pane === 'left'} class:pane-right={pane === 'right'} data-pane={pane} onpointerdown={() => handleFocusPane(pane)}>
-                <EmptyEditor shortcuts={appSettings.effectiveShortcuts} />
+          <SplitBranch
+            node={splitLayout.root}
+            focusedLeafId={focusedPane}
+            onresizebranch={handleResizeBranch}
+          >
+            {#snippet renderLeaf(leaf)}
+              <div
+                class="split-leaf-pane"
+                class:is-focused={leaf.id === focusedPane}
+                data-pane={leaf.id}
+              >
+                <PaneTabBar
+                  pane={leaf.id}
+                  tabs={leafEntries(leaf)}
+                  activeKey={leaf.activeKey}
+                  focused={focusedPane === leaf.id}
+                  {splitOpen}
+                  {tabsLocked}
+                  activeKind={leafActiveKind(leaf)}
+                  onFocusPane={handleFocusPane}
+                  onActivateTab={handleActivatePaneTab}
+                  onCloseTab={handleClosePaneTab}
+                  onMoveTab={moveTabAcrossPanes}
+                  onTabContextMenu={openTabContextMenu}
+                  onTabContextKeydown={(event, key, filePath) => handleContextKeydown(event, 'Tab actions', () => tabContextItems(key, filePath))}
+                />
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="split-leaf-viewport"
+                  class:is-focused={leaf.id === focusedPane}
+                  data-leaf-viewport={leaf.id}
+                  data-pane={leaf.id}
+                  onpointerdown={() => handleFocusPane(leaf.id)}
+                >
+                  {#if !leaf.activeKey}
+                    <div class="pane-empty-slot">
+                      <EmptyEditor shortcuts={appSettings.effectiveShortcuts} />
+                    </div>
+                  {/if}
+                </div>
               </div>
-            {/if}
-          {/each}
+            {/snippet}
+          </SplitBranch>
+          {#if activeDraggedTabKey !== null}
+            {#each allLeaves as leaf (leaf.id)}
+              {@const overlayRect = leafRects[leaf.id]}
+              {#if overlayRect}
+                <div
+                  class="split-edge-overlay"
+                  data-leaf-overlay={leaf.id}
+                  style={`top:${overlayRect.top}px;left:${overlayRect.left}px;width:${overlayRect.width}px;height:${overlayRect.height}px;`}
+                >
+                  {#each splitEdges as edge (edge.id)}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <div
+                      class={`split-edge-zone edge-${edge.id}`}
+                      class:is-over={hoveredEdge?.leafId === leaf.id && hoveredEdge?.edge === edge.id}
+                      data-split-edge={edge.id}
+                      data-target-leaf={leaf.id}
+                      ondragover={(event) => handleEdgeDragOver(event, leaf.id, edge.id)}
+                      ondragenter={(event) => handleEdgeDragOver(event, leaf.id, edge.id)}
+                      ondragleave={(event) => handleEdgeDragLeave(event, leaf.id, edge.id)}
+                      ondrop={(event) => handleEdgeDrop(event, leaf.id, edge.id)}
+                    ></div>
+                  {/each}
+                </div>
+              {/if}
+            {/each}
+          {/if}
           {#if graphTabActive && graphTabPane}
+            {@const graphRect = leafRects[graphTabPane]}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="pane-editor-slot graph-tab-slot"
-              class:pane-left={graphTabPane === 'left'}
-              class:pane-right={graphTabPane === 'right'}
               class:pane-focused={focusedPane === graphTabPane}
               data-pane={graphTabPane}
+              style={graphRect ? `top:${graphRect.top}px;left:${graphRect.left}px;width:${graphRect.width}px;height:${graphRect.height}px;` : undefined}
               onpointerdown={() => handleFocusPane(graphTabPane)}
               onfocusin={() => handleFocusPane(graphTabPane)}
             >
@@ -1870,17 +1978,19 @@
             </div>
           {/if}
           {#each noteTabs as tab (tab.key)}
-            {@const pane = findTabPane(splitLayout, tab.key) ?? 'left'}
+            {@const leaf = findTabLeaf(splitLayout, tab.key)}
+            {@const pane = leaf?.id ?? focusedPane}
             {@const visible = isTabVisible(tab.key)}
             {@const mounted = visible || mountedTabKeys.has(tab.key)}
+            {@const slotRect = visible ? leafRects[pane] : undefined}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="pane-editor-slot"
-              class:pane-left={pane === 'left'}
-              class:pane-right={pane === 'right'}
               class:pane-focused={pane === focusedPane}
               class:inactive={!visible}
               data-pane={pane}
+              data-tab-key={tab.key}
+              style={slotRect ? `top:${slotRect.top}px;left:${slotRect.left}px;width:${slotRect.width}px;height:${slotRect.height}px;` : undefined}
               onpointerdown={() => handleFocusPane(pane)}
               onfocusin={() => handleFocusPane(pane)}
             >

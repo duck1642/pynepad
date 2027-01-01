@@ -241,7 +241,9 @@ multi = updateBranchSizes(multi, multi.root.id, [30, 70])
 assertTreeInvariants(multi)
 
 const serialized = toSessionTree(multi, tabs)
-assert.equal(serialized.version, 2)
+assert.deepEqual(Object.keys(serialized).sort(), ['focusedPane', 'root'])
+assert.equal('version' in serialized, false)
+assert.equal('focusedLeafId' in serialized, false)
 assert.equal(serialized.root.type, 'branch')
 assertClose(serialized.root.sizes[0], 30)
 assertClose(serialized.root.sizes[1], 70)
@@ -260,8 +262,7 @@ assertTreeInvariants(restored)
 
 // Corrupted session with duplicate path across two leaves is deduplicated.
 const corruptedSession = {
-  version: 2,
-  focusedLeafId: 'dup-2',
+  focusedPane: 'dup-2',
   root: {
     type: 'branch',
     id: 'b-dup',

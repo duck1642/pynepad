@@ -97,13 +97,13 @@
 .note-read pre code .tok-keyword,
 .note-read pre code .tok-operator,
 .note-read pre code .tok-tagName,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-keyword,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-operator,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-tagName { color: var(--warn); }
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-keyword,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-operator,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-tagName { color: var(--warn); }
 .note-read pre code .tok-string,
 .note-read pre code .tok-string2,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-string,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-string2 { color: var(--accent); }
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-string,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-string2 { color: var(--accent); }
 .note-read pre code .tok-number,
 .note-read pre code .tok-bool,
 .note-read pre code .tok-atom,
@@ -111,20 +111,21 @@
 .note-read pre code .tok-className,
 .note-read pre code .tok-propertyName,
 .note-read pre code .tok-attributeName,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-number,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-bool,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-atom,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-typeName,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-className,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-propertyName,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-attributeName { color: var(--link); }
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-number,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-bool,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-atom,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-typeName,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-className,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-propertyName,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-attributeName { color: var(--link); }
 .note-read pre code .tok-comment,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-comment { color: var(--ink-faint); font-style: italic; }
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-comment { color: var(--ink-faint); font-style: italic; }
 .note-read pre code .tok-punctuation,
 .note-read pre code .tok-meta,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-punctuation,
-.note-content.live-preview .cm-lp-codeblock-scroll code .tok-meta { color: var(--ink-faint); }
-.note-read pre code .tok-invalid { color: var(--error); }
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-punctuation,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-meta { color: var(--ink-faint); }
+.note-read pre code .tok-invalid,
+.note-content.live-preview :is(.cm-lp-codeblock-scroll, .cm-lp-text-embed-code) code .tok-invalid { color: var(--error); }
 .note-content.live-preview .cm-lp-codeblock-start {
   border-top: 1px solid var(--border);
   border-radius: 8px 8px 0 0;

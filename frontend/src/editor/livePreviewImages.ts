@@ -1,3 +1,4 @@
+import { foldedRanges } from '@codemirror/language'
 import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
 import type { Range, Transaction } from '@codemirror/state'
 import { isPdfAttachmentPath } from '../app/attachments'
@@ -12,6 +13,17 @@ import type { LivePreviewOptions } from './livePreview'
 export function buildImageBlocks(state: EditorView['state'], options: LivePreviewOptions, fromGrowth = false): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const fmBlockTo = getFrontmatterBlockTo(state)
+  const folds = foldedRanges(state)
+  const isFolded = (pos: number) => {
+    let hit = false
+    folds.between(pos, pos, (from, to) => {
+      if (pos >= from && pos <= to) {
+        hit = true
+        return false
+      }
+    })
+    return hit
+  }
   const tree = getBlockSyntaxTree(state, fromGrowth)
   tree.iterate({
     enter(nodeRef) {
@@ -20,6 +32,7 @@ export function buildImageBlocks(state: EditorView['state'], options: LivePrevie
       const parsed = parseImageSyntax(state.sliceDoc(nodeRef.from, nodeRef.to))
       if (!parsed) return
       const line = state.doc.lineAt(nodeRef.from)
+      if (isFolded(line.to)) return
       const mediaKind = localMediaKind(parsed.src)
       let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget | AttachmentLinkWidget
       if (isMarkdownNoteEmbedPath(parsed.src)) {

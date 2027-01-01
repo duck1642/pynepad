@@ -6,7 +6,7 @@ import { createLinkHandlers } from './livePreviewLinks'
 import { buildInlineDecorations } from './livePreviewInline'
 import { getBlockSyntaxTree, getFrontmatterBlockTo, wrappedCodeBlocksField } from './livePreviewShared'
 import { invertedEffects } from '@codemirror/commands'
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language'
 import {
   EditorSelection,
   EditorState,
@@ -288,7 +288,9 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
       if (tr.reconfigured || tr.effects.some((e) => e.is(treeGrowthEffect) || e.is(refreshImagesEffect))) {
         return buildImageBlocks(tr.state, options, tr.effects.some((e) => e.is(treeGrowthEffect)))
       }
-      if (!tr.docChanged) return deco
+      const foldChanged = tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
+      if (!tr.docChanged && !foldChanged) return deco
+      if (!tr.docChanged && foldChanged) return buildImageBlocks(tr.state, options)
       const mapped = deco.map(tr.changes)
       if (!changeAffectsImages(tr, deco)) return mapped
       return buildImageBlocks(tr.state, options)

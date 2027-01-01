@@ -289,8 +289,24 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         return buildImageBlocks(tr.state, options, tr.effects.some((e) => e.is(treeGrowthEffect)))
       }
       const foldChanged = tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
-      if (!tr.docChanged && !foldChanged) return deco
-      if (!tr.docChanged && foldChanged) return buildImageBlocks(tr.state, options)
+      if (!tr.docChanged && !foldChanged && !tr.selection) return deco
+      if (!tr.docChanged) {
+        if (foldChanged) return buildImageBlocks(tr.state, options)
+        // Rebuild only when a selection change enters or leaves a line containing an embed/image.
+        const prevRanges = tr.startState.selection.ranges
+        const nextRanges = tr.state.selection.ranges
+        let touched = false
+        const touchesImageLine = (selRanges: readonly { from: number; to: number }[]) => {
+          for (const r of selRanges) {
+            const fromLine = tr.state.doc.lineAt(Math.min(r.from, tr.state.doc.length))
+            const toLine = tr.state.doc.lineAt(Math.min(r.to, tr.state.doc.length))
+            if (tr.state.sliceDoc(fromLine.from, toLine.to).includes('![')) return true
+          }
+          return false
+        }
+        if (touchesImageLine(prevRanges) || touchesImageLine(nextRanges)) touched = true
+        return touched ? buildImageBlocks(tr.state, options) : deco
+      }
       const mapped = deco.map(tr.changes)
       if (!changeAffectsImages(tr, deco)) return mapped
       return buildImageBlocks(tr.state, options)

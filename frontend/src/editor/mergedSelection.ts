@@ -542,7 +542,7 @@ const EMBED_SHELL_SELECTOR = '.cm-lp-text-embed-shell, .cm-lp-note-embed-shell, 
 const OUTER_SELECTION_ATTR = 'data-cm-outer-selection'
 
 const embedSelectionSuppressTheme = EditorView.theme({
-  [`[${OUTER_SELECTION_ATTR}="true"]::selection, [${OUTER_SELECTION_ATTR}="true"] *::selection`]: {
+  [`& > .cm-scroller > .cm-content [${OUTER_SELECTION_ATTR}="true"]::selection, & > .cm-scroller > .cm-content [${OUTER_SELECTION_ATTR}="true"] *::selection`]: {
     backgroundColor: 'transparent',
   },
 })

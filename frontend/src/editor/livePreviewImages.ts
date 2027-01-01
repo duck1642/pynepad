@@ -6,7 +6,7 @@ import { localMediaKind } from '../app/media'
 import { isMarkdownNoteEmbedPath } from '../app/markdownNoteEmbeds'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
 import { AttachmentLinkWidget, ImageWidget, MediaWidget, MarkdownNoteEmbedWidget, TextEmbedWidget } from './livePreviewWidgets'
-import { getBlockSyntaxTree, getFrontmatterBlockTo } from './livePreviewShared'
+import { getBlockSyntaxTree, getFrontmatterBlockTo, isCursorOnLine } from './livePreviewShared'
 import { parseImageSyntax } from './livePreviewInline'
 import type { LivePreviewOptions } from './livePreview'
 
@@ -62,13 +62,20 @@ export function buildImageBlocks(state: EditorView['state'], options: LivePrevie
           ? new MediaWidget(resolved, parsed.alt, mediaKind)
           : new ImageWidget(resolved, parsed.alt, state.sliceDoc(nodeRef.from, nodeRef.to), nodeRef.from - line.from)
       }
-      ranges.push(
-        Decoration.widget({
-          widget,
-          block: true,
-          side: 1,
-        }).range(line.to),
-      )
+      const isStandalone = state.sliceDoc(line.from, nodeRef.from).trim() === ''
+        && state.sliceDoc(nodeRef.to, line.to).trim() === ''
+      const active = isCursorOnLine(state, nodeRef.from, nodeRef.to)
+      if (isStandalone) {
+        if (active) {
+          ranges.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to))
+        } else {
+          ranges.push(Decoration.replace({ widget }).range(nodeRef.from, nodeRef.to))
+        }
+      } else if (!active) {
+        ranges.push(Decoration.replace({ widget }).range(nodeRef.from, nodeRef.to))
+      } else {
+        ranges.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to))
+      }
     },
   })
   return Decoration.set(ranges, true)

@@ -234,11 +234,9 @@ export function buildInlineDecorations(view: EditorView, options: LivePreviewOpt
             || isPdfAttachmentPath(parsed.src)
           )
           if (!isEmbed && !options.resolveImageSrc(parsed.src)) return
-          if (!isCursorOnLine(state, from, to)) {
-            ranges.push(HIDE_DECO.range(from, to))
-            return false
+          if (isCursorOnLine(state, from, to)) {
+            ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
           }
-          ranges.push(Decoration.mark({ class: 'cm-lp-syntax' }).range(from, to))
           return false
         }
 

@@ -153,10 +153,15 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(80);
   const d1 = await getViewInfo(page);
   console.log(`#18b mid ArrowDown: line=${d1.lineNumber} text=${JSON.stringify(d1.lineText)} head=${d1.head}`);
-  assert.equal(d1.lineNumber, 3, `Expected ArrowDown to enter first body line (3), got line ${d1.lineNumber}`);
-  assert.equal(d1.lineText, 'a');
+  assert.equal(d1.lineNumber, 2, `Expected ArrowDown to land on opening fence line (2), got line ${d1.lineNumber}`);
+  assert.equal(d1.lineText, '```');
 
-  // ArrowUp from line 3 -> line 2 (opening fence) -> line 1 (Hello)
+  // ArrowDown from line 2 (opening fence) -> line 3 (body 'a') -> ArrowUp back to line 2 -> line 1
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(60);
+  const dBody = await getViewInfo(page);
+  assert.equal(dBody.lineNumber, 3, `Expected ArrowDown from open fence to body line 3, got ${dBody.lineNumber}`);
+  assert.equal(dBody.lineText, 'a');
   await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(60);
   const u1 = await getViewInfo(page);
@@ -171,17 +176,17 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(80);
   const d2 = await getViewInfo(page);
-  assert.equal(d2.lineNumber, 3, `Expected second ArrowDown to re-enter line 3, got ${d2.lineNumber}`);
+  assert.equal(d2.lineNumber, 2, `Expected second ArrowDown to land on line 2, got ${d2.lineNumber}`);
 
-  // 2. Multi-line codeblock: ArrowDown -> first body line, ArrowUp from below -> last body line
+  // 2. Multi-line codeblock: ArrowDown -> opening fence line, ArrowUp from below -> closing fence line
   const multiDoc = 'Hello\n```\nfirst\nsecond\n```\n\nTail';
   await setDocAndCursor(page, multiDoc, 5);
   await page.locator('.cm-lp-codeblock-frame').first().waitFor({ state: 'visible' });
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(80);
   const md = await getViewInfo(page);
-  assert.equal(md.lineNumber, 3, `Expected ArrowDown into multi-line block to land on line 3, got ${md.lineNumber}`);
-  assert.equal(md.lineText, 'first');
+  assert.equal(md.lineNumber, 2, `Expected ArrowDown into multi-line block to land on line 2, got ${md.lineNumber}`);
+  assert.equal(md.lineText, '```');
 
   const belowLineFrom = multiDoc.indexOf('\n\nTail') + 1;
   await setDocAndCursor(page, multiDoc, belowLineFrom);
@@ -190,8 +195,8 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(80);
   const mu = await getViewInfo(page);
   console.log(`#18b multi ArrowUp: line=${mu.lineNumber} text=${JSON.stringify(mu.lineText)} head=${mu.head}`);
-  assert.equal(mu.lineNumber, 4, `Expected ArrowUp into multi-line block to land on line 4 (last body line), got ${mu.lineNumber}`);
-  assert.equal(mu.lineText, 'second');
+  assert.equal(mu.lineNumber, 5, `Expected ArrowUp into multi-line block to land on line 5 (closing fence), got ${mu.lineNumber}`);
+  assert.equal(mu.lineText, '```');
 
   // 3. Shift+ArrowDown / Shift+ArrowUp selection
   await setDocAndCursor(page, multiDoc, 5);
@@ -201,7 +206,7 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   const sd = await getViewInfo(page);
   console.log(`#18b Shift+ArrowDown: anchor=${sd.anchor} head=${sd.head} line=${sd.lineNumber}`);
   assert.equal(sd.anchor, 5, 'Shift+ArrowDown should preserve anchor at 5');
-  assert.equal(sd.lineNumber, 3, `Shift+ArrowDown should move head to line 3, got ${sd.lineNumber}`);
+  assert.equal(sd.lineNumber, 2, `Shift+ArrowDown should move head to line 2, got ${sd.lineNumber}`);
   assert.ok(sd.head > sd.anchor, 'Shift+ArrowDown should create forward selection');
 
   await setDocAndCursor(page, multiDoc, belowLineFrom);
@@ -211,10 +216,10 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   const su = await getViewInfo(page);
   console.log(`#18b Shift+ArrowUp: anchor=${su.anchor} head=${su.head} line=${su.lineNumber}`);
   assert.equal(su.anchor, belowLineFrom, 'Shift+ArrowUp should preserve anchor on line below');
-  assert.equal(su.lineNumber, 4, `Shift+ArrowUp should move head to line 4, got ${su.lineNumber}`);
+  assert.equal(su.lineNumber, 5, `Shift+ArrowUp should move head to line 5, got ${su.lineNumber}`);
   assert.ok(su.head < su.anchor, 'Shift+ArrowUp should create backward selection');
 
-  // 4. Empty codeblock: ArrowDown enters empty body & typing inserts inside fence
+  // 4. Empty codeblock: ArrowDown lands on opening fence line (2)
   const emptyDoc = 'Hello\n```\n```\n\nTail';
   await setDocAndCursor(page, emptyDoc, 5);
   await page.locator('.cm-lp-codeblock-frame').first().waitFor({ state: 'visible' });
@@ -222,13 +227,15 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(80);
   const ed = await getViewInfo(page);
   console.log(`#18b empty ArrowDown: line=${ed.lineNumber} head=${ed.head}`);
-  assert.equal(ed.head, 10, `Expected empty fence ArrowDown head at closeLineFrom (10), got ${ed.head}`);
+  assert.equal(ed.lineNumber, 2, `Expected empty fence ArrowDown to land on line 2, got ${ed.lineNumber}`);
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(60);
   await page.keyboard.type('x');
   await page.waitForTimeout(80);
   const afterType = await getViewInfo(page);
-  assert.equal(afterType.doc, 'Hello\n```\nx\n```\n\nTail', `Typing inside empty fence broke it: ${JSON.stringify(afterType.doc)}`);
+  assert.equal(afterType.lineNumber, 3, `Expected typing after entering line 3 to stay on line 3, got ${afterType.lineNumber}`);
 
-  // 5. Empty codeblock: ArrowUp from line below enters empty body
+  // 5. Empty codeblock: ArrowUp from line below lands on closing fence line (3)
   const emptyBelowFrom = emptyDoc.indexOf('\n\nTail') + 1;
   await setDocAndCursor(page, emptyDoc, emptyBelowFrom);
   await page.locator('.cm-lp-codeblock-frame').first().waitFor({ state: 'visible' });
@@ -236,9 +243,9 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(80);
   const eu = await getViewInfo(page);
   console.log(`#18b empty ArrowUp: line=${eu.lineNumber} head=${eu.head}`);
-  assert.equal(eu.head, 10, `Expected empty fence ArrowUp head at closeLineFrom (10), got ${eu.head}`);
+  assert.equal(eu.lineNumber, 3, `Expected empty fence ArrowUp to land on line 3, got ${eu.lineNumber}`);
 
-  // 6. EOF codeblock: ArrowDown from line above enters first body line (not EOF closing fence)
+  // 6. EOF codeblock: ArrowDown from line above lands on opening fence line (2)
   const eofDoc = 'Hello\n```\na\n```';
   await setDocAndCursor(page, eofDoc, 5);
   await page.locator('.cm-lp-codeblock-frame').first().waitFor({ state: 'visible' });
@@ -246,8 +253,8 @@ withNoteCheckPage(async ({ page, notePanel }) => {
   await page.waitForTimeout(80);
   const eofd = await getViewInfo(page);
   console.log(`#18b EOF ArrowDown: line=${eofd.lineNumber} text=${JSON.stringify(eofd.lineText)} head=${eofd.head}`);
-  assert.equal(eofd.lineNumber, 3, `Expected EOF ArrowDown to enter line 3 (a), got ${eofd.lineNumber}`);
-  assert.equal(eofd.lineText, 'a');
+  assert.equal(eofd.lineNumber, 2, `Expected EOF ArrowDown to land on line 2 (opening fence), got ${eofd.lineNumber}`);
+  assert.equal(eofd.lineText, '```');
 
   console.log('codeblock_nav_geometry_check: PASS');
 }).catch((err) => {

@@ -2,7 +2,7 @@ import { syntaxTree } from '@codemirror/language'
 import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
 import { EditorSelection, type Range } from '@codemirror/state'
 import type { Tree } from '@lezer/common'
-import { CodeBlockWidget, enterEmptyFenceEffect } from './livePreviewWidgets'
+import { CodeBlockWidget } from './livePreviewWidgets'
 import { getFencedCodeInfo, getFrontmatterBlockTo, isCursorInRange, wrappedCodeBlocksField } from './livePreviewShared'
 import { isReadMode } from './readModeState'
 import type { LivePreviewOptions } from './livePreview'
@@ -67,24 +67,11 @@ function handleCodeBlockKeyNav(view: EditorView, event: KeyboardEvent): void {
   const curLine = state.doc.lineAt(sel.head)
   const col = sel.head - curLine.from
 
-  let targetPos: number
-  let extraEffect: ReturnType<typeof enterEmptyFenceEffect.of> | null = null
-
-  if (fence.bodyLineCount === 0) {
-    if (fence.hasClosingFence && fence.openLine.number < state.doc.lines) {
-      const closeLineFrom = state.doc.line(fence.openLine.number + 1).from
-      targetPos = closeLineFrom
-      extraEffect = enterEmptyFenceEffect.of({ openLineTo: fence.openLine.to, closeLineFrom })
-    } else {
-      targetPos = fence.openLine.to
-    }
-  } else {
-    const targetLineNum = direction === 'down'
-      ? fence.bodyLineFrom
-      : fence.bodyLineFrom + fence.bodyLineCount - 1
-    const targetLine = state.doc.line(Math.min(state.doc.lines, Math.max(1, targetLineNum)))
-    targetPos = Math.min(targetLine.to, targetLine.from + col)
-  }
+  const effectiveCloseLine = match.to > match.from && state.sliceDoc(match.to - 1, match.to) === '\n'
+    ? state.doc.lineAt(match.to - 1)
+    : fence.closeLine
+  const targetLine = direction === 'down' ? fence.openLine : effectiveCloseLine
+  const targetPos = Math.min(targetLine.to, targetLine.from + col)
 
   event.preventDefault()
   event.stopPropagation()
@@ -93,7 +80,6 @@ function handleCodeBlockKeyNav(view: EditorView, event: KeyboardEvent): void {
     : EditorSelection.cursor(targetPos)
   view.dispatch({
     selection,
-    effects: extraEffect ? [extraEffect] : [],
     scrollIntoView: true,
   })
 }

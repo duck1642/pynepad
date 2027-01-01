@@ -668,14 +668,27 @@ export function computeInitialPositions(
     }
   }
 
-  // Pass 3: place remaining nodes on a deterministic phyllotaxis spiral ring.
-  const baseRadius = cachedCount > 0 ? Math.max(90, Math.sqrt(K) * 14) : 0
+  // Pass 3: place remaining nodes on a deterministic phyllotaxis spiral ring
+  // sized to the existing cluster, with a hash-based angle offset so a single
+  // newly added node does not always spawn strictly on the +x axis.
+  let meanCachedDist = 0
+  if (cachedCount > 0) {
+    let distSum = 0
+    for (let i = 0; i < K; i++) {
+      if (!placed[i]) continue
+      distSum += Math.hypot(positions[i * 2] - originX, positions[i * 2 + 1] - originY)
+    }
+    meanCachedDist = distSum / cachedCount
+  }
+  const baseRadius = cachedCount > 0 ? Math.max(48, meanCachedDist > 0 ? meanCachedDist * 1.15 : Math.sqrt(K) * 14) : 0
   const spacing = K > 400 ? 18 : 26
   let spiralIdx = 0
   for (let i = 0; i < K; i++) {
     if (placed[i]) continue
     const r = baseRadius + spacing * Math.sqrt(spiralIdx + 0.5)
-    const theta = spiralIdx * GOLDEN_ANGLE
+    const h = hashString(subgraph.paths[i])
+    const angleOffset = ((h & 0xffff) / 0xffff) * Math.PI * 2
+    const theta = angleOffset + spiralIdx * GOLDEN_ANGLE
     positions[i * 2] = originX + Math.cos(theta) * r
     positions[i * 2 + 1] = originY + Math.sin(theta) * r
     placed[i] = 1

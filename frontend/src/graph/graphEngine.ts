@@ -470,8 +470,7 @@ export class GraphEngine {
       }
     }
     const allCached = subgraph.nodeCount > 0 && cachedHits === subgraph.nodeCount
-    const mostlyCached = subgraph.nodeCount > 0 && cachedHits / subgraph.nodeCount >= 0.85
-    const shouldReheat = options?.reheat ?? !mostlyCached
+    const shouldReheat = options?.reheat ?? !allCached
     this.pendingFit = options?.fit ?? true
     this.pendingReheat = shouldReheat
     this.pendingAllCached = allCached

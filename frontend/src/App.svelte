@@ -119,13 +119,18 @@
     rebaseMovedPath,
   } from './app/fileOps'
   import {
-    buildFileContextItems,
-    buildFolderContextItems,
     buildPaletteCommands,
     buildTabContextItems,
-    buildTreeEmptyContextItems,
     isProtectedPath,
   } from './app/menus'
+  import {
+    closeAppContextMenu,
+    handleAppContextKeydown,
+    handleAppGlobalContextMenu,
+    handleAppTreeContextMenu,
+    openAppTabContextMenu,
+    type AppContextMenuDeps,
+  } from './app/appContextMenus'
   import { formatShortcutDisplay } from './app/shortcuts'
   import type { PaletteCommand } from './app/paletteModes'
   import type {
@@ -1403,16 +1408,7 @@
       recordFocusedTabNavigation()
     })
   }
-  function closeContextMenu(restoreFocus = false) {
-    const trigger = contextMenu?.trigger
-    contextMenu = null
-    if (restoreFocus && trigger?.isConnected) trigger.focus()
-  }
-  function showContextMenu(x: number, y: number, label: string, items: ContextMenuItem[], trigger: HTMLElement | null) {
-    if (bulkClose || movePrompt) return
-    contextMenu = { x, y, label, items, trigger }
-  }
-  function contextMenuDeps() {
+  function getContextMenuDeps(): AppContextMenuDeps {
     return {
       tabsLocked,
       moving,
@@ -1421,6 +1417,10 @@
       totalTabs: noteTabs.length + (graphTabOpen ? 1 : 0),
       splitOpen,
       splitLayout,
+      workspaceId,
+      hasBlockingOverlay: () => Boolean(bulkClose || movePrompt),
+      getMenu: () => contextMenu,
+      setMenu: (next) => { contextMenu = next },
       openFile: (path: string) => void openFile(path),
       openFileInNewTab: (path: string) => openFileInNewTabFromMenu(path),
       openFileInSplit: (path: string) => void openFileInSplitFromMenu(path),
@@ -1440,51 +1440,17 @@
       closeSplitView: () => closeSplitView(),
     }
   }
-  function fileContextItems(path: string): ContextMenuItem[] {
-    return buildFileContextItems(path, contextMenuDeps())
-  }
-  function folderContextItems(path: string): ContextMenuItem[] {
-    return buildFolderContextItems(path, contextMenuDeps())
-  }
-  function treeEmptyContextItems(): ContextMenuItem[] {
-    return buildTreeEmptyContextItems(contextMenuDeps())
-  }
-  function tabContextItems(key: string, filePath?: string): ContextMenuItem[] {
-    return buildTabContextItems(key, filePath, contextMenuDeps())
-  }
-  function handleTreeContextMenu(target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) {
-    if (target.kind === 'file') {
-      showContextMenu(x, y, 'File actions', fileContextItems(target.path), trigger)
-    } else if (target.kind === 'folder') {
-      showContextMenu(x, y, 'Folder actions', folderContextItems(target.path), trigger)
-    } else if (workspaceId) {
-      showContextMenu(x, y, 'Workspace tree actions', treeEmptyContextItems(), trigger)
-    }
-  }
-  function openTabContextMenu(event: MouseEvent, key: string, filePath?: string) {
-    event.preventDefault()
-    event.stopPropagation()
-    showContextMenu(event.clientX, event.clientY, 'Tab actions', tabContextItems(key, filePath), event.currentTarget as HTMLElement)
-  }
-  function handleGlobalContextMenu(event: MouseEvent) {
-    if (event.defaultPrevented) return
-    event.preventDefault()
-    if (bulkClose || movePrompt) return
-    const menu = buildTextContextMenu(event)
-    if (!menu) return
-    const coords = event.clientX === 0 && event.clientY === 0
-      ? keyboardContextCoords(menu.trigger)
-      : { x: event.clientX, y: event.clientY }
-    showContextMenu(coords.x, coords.y, menu.label, menu.items, menu.trigger)
-  }
-  function handleContextKeydown(event: KeyboardEvent, label: string, buildItems: () => ContextMenuItem[]) {
-    if (!isContextMenuShortcut(event)) return
-    event.preventDefault()
-    event.stopPropagation()
-    const target = event.currentTarget as HTMLElement
-    const { x, y } = keyboardContextCoords(target)
-    showContextMenu(x, y, label, buildItems(), target)
-  }
+  const tabContextItems = (key: string, filePath?: string): ContextMenuItem[] =>
+    buildTabContextItems(key, filePath, getContextMenuDeps())
+  const closeContextMenu = (restoreFocus = false) => closeAppContextMenu(getContextMenuDeps(), restoreFocus)
+  const handleTreeContextMenu = (target: TreeContextTarget, x: number, y: number, trigger: HTMLElement) =>
+    handleAppTreeContextMenu(getContextMenuDeps(), target, x, y, trigger)
+  const openTabContextMenu = (event: MouseEvent, key: string, filePath?: string) =>
+    openAppTabContextMenu(getContextMenuDeps(), event, key, filePath)
+  const handleGlobalContextMenu = (event: MouseEvent) =>
+    handleAppGlobalContextMenu(getContextMenuDeps(), event)
+  const handleContextKeydown = (event: KeyboardEvent, label: string, buildItems: () => ContextMenuItem[]) =>
+    handleAppContextKeydown(getContextMenuDeps(), event, label, buildItems)
 
   type PreloadedSessionTab = {
     path: string

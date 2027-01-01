@@ -1,4 +1,5 @@
 import { buildImageBlocks, changeAffectsImages } from './livePreviewImages'
+import { livePreviewBackdropLayer } from './livePreviewBackdrop'
 import { buildCodeBlocks } from './livePreviewCode'
 import { createLinkHandlers } from './livePreviewLinks'
 import { buildInlineDecorations } from './livePreviewInline'
@@ -292,6 +293,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     imageBlocksField,
     tableBlocksField,
     codeBlocksField,
+    livePreviewBackdropLayer(),
     createLinkHandlers(options),
   ]
 }

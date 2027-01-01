@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { flushSync, onMount, tick, untrack } from 'svelte'
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
@@ -153,7 +153,6 @@
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
   let prevEditMode: 'live' | 'source' | undefined
-  let modeAnchor: { pos: number; top: number; center?: boolean } | undefined
   let prevMediaUrl: string | undefined
   let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
@@ -195,6 +194,24 @@
   let renderedKey = ''
   let renderedPath = ''
 
+  function syncReadHtml() {
+    const path = session.path
+    if (!path) {
+      rendered = ''
+      renderedKey = ''
+      renderedPath = ''
+      return
+    }
+    const text = session.text
+    const mediaUrl = effectiveMediaUrl
+    const key = `${path}\0${mediaUrl}\0${text}`
+    if (key !== renderedKey) {
+      renderedKey = key
+      renderedPath = path
+      rendered = renderMarkdown(text, path, mediaUrl)
+    }
+  }
+
   $effect.pre(() => {
     const path = session.path
     if (!path) {
@@ -210,14 +227,7 @@
       return
     }
     if (mode !== 'read') return
-    const text = session.text
-    const mediaUrl = effectiveMediaUrl
-    const key = `${path}\0${mediaUrl}\0${text}`
-    if (key !== renderedKey) {
-      renderedKey = key
-      renderedPath = path
-      rendered = renderMarkdown(text, path, mediaUrl)
-    }
+    syncReadHtml()
   })
 
   function refreshOutlineNow(text: string) {
@@ -337,10 +347,15 @@
 
   const readAnchors = ':scope > [data-note-pos]:not(ul,ol), :scope > :is(ul,ol) > li[data-note-pos]'
 
-  // Capture the old layout before Svelte hides the editor or removes the article.
-  // Hybrid anchor (C): if the caret line is visible in the viewport, center it
-  // vertically in the target mode; otherwise preserve the top visible line.
-  function captureModeAnchor(editor: EditorView, article?: HTMLElement): { pos: number; top: number; center?: boolean } | undefined {
+  // Capture the current layout before switching modes.
+  // Keep the visible caret line pinned at its exact viewport Y offset (like Zettlr /
+  // Opensidian) so switching modes feels instantaneous with zero jump; if the caret
+  // is offscreen, preserve the top visible line at its current Y offset.
+  function captureModeAnchor(
+    editor: EditorView,
+    targetMode: NoteMode,
+    article?: HTMLElement,
+  ): { pos: number; top: number } | undefined {
     const scroll = article?.closest('.note-scroll') ?? editor.scrollDOM
     const origin = scroll.getBoundingClientRect().top
     const caretPos = editor.state.selection.main.head
@@ -355,10 +370,10 @@
       }
       if (caretTarget) {
         const fmEnd = Number(caretTarget.dataset.notePosEnd)
-        const isTallFm = Number.isInteger(fmEnd) && fmEnd > 0 && caretTarget.getBoundingClientRect().height > scroll.clientHeight
         const rect = caretTarget.getBoundingClientRect()
-        if (!isTallFm && rect.bottom > origin && rect.top < origin + scroll.clientHeight) {
-          return { pos: caretLine.from, top: scroll.clientHeight / 2, center: true }
+        const isTallFm = Number.isInteger(fmEnd) && fmEnd > 0 && rect.height > scroll.clientHeight
+        if (!isTallFm && rect.top >= origin && rect.bottom <= origin + scroll.clientHeight) {
+          return { pos: caretLine.from, top: rect.top - origin }
         }
       }
     } else {
@@ -366,8 +381,10 @@
       const caretBlock = editor.lineBlockAt(caretLine.from)
       const top = caretBlock.top + start
       const bottom = caretBlock.bottom + start
-      if (bottom > 0 && top < scroll.clientHeight) {
-        return { pos: caretLine.from, top: Math.max(0, (scroll.clientHeight - caretBlock.height) / 2), center: true }
+      if (top >= 0 && bottom <= scroll.clientHeight) {
+        const row = renderedRow(editor, caretLine.from)
+        const pinnedTop = row ? row.getBoundingClientRect().top - origin : top
+        return { pos: caretLine.from, top: pinnedTop }
       }
     }
     if (!scroll.scrollTop) return
@@ -415,7 +432,7 @@
     let line = doc.lineAt(block.from)
     // Keep a partially visible wrapped paragraph in place while it has a full
     // row left. Aligning to the following block shifts it when the text reflows.
-    const keepParagraph = mode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
+    const keepParagraph = targetMode === 'read' && block.height > editor.defaultLineHeight * 1.5 &&
       block.bottom + start > editor.defaultLineHeight
     if (!keepParagraph && block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
       line = doc.line(line.number + 1)
@@ -423,95 +440,97 @@
     return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
   }
 
-  $effect.pre(() => {
-    const next = mode
-    if (prevMode === undefined || prevMode === next) return
-    modeAnchor = untrack(() => captureModeAnchor(view, prevMode === 'read' ? readSurfaceEl : undefined))
-  })
-
-  $effect(() => {
-    const currentMode = mode
-    const currentView = view
-    if (!currentView || prevMode === undefined || prevMode === currentMode) return
-    prevMode = currentMode
-    const anchor = modeAnchor
-    if (currentMode === 'read') {
-      const scroll = readSurfaceEl?.closest('.note-scroll')
-      if (!scroll || !readSurfaceEl) return
-      if (!anchor) {
-        scroll.scrollTop = 0
-        return
-      }
-      let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, readSurfaceEl)
-      if (!target) {
-        for (const block of readSurfaceEl.querySelectorAll<HTMLElement>(readAnchors)) {
-          if (Number(block.dataset.notePos) > anchor.pos) break
-          target = block
-        }
-      }
-      if (target) {
-        const targetRect = target.getBoundingClientRect()
-        const scrollRect = scroll.getBoundingClientRect()
-        const baseTop = scroll.scrollTop + (targetRect.top - scrollRect.top)
-        const fmEnd = Number(target.dataset.notePosEnd)
-        if (!anchor.center && Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
-          const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
-          scroll.scrollTop = Math.max(0, baseTop + ratio * targetRect.height)
-        } else if (anchor.center) {
-          scroll.scrollTop = Math.max(0, baseTop - Math.max(0, (scroll.clientHeight - targetRect.height) / 2))
-        } else {
-          scroll.scrollTop = Math.max(0, baseTop - anchor.top)
-        }
-      } else {
-        scroll.scrollTop = 0
-      }
+  function applyReadAnchor(
+    currentView: EditorView,
+    article: HTMLElement,
+    scroll: Element,
+    anchor: { pos: number; top: number } | undefined,
+  ) {
+    if (!anchor) {
+      scroll.scrollTop = 0
       return
     }
+    let target: HTMLElement | undefined = renderedRow(currentView, anchor.pos, article)
+    if (!target) {
+      for (const block of article.querySelectorAll<HTMLElement>(readAnchors)) {
+        if (Number(block.dataset.notePos) > anchor.pos) break
+        target = block
+      }
+    }
+    if (target) {
+      const targetRect = target.getBoundingClientRect()
+      const scrollRect = scroll.getBoundingClientRect()
+      const baseTop = scroll.scrollTop + (targetRect.top - scrollRect.top)
+      const fmEnd = Number(target.dataset.notePosEnd)
+      if (Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
+        const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
+        scroll.scrollTop = Math.max(0, baseTop + ratio * targetRect.height)
+      } else {
+        scroll.scrollTop = Math.max(0, baseTop - anchor.top)
+      }
+    } else {
+      scroll.scrollTop = 0
+    }
+  }
+
+  function switchToMode(next: NoteMode) {
+    if (next !== 'read') lastEditMode = next
+    if (next === mode) return
+    const currentView = view
+    if (!currentView || !host) {
+      mode = next
+      prevMode = next
+      return
+    }
+    const prev = mode
+    const anchor = captureModeAnchor(currentView, next, prev === 'read' ? readSurfaceEl : undefined)
+    prevMode = next
+
+    if (next === 'read') {
+      // Render Read HTML and align its scrollTop while the Read layer is still
+      // visibility: hidden, then swap visibility atomically in the same tick.
+      syncReadHtml()
+      flushSync()
+      const scroll = readSurfaceEl?.closest('.note-scroll')
+      if (scroll && readSurfaceEl) {
+        applyReadAnchor(currentView, readSurfaceEl, scroll, anchor)
+      }
+      mode = 'read'
+      return
+    }
+
     const pos = anchor?.pos ?? 0
+    // Apply target CSS class and CodeMirror reconfiguration while still hidden
+    // (from Read) or within the same paint frame (Source <-> Live), then force a
+    // synchronous CM6 layout measure via coordsAtPos so scrollTop settles before
+    // the browser paints.
+    host.classList.toggle('live-preview', next === 'live')
     const effects = [
-      anchor?.center
-        ? EditorView.scrollIntoView(pos, { y: 'center' })
-        : EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 }),
+      EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 }),
     ]
-    if (prevEditMode !== currentMode) {
-      prevEditMode = currentMode
-      effects.unshift(livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []))
+    if (prevEditMode !== next) {
+      prevEditMode = next
+      effects.unshift(livePreviewCompartment.reconfigure(next === 'live' ? livePreviewExtensions() : []))
     }
     currentView.dispatch({ effects })
     const scroll = currentView.scrollDOM
-    // scrollIntoView aligns the text cursor, which can be inset from the line box.
     if (anchor) {
-      // Force layout once after dispatch so block heights reflect the new mode,
-      // then apply a single scroll compensation instead of double-measuring.
       const alignAnchor = () => {
-        currentView.lineBlockAtHeight(0)
+        currentView.coordsAtPos(pos)
         const row = renderedRow(currentView, pos)
         const block = currentView.lineBlockAt(pos)
         const top = row?.getBoundingClientRect().top ?? currentView.documentTop + block.top
-        const height = row?.getBoundingClientRect().height ?? block.height
-        const targetTop = anchor.center ? Math.max(0, (scroll.clientHeight - height) / 2) : anchor.top
-        const delta = top - scroll.getBoundingClientRect().top - targetTop
+        const delta = top - scroll.getBoundingClientRect().top - anchor.top
         if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
       }
       alignAnchor()
-      currentView.requestMeasure({
-        read() {
-          const row = renderedRow(currentView, pos)
-          const block = currentView.lineBlockAt(pos)
-          const top = row?.getBoundingClientRect().top ?? currentView.documentTop + block.top
-          const height = row?.getBoundingClientRect().height ?? block.height
-          const targetTop = anchor.center ? Math.max(0, (scroll.clientHeight - height) / 2) : anchor.top
-          return top - scroll.getBoundingClientRect().top - targetTop
-        },
-        write(delta) {
-          if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
-        },
-      })
+      alignAnchor()
     } else {
-      currentView.lineBlockAtHeight(0)
+      currentView.coordsAtPos(0)
       scroll.scrollTop = 0
     }
-  })
+    mode = next
+  }
 
   export function jumpToHeading(id: string) {
     if (mode === 'read') {
@@ -587,7 +606,7 @@
     if (!fragment) return
     await session.waitForLoad()
     if (session.isDisposed) return
-    mode = 'read'
+    switchToMode('read')
     await tick()
     if (session.isDisposed) return
     panel?.querySelector('.note-read')?.querySelector(`#${CSS.escape(fragment)}`)?.scrollIntoView({ block: 'start' })
@@ -597,7 +616,7 @@
     await session.waitForLoad()
     if (session.isDisposed || !view) return
     if (mode === 'read') {
-      mode = 'live'
+      switchToMode('live')
       await tick()
     }
     const clampedLine = Math.max(1, Math.min(view.state.doc.lines, Math.trunc(line) || 1))
@@ -1046,19 +1065,17 @@
   export function reloadAfterMove(expectedContent?: string): Promise<void> { return session.reloadAfterMove(expectedContent) }
   export function toggleReadMode() {
     if (mode === 'read') {
-      mode = lastEditMode
+      switchToMode(lastEditMode)
     } else {
       lastEditMode = mode
-      mode = 'read'
+      switchToMode('read')
     }
   }
   export function toggleSourceLiveMode() {
     if (mode === 'source') {
-      mode = 'live'
-      lastEditMode = 'live'
+      switchToMode('live')
     } else {
-      mode = 'source'
-      lastEditMode = 'source'
+      switchToMode('source')
     }
   }
   export function insertTextAtCursor(text: string): boolean {
@@ -1105,9 +1122,9 @@
     {#if session.path}
       <div class="note-toolbar-actions">
         <div class="note-mode-group" role="group" aria-label="Editor mode">
-          <button onclick={() => { mode = 'source'; lastEditMode = 'source' }} aria-pressed={mode === 'source'} aria-label="Source" title="Source mode (Ctrl+Shift+E)"><Icon name="source-code" size={16} /></button>
-          <button onclick={() => { mode = 'live'; lastEditMode = 'live' }} aria-pressed={mode === 'live'} aria-label="Live" title="Live preview (Ctrl+Shift+E)"><Icon name="rich-page" size={16} /></button>
-          <button onclick={() => mode = 'read'} aria-pressed={mode === 'read'} aria-label="Read" title="Read mode (Ctrl+Shift+M)"><Icon name="book-open" size={16} /></button>
+          <button onclick={() => switchToMode('source')} aria-pressed={mode === 'source'} aria-label="Source" title="Source mode (Ctrl+Shift+E)"><Icon name="source-code" size={16} /></button>
+          <button onclick={() => switchToMode('live')} aria-pressed={mode === 'live'} aria-label="Live" title="Live preview (Ctrl+Shift+E)"><Icon name="rich-page" size={16} /></button>
+          <button onclick={() => switchToMode('read')} aria-pressed={mode === 'read'} aria-label="Read" title="Read mode (Ctrl+Shift+M)"><Icon name="book-open" size={16} /></button>
         </div>
         <details class="note-more-menu" bind:open={moreMenuOpen}>
           <summary aria-label="More note actions" title="More note actions"><Icon name="ellipsis" size={14} /></summary>
@@ -1115,9 +1132,9 @@
             <button class="popup-menu-item note-more-compact-only" disabled={!canGoBack || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateBack?.() }}>Back</button>
             <button class="popup-menu-item note-more-compact-only" disabled={!canGoForward || freezeEditors} onclick={() => { moreMenuOpen = false; onNavigateForward?.() }}>Forward</button>
             <div class="popup-menu-divider note-more-compact-only"></div>
-            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'source'} onclick={() => { moreMenuOpen = false; mode = 'source'; lastEditMode = 'source' }}>Source{#if mode === 'source'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'live'} onclick={() => { moreMenuOpen = false; mode = 'live'; lastEditMode = 'live' }}>Live{#if mode === 'live'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
-            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'read'} onclick={() => { moreMenuOpen = false; mode = 'read' }}>Read{#if mode === 'read'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'source'} onclick={() => { moreMenuOpen = false; switchToMode('source') }}>Source{#if mode === 'source'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'live'} onclick={() => { moreMenuOpen = false; switchToMode('live') }}>Live{#if mode === 'live'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
+            <button class="popup-menu-item note-more-compact-only" aria-pressed={mode === 'read'} onclick={() => { moreMenuOpen = false; switchToMode('read') }}>Read{#if mode === 'read'}<span class="popup-menu-mark"><Icon name="check" size={14} /></span>{/if}</button>
             <div class="popup-menu-divider note-more-compact-only"></div>
             <button class="popup-menu-item" aria-label="Save" disabled={!session.dirty || session.saving || session.conflict || freezeEditors || session.prompt} onclick={() => { moreMenuOpen = false; session.save() }}>Save</button>
             <div class="popup-menu-divider"></div>

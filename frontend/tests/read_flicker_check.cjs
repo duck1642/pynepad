@@ -192,16 +192,12 @@ async function runChecks() {
       const last = samples[samples.length - 1];
       assert.ok(first.anchorTop !== null && last.anchorTop !== null, `${from}->${to} missing anchor: ${JSON.stringify({ first, last })}`);
       const delta = Math.abs(last.anchorTop - first.anchorTop);
-      if (first.anchorIsCaret) {
-        const expectedTop = Math.max(0, (last.viewportHeight - last.anchorHeight) / 2);
-        const centerDelta = Math.abs(last.anchorTop - expectedTop);
-        assert.ok(centerDelta < 4, `${from}->${to} visible caret did not center: got ${last.anchorTop.toFixed(2)}px, expected ${expectedTop.toFixed(2)}px`);
-      } else {
-        assert.ok(delta < 3, `${from}->${to} anchor delta ${delta.toFixed(2)}px >= 3px (${first.anchorTop.toFixed(2)} -> ${last.anchorTop.toFixed(2)})`);
-      }
+      assert.ok(delta < 3, `${from}->${to} anchor delta ${delta.toFixed(2)}px >= 3px (${first.anchorTop.toFixed(2)} -> ${last.anchorTop.toFixed(2)})`);
+      const maxMidDelta = samples.reduce((m, s) => s.anchorTop === null ? m : Math.max(m, Math.abs(s.anchorTop - first.anchorTop)), 0);
+      assert.ok(maxMidDelta < 3, `${from}->${to} mid-frame jump ${maxMidDelta.toFixed(2)}px >= 3px: ${JSON.stringify(samples.map((s) => s.anchorTop))}`);
 
       const maxFrameGap = samples.slice(1).reduce((m, s, i) => Math.max(m, s.t - samples[i].t), 0);
-      console.log(`${needle} ${from}->${to}: ${first.anchorIsCaret ? 'centered' : 'anchored'} top=${last.anchorTop.toFixed(2)}px (delta=${(last.anchorTop - first.anchorTop).toFixed(2)}px), maxFrameGap=${maxFrameGap.toFixed(1)}ms, elapsed=${elapsedMs}ms, zeroFrames=0`);
+      console.log(`${needle} ${from}->${to}: pinned top=${last.anchorTop.toFixed(2)}px (delta=${(last.anchorTop - first.anchorTop).toFixed(2)}px, maxMid=${maxMidDelta.toFixed(2)}px), maxFrameGap=${maxFrameGap.toFixed(1)}ms, elapsed=${elapsedMs}ms, zeroFrames=0`);
       return { delta, maxFrameGap, elapsedMs };
     }
 

@@ -100,9 +100,9 @@
 .note-read :not(pre) > code,
 .note-content.live-preview .cm-lp-inline-code {
   padding: 0.08em 0.34em;
-  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  background: var(--bg-panel);
   color: var(--md-inline-code-color, var(--warn));
   font-family: var(--font-mono);
   font-size: calc(var(--font-size-mono, 14px) * 0.92);

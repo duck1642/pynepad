@@ -80,6 +80,137 @@ export function recordFocusedNav(deps: AppTabOpsDeps, layout: SplitLayoutState =
   if (tab) deps.recordNavigation(tab.path)
 }
 
+export async function appOpenFileInMutation(
+  deps: AppTabOpsDeps,
+  path: string,
+  fragment?: string,
+  options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation; requestedWorkspaceId?: string | null },
+): Promise<void> {
+  const requestedWorkspaceId = options?.requestedWorkspaceId === undefined
+    ? deps.getWorkspaceId()
+    : options.requestedWorkspaceId
+  const newTab = Boolean(options?.newTab)
+  const location = options?.location
+  if (!requestedWorkspaceId || requestedWorkspaceId !== deps.getWorkspaceId() || deps.getTabsLocked()) return
+  const historyIndex = options?.historyDelta === undefined ? undefined : deps.getNavIndex() + options.historyDelta
+  if (historyIndex !== undefined) {
+    const target = deps.getNavHistory()[historyIndex]
+    if (!target) return
+    path = target
+  }
+  deps.setUnopenableFile(null)
+  deps.clearWorkspaceMessage()
+  const markdown = isMarkdownPath(path)
+  if (!markdown && isKnownExternalFile(path)) {
+    if (historyIndex === undefined) await deps.openTreeFile(path)
+    else deps.removeUnavailableHistoryItem(historyIndex)
+    return
+  }
+  const pathKey = deps.notePathKey(path)
+  const noteTabs = deps.getNoteTabs()
+  const existing = noteTabs.find((tab) => deps.notePathKey(tab.path) === pathKey)
+  if (existing) {
+    deps.markTabMounted(existing.key)
+    deps.setSplitLayout(activateTab(deps.getSplitLayout(), existing.key))
+    if (historyIndex === undefined) deps.recordNavigation(existing.path)
+    else deps.setNavIndex(historyIndex)
+    if (location) {
+      await tick()
+      await deps.getEditors()[existing.key]?.navigateToLocation?.(location.line, location.column)
+    } else if (fragment && existing.kind === 'markdown') {
+      await tick()
+      await deps.getEditors()[existing.key]?.navigateToFragment?.(fragment)
+    }
+    return
+  }
+  const key = deps.allocateTabKey()
+  const kind: DocumentKind = markdown ? 'markdown' : 'text'
+  deps.setTabsLocked(true)
+  try {
+    let initialSnapshot: LoadedFileSnapshot | undefined
+    if (kind === 'text') {
+      const api = window.pywebview?.api
+      if (!api?.read_text_file) {
+        if (historyIndex === undefined) await deps.openTreeFile(path)
+        return
+      }
+      try {
+        const result = await readTextFileResultFast(
+          deps.getWorkspaceFileReadUrl(),
+          requestedWorkspaceId,
+          path,
+          () => api.read_text_file!(requestedWorkspaceId, path),
+        )
+        if (requestedWorkspaceId !== deps.getWorkspaceId()) return
+        if (!result.ok) {
+          deps.setUnopenableFile({ path, message: formatUnopenableFileMessage(path, result) })
+          if (historyIndex !== undefined) deps.removeUnavailableHistoryItem(historyIndex)
+          return
+        }
+        initialSnapshot = {
+          path: result.path,
+          content: result.content,
+          version: result.version,
+          has_bom: result.has_bom,
+        }
+      } catch (error) {
+        if (requestedWorkspaceId === deps.getWorkspaceId()) deps.setWorkspaceMessage('Could not open the file.')
+        if (requestedWorkspaceId === deps.getWorkspaceId() && historyIndex !== undefined) {
+          deps.removeUnavailableHistoryItem(historyIndex)
+        }
+        console.error(error)
+        return
+      }
+    }
+    await tick()
+    const activeTabKey = deps.getActiveTabKey()
+    const currentTabs = deps.getNoteTabs()
+    const currentIndex = !newTab && activeTabKey
+      ? currentTabs.findIndex((tab) => tab.key === activeTabKey)
+      : -1
+    const currentTab = currentIndex >= 0 ? currentTabs[currentIndex] : undefined
+    const editors = deps.getEditors()
+    const currentEditor = currentTab ? editors[currentTab.key] : undefined
+    const currentStatus = currentTab ? (currentEditor?.closeStatus() ?? deps.getTabStatuses()[currentTab.key]) : undefined
+    const canReplace = Boolean(
+      currentTab &&
+      !currentEditor?.hasUnsavedWork() &&
+      !currentStatus?.dirty &&
+      !currentStatus?.saving &&
+      !currentStatus?.conflict,
+    )
+    const newEntry: DocumentTab = { key, path, kind }
+    const next = canReplace && currentTab
+      ? currentTabs.map((tab, index) => (index === currentIndex ? newEntry : tab))
+      : [...currentTabs, newEntry]
+    if (!(await deps.updateOpenNotes(next))) return
+    if (canReplace && currentTab) {
+      deps.pendingInitialSnapshots.delete(currentTab.key)
+      const nextStatuses = { ...deps.getTabStatuses() }
+      delete deps.getDocumentInfo()[currentTab.key]
+      delete nextStatuses[currentTab.key]
+      deps.setTabStatuses(nextStatuses)
+      const nextOutlines = { ...deps.getTabOutlines() }
+      delete nextOutlines[currentTab.key]
+      deps.setTabOutlines(nextOutlines)
+    }
+    if (initialSnapshot) deps.pendingInitialSnapshots.set(key, initialSnapshot)
+    deps.setNoteTabs(next)
+    deps.setSplitLayout(openTabInFocusedPane(deps.getSplitLayout(), key, canReplace && currentTab ? currentTab.key : null))
+    if (historyIndex === undefined) deps.recordNavigation(path)
+    else deps.setNavIndex(historyIndex)
+  } finally {
+    deps.setTabsLocked(false)
+  }
+  await deps.checkRegisteredNotes()
+  if (location) {
+    await tick()
+    await deps.getEditors()[key]?.navigateToLocation?.(location.line, location.column)
+  } else if (fragment && kind === 'markdown') {
+    await deps.getEditors()[key]?.navigateToFragment?.(fragment)
+  }
+}
+
 export async function appOpenFile(
   deps: AppTabOpsDeps,
   path: string,
@@ -87,128 +218,9 @@ export async function appOpenFile(
   options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation },
 ): Promise<void> {
   const requestedWorkspaceId = deps.getWorkspaceId()
-  const newTab = Boolean(options?.newTab)
-  const location = options?.location
-  return deps.serializeTabAction(async () => {
-    if (!requestedWorkspaceId || requestedWorkspaceId !== deps.getWorkspaceId() || deps.getTabsLocked()) return
-    const historyIndex = options?.historyDelta === undefined ? undefined : deps.getNavIndex() + options.historyDelta
-    if (historyIndex !== undefined) {
-      const target = deps.getNavHistory()[historyIndex]
-      if (!target) return
-      path = target
-    }
-    deps.setUnopenableFile(null)
-    deps.clearWorkspaceMessage()
-    const markdown = isMarkdownPath(path)
-    if (!markdown && isKnownExternalFile(path)) {
-      if (historyIndex === undefined) await deps.openTreeFile(path)
-      else deps.removeUnavailableHistoryItem(historyIndex)
-      return
-    }
-    const pathKey = deps.notePathKey(path)
-    const noteTabs = deps.getNoteTabs()
-    const existing = noteTabs.find((tab) => deps.notePathKey(tab.path) === pathKey)
-    if (existing) {
-      deps.markTabMounted(existing.key)
-      deps.setSplitLayout(activateTab(deps.getSplitLayout(), existing.key))
-      if (historyIndex === undefined) deps.recordNavigation(existing.path)
-      else deps.setNavIndex(historyIndex)
-      if (location) {
-        await tick()
-        await deps.getEditors()[existing.key]?.navigateToLocation?.(location.line, location.column)
-      } else if (fragment && existing.kind === 'markdown') {
-        await tick()
-        await deps.getEditors()[existing.key]?.navigateToFragment?.(fragment)
-      }
-      return
-    }
-    const key = deps.allocateTabKey()
-    const kind: DocumentKind = markdown ? 'markdown' : 'text'
-    deps.setTabsLocked(true)
-    try {
-      let initialSnapshot: LoadedFileSnapshot | undefined
-      if (kind === 'text') {
-        const api = window.pywebview?.api
-        if (!api?.read_text_file) {
-          if (historyIndex === undefined) await deps.openTreeFile(path)
-          return
-        }
-        try {
-          const result = await readTextFileResultFast(
-            deps.getWorkspaceFileReadUrl(),
-            requestedWorkspaceId,
-            path,
-            () => api.read_text_file!(requestedWorkspaceId, path),
-          )
-          if (requestedWorkspaceId !== deps.getWorkspaceId()) return
-          if (!result.ok) {
-            deps.setUnopenableFile({ path, message: formatUnopenableFileMessage(path, result) })
-            if (historyIndex !== undefined) deps.removeUnavailableHistoryItem(historyIndex)
-            return
-          }
-          initialSnapshot = {
-            path: result.path,
-            content: result.content,
-            version: result.version,
-            has_bom: result.has_bom,
-          }
-        } catch (error) {
-          if (requestedWorkspaceId === deps.getWorkspaceId()) deps.setWorkspaceMessage('Could not open the file.')
-          if (requestedWorkspaceId === deps.getWorkspaceId() && historyIndex !== undefined) {
-            deps.removeUnavailableHistoryItem(historyIndex)
-          }
-          console.error(error)
-          return
-        }
-      }
-      await tick()
-      const activeTabKey = deps.getActiveTabKey()
-      const currentTabs = deps.getNoteTabs()
-      const currentIndex = !newTab && activeTabKey
-        ? currentTabs.findIndex((tab) => tab.key === activeTabKey)
-        : -1
-      const currentTab = currentIndex >= 0 ? currentTabs[currentIndex] : undefined
-      const editors = deps.getEditors()
-      const currentEditor = currentTab ? editors[currentTab.key] : undefined
-      const currentStatus = currentTab ? (currentEditor?.closeStatus() ?? deps.getTabStatuses()[currentTab.key]) : undefined
-      const canReplace = Boolean(
-        currentTab &&
-        !currentEditor?.hasUnsavedWork() &&
-        !currentStatus?.dirty &&
-        !currentStatus?.saving &&
-        !currentStatus?.conflict,
-      )
-      const newEntry: DocumentTab = { key, path, kind }
-      const next = canReplace && currentTab
-        ? currentTabs.map((tab, index) => (index === currentIndex ? newEntry : tab))
-        : [...currentTabs, newEntry]
-      if (!(await deps.updateOpenNotes(next))) return
-      if (canReplace && currentTab) {
-        deps.pendingInitialSnapshots.delete(currentTab.key)
-        const nextStatuses = { ...deps.getTabStatuses() }
-        delete deps.getDocumentInfo()[currentTab.key]
-        delete nextStatuses[currentTab.key]
-        deps.setTabStatuses(nextStatuses)
-        const nextOutlines = { ...deps.getTabOutlines() }
-        delete nextOutlines[currentTab.key]
-        deps.setTabOutlines(nextOutlines)
-      }
-      if (initialSnapshot) deps.pendingInitialSnapshots.set(key, initialSnapshot)
-      deps.setNoteTabs(next)
-      deps.setSplitLayout(openTabInFocusedPane(deps.getSplitLayout(), key, canReplace && currentTab ? currentTab.key : null))
-      if (historyIndex === undefined) deps.recordNavigation(path)
-      else deps.setNavIndex(historyIndex)
-    } finally {
-      deps.setTabsLocked(false)
-    }
-    await deps.checkRegisteredNotes()
-    if (location) {
-      await tick()
-      await deps.getEditors()[key]?.navigateToLocation?.(location.line, location.column)
-    } else if (fragment && kind === 'markdown') {
-      await deps.getEditors()[key]?.navigateToFragment?.(fragment)
-    }
-  })
+  return deps.serializeTabAction(() =>
+    appOpenFileInMutation(deps, path, fragment, { ...options, requestedWorkspaceId }),
+  )
 }
 
 export async function appCloseTabsInMutation(

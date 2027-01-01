@@ -41,7 +41,7 @@ export interface AppSessionOpsDeps {
   applyLoadedPreferences: (prefs: { appearance?: Partial<WorkspaceAppearance>; [key: string]: unknown }) => void
   applySnapshot: (snapshot: TreeSnapshot) => void
   syncTree: () => Promise<boolean>
-  openFile: (path: string) => Promise<void>
+  openFileInMutation: (path: string) => Promise<void>
   notePathKey: (path: string) => string
   serializeTabAction: <T>(action: () => Promise<T>) => Promise<T>
 }
@@ -189,7 +189,7 @@ export async function appSelectWorkspace(deps: AppSessionOpsDeps, path: string):
       await appRestoreWorkspaceSession(deps, snapshot.workspace_id)
       const homepage = typeof preferences.homepage === 'string' ? preferences.homepage.trim() : ''
       if (homepage && deps.getNoteTabs().length === 0 && deps.getWorkspaceId() === snapshot.workspace_id) {
-        await deps.openFile(homepage)
+        await deps.openFileInMutation(homepage)
       }
       if (snapshot.warnings?.length) {
         deps.setWorkspaceMessage(snapshot.warnings.join(' '), 'warning')

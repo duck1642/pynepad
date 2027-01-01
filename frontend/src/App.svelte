@@ -141,6 +141,7 @@
     appCloseTabsInMutation,
     appCloseTabsToRight,
     appOpenFile,
+    appOpenFileInMutation,
     appPreloadSessionTab,
     recordFocusedNav,
     type AppTabOpsDeps,
@@ -518,8 +519,10 @@
   let inputPrompt = $state<InputPromptSpec | null>(null)
   let pendingRemoveWorkspace = $state<string | null>(null)
   let aboutOpen = $state(false)
+  let aboutReturnFocus: HTMLElement | null = null
+  let confirmPrompt = $derived(getConfirmPrompt())
   let inputPromptResolve: ((value: string | null) => void) | undefined
-  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templates.picker))
+  let modalOpen = $derived(Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || settingsTabOpen || diffPayload || localHistoryPayload || templates.picker || aboutOpen || pendingRemoveWorkspace !== null || confirmPrompt))
   $effect(() => {
     if (moving || modalOpen) commandSearch?.close()
   })
@@ -624,7 +627,7 @@
       getActiveTab: () => activeTab,
       getEditor: (key) => editors[key],
       isModalOpen: () => modalOpen,
-      isBlockingPromptOpen: () => Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt),
+      isBlockingPromptOpen: () => Boolean(bulkClose || movePrompt || deletePrompt || inputPrompt || aboutOpen || pendingRemoveWorkspace !== null || confirmPrompt),
       isSettingsTabOpen: () => settingsTabOpen,
       isMoving: () => moving,
       isCreating: () => creating,
@@ -995,6 +998,8 @@
   }
   const openFile = (path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation }) =>
     appOpenFile(getTabOpsDeps(), path, fragment, options)
+  const openFileInMutation = (path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation; requestedWorkspaceId?: string | null }) =>
+    appOpenFileInMutation(getTabOpsDeps(), path, fragment, options)
 
   function recordFocusedTabNavigation(layout: SplitLayoutState = splitLayout) {
     recordFocusedNav(getTabOpsDeps(), layout)
@@ -1109,6 +1114,25 @@
       return owningMenu?.querySelector<HTMLElement>(':scope > summary') ?? null
     }
     return active
+  }
+
+  function openAboutDialog() {
+    if (!aboutOpen) {
+      aboutReturnFocus = resolveSettingsInvoker()
+    }
+    aboutOpen = true
+  }
+
+  function closeAboutDialog() {
+    const target = aboutReturnFocus
+    aboutReturnFocus = null
+    aboutOpen = false
+    if (!target) return
+    requestAnimationFrame(() => {
+      if (target.isConnected && target.getClientRects().length > 0) {
+        target.focus()
+      }
+    })
   }
 
   function openSettingsTab() {
@@ -1276,7 +1300,7 @@
       applyLoadedPreferences: (prefs) => wsSettings.applyLoadedPreferences(prefs as Parameters<typeof wsSettings.applyLoadedPreferences>[0]),
       applySnapshot,
       syncTree,
-      openFile,
+      openFileInMutation,
       notePathKey,
       serializeTabAction,
     }
@@ -1479,7 +1503,7 @@
     onCompareDisk: () => openDiff('disk'),
     onOpenLocalHistory: openLocalHistory,
     onOpenSettings: openSettingsTab,
-    onOpenAbout: () => { aboutOpen = true },
+    onOpenAbout: openAboutDialog,
     onFindInFile: () => { if (activeTabKey) editors[activeTabKey]?.openFind?.() },
     onSearchContent: () => handleOpenSearch('content'),
     onReplaceContent: () => handleOpenSearch('content', { replace: true }),
@@ -2144,22 +2168,19 @@
     onConfirm={() => { void confirmRemoveWorkspace() }}
     onCancel={() => { pendingRemoveWorkspace = null }}
   />
-  {#if getConfirmPrompt()}
-    {@const activeConfirm = getConfirmPrompt()!}
-    <ConfirmDialog
-      open={true}
-      title={activeConfirm.title}
-      message={activeConfirm.message}
-      confirmLabel={activeConfirm.confirmLabel ?? 'Confirm'}
-      cancelLabel={activeConfirm.cancelLabel ?? 'Cancel'}
-      danger={activeConfirm.danger ?? false}
-      onConfirm={() => resolveConfirm(true)}
-      onCancel={() => resolveConfirm(false)}
-    />
-  {/if}
+  <ConfirmDialog
+    open={confirmPrompt !== null}
+    title={confirmPrompt?.title ?? ''}
+    message={confirmPrompt?.message ?? ''}
+    confirmLabel={confirmPrompt?.confirmLabel ?? 'Confirm'}
+    cancelLabel={confirmPrompt?.cancelLabel ?? 'Cancel'}
+    danger={confirmPrompt?.danger ?? false}
+    onConfirm={() => resolveConfirm(true)}
+    onCancel={() => resolveConfirm(false)}
+  />
   <AboutDialog
     open={aboutOpen}
-    onClose={() => { aboutOpen = false }}
+    onClose={closeAboutDialog}
   />
   <ContextMenu
     open={Boolean(contextMenu)}

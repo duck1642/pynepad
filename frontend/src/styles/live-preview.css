@@ -689,7 +689,7 @@
   border-radius: 0 0 7px 7px;
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-active-line {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-panel);
+  background: var(--bg-hover);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-key {
   color: var(--ink-muted);

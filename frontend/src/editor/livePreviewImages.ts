@@ -80,26 +80,38 @@ function changeTouchesFence(tr: Transaction): boolean {
   return touched
 }
 
+function lineRangeAffectsImages(
+  doc: Transaction['state']['doc'],
+  pos: number,
+  endPos: number,
+  existing?: DecorationSet,
+): boolean {
+  const startLine = doc.lineAt(Math.min(pos, doc.length))
+  const endLine = endPos > startLine.to ? doc.lineAt(Math.min(endPos, doc.length)) : startLine
+  if (existing) {
+    let hit = false
+    existing.between(startLine.from, endLine.to, () => {
+      hit = true
+      return false
+    })
+    if (hit) return true
+  }
+  for (let n = startLine.number; n <= endLine.number; n++) {
+    if (doc.line(n).text.includes('![')) return true
+  }
+  return false
+}
+
 export function changeAffectsImages(tr: Transaction, existing: DecorationSet): boolean {
   if (changeTouchesFence(tr)) return true
   let affected = false
-  tr.changes.iterChanges((fromA, toA) => {
+  tr.changes.iterChanges((fromA, toA, fromB, toB) => {
     if (affected) return
-    existing.between(fromA, toA, () => {
+    if (
+      lineRangeAffectsImages(tr.startState.doc, fromA, toA, existing)
+      || lineRangeAffectsImages(tr.state.doc, fromB, toB)
+    ) {
       affected = true
-      return false
-    })
-  })
-  if (affected) return true
-  tr.changes.iterChanges((_fromA, _toA, fromB, toB) => {
-    if (affected) return
-    const startLine = tr.state.doc.lineAt(fromB)
-    const endLine = toB > startLine.to ? tr.state.doc.lineAt(toB) : startLine
-    for (let n = startLine.number; n <= endLine.number; n++) {
-      if (tr.state.doc.line(n).text.includes('![')) {
-        affected = true
-        break
-      }
     }
   })
   return affected

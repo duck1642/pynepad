@@ -1,3 +1,4 @@
+import { ambiguousSetextLinesField } from './livePreviewBlocks'
 import { buildImageBlocks, changeAffectsImages } from './livePreviewImages'
 import { livePreviewBackdropLayer } from './livePreviewBackdrop'
 import { buildCodeBlocks } from './livePreviewCode'
@@ -58,6 +59,7 @@ const TREE_TICK_BUDGET_MS = 30
 const TREE_GROWTH_THRESHOLD = 8192
 
 const treeGrowthEffect = StateEffect.define<null>()
+const refreshInlineAfterComposeEffect = StateEffect.define<null>()
 export const refreshImagesEffect = StateEffect.define<null>()
 export const refreshHighlightsEffect = StateEffect.define<null>()
 export const refreshLinksEffect = StateEffect.define<null>()
@@ -217,14 +219,45 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
   const inlinePlugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
+      private composeRafId: number | null = null
+      private destroyed = false
+      private readonly onCompositionStart = () => {
+        this.cancelComposeRefresh()
+      }
+      private readonly onCompositionEnd = () => {
+        this.scheduleComposeRefresh()
+      }
 
-      constructor(view: EditorView) {
+      constructor(readonly view: EditorView) {
         this.decorations = buildInlineDecorations(view, options)
+        this.view.contentDOM.addEventListener('compositionstart', this.onCompositionStart)
+        this.view.contentDOM.addEventListener('compositionend', this.onCompositionEnd)
+      }
+
+      private cancelComposeRefresh() {
+        if (this.composeRafId !== null) {
+          window.cancelAnimationFrame(this.composeRafId)
+          this.composeRafId = null
+        }
+      }
+
+      private scheduleComposeRefresh() {
+        this.cancelComposeRefresh()
+        if (this.destroyed) return
+        this.composeRafId = window.requestAnimationFrame(() => {
+          this.composeRafId = null
+          if (this.destroyed || !this.view.dom.isConnected || this.view.composing) return
+          this.view.dispatch({
+            effects: refreshInlineAfterComposeEffect.of(null),
+            annotations: Transaction.addToHistory.of(false),
+          })
+        })
       }
 
       update(update: ViewUpdate) {
         if (update.transactions.some((tr) => tr.isUserEvent('input.type.compose'))) {
           if (update.docChanged) this.decorations = this.decorations.map(update.changes)
+          if (!update.view.composing) this.scheduleComposeRefresh()
           return
         }
         const treeGrew = update.transactions.some((tr) => tr.effects.some((e) => e.is(treeGrowthEffect)))
@@ -232,10 +265,18 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
         const highlightsRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshHighlightsEffect)))
         const linksRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLinksEffect)))
         const wrapToggled = update.transactions.some((tr) => tr.effects.some((e) => e.is(toggleCodeWrapEffect)))
+        const composeRefreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshInlineAfterComposeEffect)))
         const reconfigured = update.transactions.some((tr) => tr.reconfigured)
-        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || linksRefreshed || wrapToggled || reconfigured) {
+        if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || treeGrew || imagesRefreshed || highlightsRefreshed || linksRefreshed || wrapToggled || composeRefreshed || reconfigured) {
           this.decorations = buildInlineDecorations(update.view, options)
         }
+      }
+
+      destroy() {
+        this.destroyed = true
+        this.cancelComposeRefresh()
+        this.view.contentDOM.removeEventListener('compositionstart', this.onCompositionStart)
+        this.view.contentDOM.removeEventListener('compositionend', this.onCompositionEnd)
       }
     },
     { decorations: (plugin) => plugin.decorations },
@@ -291,6 +332,7 @@ export function createLivePreviewExtensions(options: LivePreviewOptions): Extens
     treeProgressPlugin,
     frontmatterWrappedField,
     liveFrontmatterField,
+    ambiguousSetextLinesField,
     inlinePlugin,
     imageBlocksField,
     tableBlocksField,

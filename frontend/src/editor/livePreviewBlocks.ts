@@ -68,18 +68,20 @@ export function renderBlockSyntax(
   name: string, from: number, to: number, node: SyntaxNode, state: EditorState,
   visibleFirstLine: number, visibleLastLine: number, ranges: Range<Decoration>[],
   addHideOrSyntax: (from: number, to: number, active: boolean) => void,
+  suppressHeadingLine?: (lineNumber: number) => boolean,
 ): 'handled' | 'skip' | null {
   if (name.startsWith('ATXHeading')) {
     const level = Number(name.slice(10))
     if (level >= 1 && level <= 6) {
-      const firstLine = Math.max(state.doc.lineAt(from).number, visibleFirstLine)
+      const headingLine = state.doc.lineAt(from)
+      const firstLine = Math.max(headingLine.number, visibleFirstLine)
       const lastLine = Math.min(state.doc.lineAt(to).number, visibleLastLine)
       for (let n = firstLine; n <= lastLine; n++) {
         ranges.push(Decoration.line({ class: `cm-lp-heading cm-lp-h${level}` }).range(state.doc.line(n).from))
       }
       const mark = node.getChild('HeaderMark')
       if (mark) {
-        const active = isCursorOnLine(state, from, to)
+        const active = isCursorOnLine(state, from, to) && !(suppressHeadingLine?.(headingLine.number) ?? false)
         const trail = state.sliceDoc(mark.to, mark.to + 1) === ' ' ? 1 : 0
         addHideOrSyntax(mark.from, mark.to + trail, active)
       }

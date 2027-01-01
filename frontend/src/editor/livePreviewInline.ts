@@ -1,6 +1,12 @@
 import { renderInlineFormatting } from './livePreviewFormatting'
 import { renderInlineLink } from './livePreviewLinkRenderer'
 import { renderBlockSyntax } from './livePreviewBlocks'
+import {
+  ensurePointerGestureController,
+  isFormattingRangeSuppressed,
+  isHeadingLineSuppressed,
+  setRefreshEffectFactory,
+} from './livePreviewSelection'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
 import type { Range } from '@codemirror/state'
@@ -10,7 +16,9 @@ import { isMarkdownNoteEmbedPath } from '../app/markdownNoteEmbeds'
 import { isSupportedTextEmbedPath } from '../app/textEmbeds'
 import { BulletWidget, CodeHeaderWidget, TaskCheckboxWidget } from './livePreviewWidgets'
 import { getFrontmatterBlockTo, getFencedCodeInfo, isCursorInRange, isCursorOnLine, wrappedCodeBlocksField } from './livePreviewShared'
-import type { LivePreviewOptions } from './livePreview'
+import { refreshHighlightsEffect, type LivePreviewOptions } from './livePreview'
+
+setRefreshEffectFactory(() => refreshHighlightsEffect.of(null))
 
 const HIDE_DECO = Decoration.replace({})
 const taskTypingLineDeco = Decoration.line({ class: 'cm-lp-task-typing' })
@@ -128,8 +136,11 @@ function supplementMidTypingEmphasis(
 }
 
 export function buildInlineDecorations(view: EditorView, options: LivePreviewOptions): DecorationSet {
+  ensurePointerGestureController(view)
   const { state, visibleRanges } = view
   if (visibleRanges.length === 0) return Decoration.none
+  const suppressHeading = (lineNumber: number) => isHeadingLineSuppressed(view, lineNumber)
+  const suppressRange = (name: string, from: number, to: number) => isFormattingRangeSuppressed(view, name, from, to)
 
   const ranges: Range<Decoration>[] = []
   const maxVisibleTo = visibleRanges.reduce((max, r) => Math.max(max, r.to), 0)
@@ -162,7 +173,7 @@ export function buildInlineDecorations(view: EditorView, options: LivePreviewOpt
         }
         seenNodes.add(nodeKey)
 
-        const blockResult = renderBlockSyntax(name, from, to, node, state, visibleFirstLine, visibleLastLine, ranges, addHideOrSyntax)
+        const blockResult = renderBlockSyntax(name, from, to, node, state, visibleFirstLine, visibleLastLine, ranges, addHideOrSyntax, suppressHeading)
         if (blockResult === 'skip') return false
         if (blockResult === 'handled') return
 
@@ -210,7 +221,7 @@ export function buildInlineDecorations(view: EditorView, options: LivePreviewOpt
           return
         }
 
-        if (renderInlineFormatting(name, from, to, node, state, options, ranges, addHideOrSyntax)) return
+        if (renderInlineFormatting(name, from, to, node, state, options, ranges, addHideOrSyntax, suppressRange)) return
 
         if (renderInlineLink(name, from, to, node, state, options, ranges, addHideOrSyntax)) return
 

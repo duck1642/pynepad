@@ -9,9 +9,10 @@ export function renderInlineFormatting(
   name: string, from: number, to: number, node: SyntaxNode, state: EditorState,
   options: LivePreviewOptions, ranges: Range<Decoration>[],
   addHideOrSyntax: (from: number, to: number, active: boolean) => void,
+  suppressRange?: (name: string, from: number, to: number) => boolean,
 ): boolean {
   if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Strikethrough' || name === 'PyneHighlight') {
-    const active = isCursorInRange(state, from, to)
+    const active = isCursorInRange(state, from, to) && !(suppressRange?.(name, from, to) ?? false)
     const markName = name === 'PyneHighlight' ? 'PyneHighlightMark' : name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
     if (name === 'PyneHighlight') {
       const colorMap = buildHighlightColorMap(options.getHighlightColors?.() ?? DEFAULT_HIGHLIGHT_COLORS)
@@ -67,7 +68,7 @@ export function renderInlineFormatting(
   }
 
   if (name === 'InlineCode') {
-    const active = isCursorInRange(state, from, to)
+    const active = isCursorInRange(state, from, to) && !(suppressRange?.(name, from, to) ?? false)
     const isSelected = (rangeFrom: number, rangeTo: number) =>
       state.selection.ranges.some((r) => !r.empty && r.from < rangeTo && r.to > rangeFrom)
     const marks = node.getChildren('CodeMark')

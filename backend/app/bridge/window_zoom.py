@@ -114,24 +114,50 @@ class WindowZoomMixin(_BridgeBase):
             return
         raw: dict[str, object] = {}
         try:
-            if getattr(window, "minimized", None) is True:
-                return
             native = getattr(window, "native", None)
             native_state = getattr(native, "WindowState", None)
-            if native_state is not None and str(native_state).endswith("Minimized"):
+            native_state_text = str(native_state) if native_state is not None else ""
+            is_maximized: bool | None = None
+            if native_state_text.endswith("Minimized"):
                 return
+            if native_state_text.endswith("Maximized"):
+                is_maximized = True
+            elif native_state_text.endswith("Normal"):
+                is_maximized = False
+            else:
+                if getattr(window, "minimized", None) is True:
+                    return
+                fallback_maximized = getattr(window, "maximized", None)
+                if isinstance(fallback_maximized, bool):
+                    is_maximized = fallback_maximized
+
+            if is_maximized is True:
+                restore_bounds = getattr(native, "RestoreBounds", None)
+                if restore_bounds is not None and not getattr(
+                    restore_bounds, "IsEmpty", False
+                ):
+                    for key, attr in (
+                        ("width", "Width"),
+                        ("height", "Height"),
+                        ("x", "X"),
+                        ("y", "Y"),
+                    ):
+                        value = getattr(restore_bounds, attr, None)
+                        if type(value) is int and (
+                            key not in ("width", "height") or value > 0
+                        ):
+                            raw[key] = value
             for key in ("width", "height", "x", "y"):
+                if key in raw:
+                    continue
                 value = getattr(window, key, None)
                 if type(value) is int:
                     raw[key] = value
             fullscreen = getattr(window, "fullscreen", None)
             if isinstance(fullscreen, bool):
                 raw["fullscreen"] = fullscreen
-            maximized = getattr(window, "maximized", None)
-            if isinstance(maximized, bool):
-                raw["maximized"] = maximized
-            elif native_state is not None:
-                raw["maximized"] = str(native_state).endswith("Maximized")
+            if is_maximized is not None:
+                raw["maximized"] = is_maximized
         except Exception:
             return
         if not raw:

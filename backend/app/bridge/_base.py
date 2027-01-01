@@ -240,7 +240,12 @@ class _BridgeBase:
             raise FileNotFoundError("Linked file does not exist")
         return target
 
-    def _close_workspace(self) -> None:
+    def _close_workspace(self, workspace_id: str | None = None) -> bool:
+        """Close the active workspace (or only if it matches workspace_id)."""
+        if workspace_id is not None and (
+            self._tree is None or self._tree.workspace_id != workspace_id
+        ):
+            return False
         tree, self._tree = self._tree, None
         index, self._index = self._index, None
         self._content_search_cancel.set()
@@ -251,3 +256,4 @@ class _BridgeBase:
             tree.close()
         if index is not None:
             index.close()
+        return tree is not None or index is not None

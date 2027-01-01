@@ -90,7 +90,28 @@ class WorkspaceSettingsMixin(_BridgeBase):
             if len(result) == len(paths):
                 raise ValueError("Workspace is not registered")
             settings["workspaces"] = result
+            last = settings.get("last_workspace")
+            if isinstance(last, str) and self._workspace_path_key(last) == key:
+                settings["last_workspace"] = None
+            active_id: str | None = None
+            if self._tree is not None:
+                matches_active = self._is_active_workspace(workspace_root)
+                if not matches_active:
+                    try:
+                        target_resolved = self._workspace_path_key(
+                            str(Path(workspace_root).expanduser().resolve(strict=False))
+                        )
+                        active_resolved = self._workspace_path_key(
+                            str(self._tree.root.resolve(strict=False))
+                        )
+                        matches_active = target_resolved == active_resolved
+                    except OSError:
+                        matches_active = False
+                if matches_active:
+                    active_id = self._tree.workspace_id
             save_settings(path, settings)
+            if active_id is not None:
+                self._close_workspace(active_id)
             return result
 
     def relocate_workspace(self, old_path: str, new_path: str) -> list[str]:
@@ -136,6 +157,9 @@ class WorkspaceSettingsMixin(_BridgeBase):
                 raise ValueError("Workspace is already registered")
             result = [str(root) if _matches_old(p) else p for p in paths]
             settings["workspaces"] = result
+            last = settings.get("last_workspace")
+            if isinstance(last, str) and _matches_old(last):
+                settings["last_workspace"] = str(root)
             save_settings(path, settings)
             return result
 
@@ -230,6 +254,56 @@ class WorkspaceSettingsMixin(_BridgeBase):
             settings["startup_mode"] = mode
             save_settings(path, settings)
             return mode
+
+    def get_last_workspace(self) -> str | None:
+        """Return the registered path for the last successfully opened workspace, if any."""
+        with self._lock:
+            settings = load_settings(_settings_path())
+            last = settings.get("last_workspace")
+            if not isinstance(last, str) or not last.strip():
+                return None
+            paths = settings.get("workspaces")
+            if not isinstance(paths, list):
+                return None
+            last_key = self._workspace_path_key(last)
+            for entry in paths:
+                if isinstance(entry, str) and self._workspace_path_key(entry) == last_key:
+                    return entry
+            return None
+
+    def set_last_workspace(self, workspace_root: str | None) -> str | None:
+        """Persist the last successfully opened workspace path without reordering workspaces."""
+        if workspace_root is not None and not isinstance(workspace_root, str):
+            raise TypeError("workspace_root must be a string or null")
+        with self._lock:
+            path = _settings_path()
+            settings = load_settings(path)
+            if workspace_root is None or not workspace_root.strip():
+                settings["last_workspace"] = None
+                save_settings(path, settings)
+                return None
+            target = str(Path(workspace_root).expanduser().resolve(strict=False))
+            target_key = self._workspace_path_key(target)
+            stored = target
+            paths = settings.get("workspaces")
+            if isinstance(paths, list):
+                for entry in paths:
+                    if isinstance(entry, str):
+                        try:
+                            entry_resolved = self._workspace_path_key(
+                                str(Path(entry).expanduser().resolve(strict=False))
+                            )
+                        except OSError:
+                            entry_resolved = self._workspace_path_key(entry)
+                        if (
+                            self._workspace_path_key(entry) == target_key
+                            or entry_resolved == target_key
+                        ):
+                            stored = entry
+                            break
+            settings["last_workspace"] = stored
+            save_settings(path, settings)
+            return stored
 
     def set_shortcuts(self, shortcuts: dict[str, str]) -> dict[str, str]:
         """Save application keyboard shortcut overrides."""

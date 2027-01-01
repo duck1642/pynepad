@@ -212,6 +212,7 @@ def default_settings() -> dict[str, object]:
         "selection_toolbar": {"mode": "off", "delay": 500},
         "highlight_colors": [dict(item) for item in DEFAULT_HIGHLIGHT_COLORS],
         "startup_mode": STARTUP_MODE_DEFAULT,
+        "last_workspace": None,
         "window_state": None,
     }
 
@@ -312,6 +313,10 @@ def validate_settings(settings: dict[str, object]) -> None:
     startup_mode = settings["startup_mode"]
     if not isinstance(startup_mode, str) or startup_mode not in STARTUP_MODES:
         raise ValueError("startup_mode must be 'picker' or 'last'")
+
+    last_workspace = settings["last_workspace"]
+    if last_workspace is not None and not isinstance(last_workspace, str):
+        raise ValueError("last_workspace must be a string or null")
 
     window_state = settings["window_state"]
     if window_state is not None:

@@ -132,7 +132,40 @@ class FilesNotesMixin(_BridgeBase):
                 snapshot["warnings"] = warnings
             self._tree = tree
             self._index = index
+            self._record_last_workspace(str(tree.root))
             return snapshot
+
+    def _record_last_workspace(self, workspace_root: str) -> None:
+        """Best-effort update of last_workspace after a successful open."""
+        try:
+            path = _settings_path()
+            settings = load_settings(path)
+            paths = settings.get("workspaces")
+            target_key = self._workspace_path_key(workspace_root)
+            stored = workspace_root
+            if isinstance(paths, list):
+                for entry in paths:
+                    if isinstance(entry, str):
+                        try:
+                            entry_resolved = self._workspace_path_key(
+                                str(Path(entry).expanduser().resolve(strict=False))
+                            )
+                        except OSError:
+                            entry_resolved = self._workspace_path_key(entry)
+                        if (
+                            self._workspace_path_key(entry) == target_key
+                            or entry_resolved == target_key
+                        ):
+                            stored = entry
+                            break
+            if settings.get("last_workspace") != stored:
+                settings["last_workspace"] = stored
+                from backend.app.settings import save_settings
+
+                save_settings(path, settings)
+        except Exception:
+            # Never fail opening a workspace because settings could not be updated.
+            pass
 
     def get_tree(self, workspace_id: str) -> TreeSnapshot:
         with self._lock:
@@ -161,7 +194,7 @@ class FilesNotesMixin(_BridgeBase):
     def close_workspace(self, workspace_id: str) -> None:
         with self._lock:
             self._require_tree(workspace_id)
-            self._close_workspace()
+            self._close_workspace(workspace_id)
 
     def get_session(self, workspace_id: str) -> recovery.WorkspaceSession | None:
         with self._lock:

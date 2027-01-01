@@ -113,7 +113,7 @@ class WorkspaceListTests(unittest.TestCase):
             self.bridge.add_workspace(str(self.root / "missing"))
         self.assertEqual(len(load_settings(self.settings)["workspaces"]), 1)
 
-    def test_active_workspace_relocate_blocked_while_open_but_remove_keeps_session(self) -> None:
+    def test_active_workspace_relocate_blocked_while_open_and_remove_closes_session(self) -> None:
         other = self.root / "other"
         other.mkdir()
         root = str(self.workspace.resolve())
@@ -123,8 +123,11 @@ class WorkspaceListTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Close or switch"):
             self.bridge.relocate_workspace(root, other_resolved)
         self.assertEqual(self.bridge.remove_workspace(root), [])
+        self.assertIsNone(self.bridge._tree)
+        self.assertIsNone(self.bridge._index)
+        with self.assertRaisesRegex(ValueError, "no longer active"):
+            self.bridge.close_workspace(snap["workspace_id"])
         self.bridge.add_workspace(root)
-        self.bridge.close_workspace(snap["workspace_id"])
         self.assertEqual(self.bridge.relocate_workspace(root, other_resolved), [other_resolved])
         self.assertEqual(self.bridge.remove_workspace(other_resolved), [])
 

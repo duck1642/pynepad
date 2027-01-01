@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { styleSelectionRects } from '../src/editor/mergedSelection.ts'
+import { buildSelectionClipShape, styleSelectionRects } from '../src/editor/mergedSelection.ts'
 
 const require = createRequire(import.meta.url)
 const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs')
@@ -24,6 +24,7 @@ const inwardStep = styleSelectionRects([
 ])
 assert.equal(inwardStep[0].bottomRight, 'internal', 'a lower row that extends farther right creates an inward corner above')
 assert.equal(inwardStep[1].topLeft, 'internal', 'a lower row inset on the left creates an inward corner')
+assert.match(buildSelectionClipShape(inwardStep)?.path ?? '', /Q/, 'continuous rows use a rounded compound clip path')
 
 const oppositeStep = styleSelectionRects([
   { left: 30, top: 0, right: 130, bottom: 20 },
@@ -42,6 +43,7 @@ assert.deepEqual(disjointVisualRow.map(rect => corners(rect)), [
   ['flat', 'flat', 'flat', 'flat'],
   ['flat', 'flat', 'flat', 'flat'],
 ], 'disjoint pieces stay square instead of visually bridging a gap')
+assert.doesNotMatch(buildSelectionClipShape(disjointVisualRow)?.path ?? '', /Q/, 'complex disjoint rows keep square path corners')
 
 const separatedRows = styleSelectionRects([
   { left: 10, top: 0, right: 100, bottom: 20 },
@@ -68,22 +70,23 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
     const mergedLayer = root.querySelector('.cm-merged-selection-layer')
     const nativeLayer = root.querySelector('.cm-selectionLayer')
     const nativeBackground = nativeLayer?.querySelector('.cm-selectionBackground')
-    const basePieces = Array.from(mergedLayer?.querySelectorAll('[data-selection-piece="base"]') ?? [])
-    const cutouts = Array.from(mergedLayer?.querySelectorAll('[data-selection-piece="inner-cutout"]') ?? [])
+    const shapes = Array.from(mergedLayer?.querySelectorAll('.cm-merged-selection-shape') ?? [])
+    const shape = shapes[0]
     const inlineSelection = view.state.selection.main
     return {
       layerInsideView: Boolean(view.dom.querySelector('.cm-merged-selection-layer')),
       hasSvg: Boolean(mergedLayer?.querySelector('svg')),
       hasSelectionBackground: Boolean(nativeBackground),
       nativeBackgroundColor: nativeBackground ? getComputedStyle(nativeBackground).backgroundColor : null,
-      pieceCount: basePieces.length,
-      cutoutCount: cutouts.length,
+      shapeCount: shapes.length,
+      clipPath: shape?.style.clipPath ?? '',
+      hasOpaqueCutout: Boolean(mergedLayer?.querySelector('.cm-merged-selection-inner-cutout')),
       selectedTextLength: view.state.doc.sliceString(inlineSelection.from, inlineSelection.to).length,
-      firstPiece: basePieces[0] ? {
-        left: Number.parseFloat(basePieces[0].style.left),
-        top: Number.parseFloat(basePieces[0].style.top),
-        width: Number.parseFloat(basePieces[0].style.width),
-        height: Number.parseFloat(basePieces[0].style.height),
+      shapeBounds: shape ? {
+        left: Number.parseFloat(shape.style.left),
+        top: Number.parseFloat(shape.style.top),
+        width: Number.parseFloat(shape.style.width),
+        height: Number.parseFloat(shape.style.height),
       } : null,
       contentWidth: view.contentDOM.clientWidth,
     }
@@ -93,9 +96,11 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
   assert.equal(initial.hasSvg, false, 'selection paint no longer uses an SVG overlay')
   assert.equal(initial.hasSelectionBackground, true, 'CodeMirror selection state remains the source of selected ranges')
   assert.equal(initial.nativeBackgroundColor, 'rgba(0, 0, 0, 0)', 'native CM rectangles are transparent behind custom paint')
+  assert.equal(initial.hasOpaqueCutout, false, 'concave corners do not paint over the editor surface')
   assert.ok(initial.selectedTextLength > 200)
-  assert.ok(initial.pieceCount >= 3, 'multi-line document selection is painted from measured visual-line rectangles')
-  assert.ok(initial.firstPiece.width > 0 && initial.firstPiece.height > 0)
+  assert.equal(initial.shapeCount, 1, 'one selection range is painted as one measured compound shape')
+  assert.match(initial.clipPath, /^path\(/, 'selection geometry is clipped with a CSS path')
+  assert.ok(initial.shapeBounds.width > 0 && initial.shapeBounds.height > 0)
 
   const screenshotDir = process.env.SCREENSHOT_DIR
   if (screenshotDir) {
@@ -121,22 +126,19 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
 
     const highlight = root.querySelector('.cm-lp-highlight')
     const inlineCode = root.querySelector('.cm-lp-inline-code')
-    const cutouts = Array.from(root.querySelectorAll('.cm-merged-selection-inner-cutout'))
+    const shape = root.querySelector('.cm-merged-selection-shape')
     return {
-      cutoutCount: cutouts.length,
+      clipPath: shape?.style.clipPath ?? '',
+      hasOpaqueCutout: Boolean(root.querySelector('.cm-merged-selection-inner-cutout')),
       highlightCount: root.querySelectorAll('.cm-lp-highlight').length,
       inlineCodeCount: root.querySelectorAll('.cm-lp-inline-code').length,
       highlightBackground: highlight ? getComputedStyle(highlight).backgroundColor : null,
       inlineCodeBackground: inlineCode ? getComputedStyle(inlineCode).backgroundColor : null,
-      cutoutDimensions: cutouts.map(el => ({
-        width: Number.parseFloat(el.style.width),
-        height: Number.parseFloat(el.style.height),
-        radii: [el.style.borderTopLeftRadius, el.style.borderTopRightRadius, el.style.borderBottomRightRadius, el.style.borderBottomLeftRadius],
-      })),
     }
   })
-  assert.ok(inlineProbe.cutoutCount > 0, 'partial adjacent lines produce an internal corner cutout')
-  assert.ok(inlineProbe.cutoutDimensions.some(item => item.radii.includes('3px')), 'internal corner cutouts retain a 3px rounded notch')
+  assert.match(inlineProbe.clipPath, /^path\(/, 'partial adjacent lines produce a clipped concave shape')
+  assert.match(inlineProbe.clipPath, /Q/, 'concave corners use a transparent rounded path edge')
+  assert.equal(inlineProbe.hasOpaqueCutout, false, 'the transparent clip leaves active-line and other backgrounds uncovered')
   assert.ok(inlineProbe.highlightCount > 0, 'selection does not remove Live Preview highlight decoration')
   assert.ok(inlineProbe.inlineCodeCount > 0, 'selection does not remove inline code decoration')
   assert.ok(!/transparent|rgba\(0, 0, 0, 0\)/.test(inlineProbe.highlightBackground), 'highlight background remains painted above the selection layer')
@@ -154,7 +156,7 @@ await withLivePreviewPage(async ({ page, panel, pageErrors }) => {
     if (!view) throw new Error('CodeMirror view unavailable')
     view.dispatch({ selection: { anchor: 0, head: 0 } })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    return root.querySelectorAll('.cm-merged-selection-layer [data-selection-piece="base"]').length
+    return root.querySelectorAll('.cm-merged-selection-layer .cm-merged-selection-shape').length
   })
   assert.equal(cleared, 0, 'empty selection removes the custom paint through the CM layer update')
   assert.deepEqual(pageErrors, [], 'headless selection fixture has no page errors')

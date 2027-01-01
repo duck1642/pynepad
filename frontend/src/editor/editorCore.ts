@@ -434,18 +434,9 @@ export const pyneEditorTheme = EditorView.theme({
     position: 'absolute',
     top: '0',
     left: '0',
-    width: '0',
-    height: '0',
-    overflow: 'visible',
-    pointerEvents: 'none',
-  },
-  '.cm-merged-selection-piece': {
-    position: 'absolute',
     backgroundColor: 'var(--bg-selection)',
+    clipPath: 'none',
     pointerEvents: 'none',
-  },
-  '.cm-merged-selection-inner-cutout': {
-    backgroundColor: 'var(--bg-paper)',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',

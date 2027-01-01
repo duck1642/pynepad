@@ -85,7 +85,7 @@ const { maybeScreenshot, withLivePreviewPage } = require('./helpers/livePreviewF
     assert.equal((await copyPreviewBtn.textContent()).trim(), '', 'Copy preview button is icon-only');
     assert.equal(await livePythonEmbed.locator('.cm-lp-text-embed-status[role="status"]').textContent(), 'Could not copy this preview.');
     await page.evaluate(() => { window.__clipboardShouldFail = false; });
-    await livePythonEmbed.getByRole('button', { name: 'Open src/example.py' }).click();
+    await livePythonEmbed.getByRole('button', { name: 'Open file' }).click();
     await page.locator('.note-panel[data-note-path="src/example.py"][data-editor-kind="text"]').waitFor();
     await page.getByRole('button', { name: 'live.md', exact: true }).click();
     await panel.locator('.note-content.live-preview .cm-content').waitFor();

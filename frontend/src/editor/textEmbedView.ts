@@ -107,8 +107,8 @@ export function createTextEmbedView(
     const open = document.createElement('button')
     open.type = 'button'
     open.className = `${prefix}-text-embed-open cm-lp-code-copy`
-    open.title = `Open ${data.path}`
-    open.setAttribute('aria-label', `Open ${data.path}`)
+    open.title = 'Open file'
+    open.setAttribute('aria-label', 'Open file')
     open.appendChild(makeEmbedIcon('external-link'))
     open.addEventListener('mousedown', (event) => event.preventDefault())
     open.addEventListener('click', (event) => {

@@ -1,0 +1,88 @@
+import { Decoration, type DecorationSet, type EditorView } from '@codemirror/view'
+import type { Range, Transaction } from '@codemirror/state'
+import { isPdfAttachmentPath } from '../app/attachments'
+import { localMediaKind } from '../app/media'
+import { isMarkdownNoteEmbedPath } from '../app/markdownNoteEmbeds'
+import { isSupportedTextEmbedPath } from '../app/textEmbeds'
+import { AttachmentLinkWidget, ImageWidget, MediaWidget, MarkdownNoteEmbedWidget, TextEmbedWidget } from './livePreviewWidgets'
+import { getBlockSyntaxTree, getFrontmatterBlockTo } from './livePreviewShared'
+import { parseImageSyntax } from './livePreviewInline'
+import type { LivePreviewOptions } from './livePreview'
+
+export function buildImageBlocks(state: EditorView['state'], options: LivePreviewOptions, fromGrowth = false): DecorationSet {
+  const ranges: Range<Decoration>[] = []
+  const fmBlockTo = getFrontmatterBlockTo(state)
+  const tree = getBlockSyntaxTree(state, fromGrowth)
+  tree.iterate({
+    enter(nodeRef) {
+      if (nodeRef.name !== 'Image') return
+      if (fmBlockTo > 0 && nodeRef.from < fmBlockTo) return false
+      const parsed = parseImageSyntax(state.sliceDoc(nodeRef.from, nodeRef.to))
+      if (!parsed) return
+      const line = state.doc.lineAt(nodeRef.from)
+      const mediaKind = localMediaKind(parsed.src)
+      let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget | AttachmentLinkWidget
+      if (isMarkdownNoteEmbedPath(parsed.src)) {
+        widget = new MarkdownNoteEmbedWidget(
+          parsed.src,
+          parsed.alt,
+          options.notePath,
+          () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
+          options.renderMarkdownNoteEmbed,
+          options.onMarkdownNoteEmbedMounted,
+          options.getMediaUrl?.() ?? '',
+        )
+      } else if (isSupportedTextEmbedPath(parsed.src)) {
+        widget = new TextEmbedWidget(
+          parsed.src,
+          parsed.alt,
+          options.notePath,
+          () => options.loadTextEmbed(parsed.src, parsed.alt, options.notePath),
+          options.onOpenTextFile,
+        )
+      } else if (isPdfAttachmentPath(parsed.src)) {
+        widget = new AttachmentLinkWidget(parsed.src, parsed.alt, (source) => options.onOpenLink(source, { newTab: false }))
+      } else {
+        const resolved = options.resolveImageSrc(parsed.src)
+        if (!resolved) return
+        widget = mediaKind
+          ? new MediaWidget(resolved, parsed.alt, mediaKind)
+          : new ImageWidget(resolved, parsed.alt, state.sliceDoc(nodeRef.from, nodeRef.to), nodeRef.from - line.from)
+      }
+      ranges.push(
+        Decoration.widget({
+          widget,
+          block: true,
+          side: 1,
+        }).range(line.to),
+      )
+    },
+  })
+  return Decoration.set(ranges, true)
+}
+
+export function changeAffectsImages(tr: Transaction, existing: DecorationSet): boolean {
+  let affected = false
+  tr.changes.iterChanges((fromA, toA) => {
+    if (affected) return
+    existing.between(fromA, toA, () => {
+      affected = true
+      return false
+    })
+  })
+  if (affected) return true
+  tr.changes.iterChanges((_fromA, _toA, fromB, toB) => {
+    if (affected) return
+    const startLine = tr.state.doc.lineAt(fromB)
+    const endLine = toB > startLine.to ? tr.state.doc.lineAt(toB) : startLine
+    for (let n = startLine.number; n <= endLine.number; n++) {
+      if (tr.state.doc.line(n).text.includes('![')) {
+        affected = true
+        break
+      }
+    }
+  })
+  return affected
+}
+
+

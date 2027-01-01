@@ -359,12 +359,12 @@ const IMAGE_HEIGHT_CACHE = new Map<string, number>()
 const DEFAULT_IMAGE_HEIGHT = 180
 
 export class ImageWidget extends WidgetType {
-  constructor(readonly src: string, readonly alt: string) {
+  constructor(readonly src: string, readonly alt: string, readonly source: string, readonly sourceOffset: number) {
     super()
   }
 
   eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.alt === this.alt
+    return other.src === this.src && other.alt === this.alt && other.source === this.source && other.sourceOffset === this.sourceOffset
   }
 
   override get estimatedHeight(): number {
@@ -374,6 +374,16 @@ export class ImageWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'cm-lp-image-block'
+    wrap.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return
+      const line = view.state.doc.lineAt(view.posAtDOM(wrap))
+      const offset = line.text.slice(this.sourceOffset, this.sourceOffset + this.source.length) === this.source
+        ? this.sourceOffset : -1
+      if (offset < 0) return
+      event.preventDefault()
+      view.dispatch({ selection: { anchor: line.from + offset, head: line.from + offset + this.source.length } })
+      view.focus()
+    })
     wrap.style.minHeight = `${IMAGE_HEIGHT_CACHE.get(this.src) ?? DEFAULT_IMAGE_HEIGHT}px`
     const img = document.createElement('img')
     img.src = this.src

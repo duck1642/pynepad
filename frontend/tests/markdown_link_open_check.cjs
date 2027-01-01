@@ -35,7 +35,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     const source = page.locator('.note-panel[data-note-path="note.md"]');
     const missingLink = source.locator('.cm-lp-link', { hasText: 'Missing' });
     await missingLink.waitFor();
-    await missingLink.click();
+    await missingLink.click({ modifiers: ['Control'] });
     const sourceAlert = source.getByRole('alert');
     await sourceAlert.getByText('Linked target is missing or is not a file: missing.md. Check the link target.', { exact: true }).waitFor();
     assert.equal(await page.locator('.document-tab-select').count(), 1);
@@ -43,7 +43,7 @@ const { withNoteCheckPage } = require('./helpers/noteCheckFixture.cjs');
     assert.ok(!(await page.evaluate(() => window.linkReadCalls)).includes('missing.md'));
 
     const outsideLink = source.locator('.cm-lp-link', { hasText: 'Outside' });
-    await outsideLink.click();
+    await outsideLink.click({ modifiers: ['Control'] });
     await sourceAlert.getByText('Could not open the link.', { exact: true }).waitFor();
     assert.equal(await page.locator('.document-tab-select').count(), 1);
     assert.ok(!(await page.evaluate(() => window.linkReadCalls)).includes('outside.md'));

@@ -136,25 +136,26 @@ const { maybeScreenshot, withLivePreviewPage } = require('./helpers/livePreviewF
     await page.waitForTimeout(100);
     assert.equal(await firstCheckbox.isChecked(), true);
 
-    // 5. Pointerdown freeze check on Heading One
+    // 5. Selection changes reveal the active heading without a timer.
     const h1Line = panel.locator('.cm-lp-h1');
     await h1Line.scrollIntoViewIfNeeded();
     const h1Box = await h1Line.boundingBox();
     await page.mouse.move(h1Box.x + 12, h1Box.y + h1Box.height / 2);
     await page.mouse.down();
     await page.waitForTimeout(40);
-    // While held down, "# " must still be hidden
-    assert.equal(await h1Line.textContent(), 'Heading One');
+    assert.equal(await h1Line.textContent(), '# Heading One');
     await page.mouse.up();
     await page.waitForTimeout(180);
     // After release, "# " reveals
     assert.equal(await h1Line.textContent(), '# Heading One');
 
-    // 6. Idle link has pointer cursor and plain left-click opens target.md; moving cursor inside reveals syntax with text cursor
+    // 6. Plain click edits the link; Ctrl-click opens it in the current tab.
     const linkEl = panel.locator('.cm-lp-link', { hasText: 'Target Note' });
-    assert.equal(await linkEl.evaluate((el) => getComputedStyle(el).cursor), 'pointer');
+    assert.equal(await linkEl.evaluate((el) => getComputedStyle(el).cursor), 'text');
     const pausesBeforeTabSwitch = await page.evaluate(() => window.__mediaPauseCount);
     await linkEl.click();
+    assert.ok((await panel.locator('.cm-line', { hasText: 'Target Note' }).textContent()).includes('(target.md)'));
+    await linkEl.click({ modifiers: ['Control'] });
     await page.locator('.note-panel[data-note-path="target.md"]:not(.inactive)').waitFor();
     await page.waitForFunction((previous) => window.__mediaPauseCount > previous, pausesBeforeTabSwitch);
 

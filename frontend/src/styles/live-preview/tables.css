@@ -130,6 +130,12 @@
 .note-content.live-preview .cm-lp-table-cell-editing .cm-line {
   padding: 0;
 }
+/* Override CodeMirror's `.cm-content :focus ::selection { background-color: Highlight !important }`
+   inside focused table cell subviews so drawSelection renders the theme selection color. */
+.note-content.live-preview .cm-lp-table-cell-editing .cm-editor.cm-focused .cm-content ::selection,
+.note-content.live-preview .cm-lp-table-cell-editing .cm-editor.cm-focused .cm-content::selection {
+  background-color: transparent !important;
+}
 .note-content.live-preview .cm-lp-table-add-col-zone {
   display: flex;
   align-items: center;

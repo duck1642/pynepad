@@ -420,7 +420,7 @@ export const pyneEditorTheme = EditorView.theme({
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--bg-selection)',
   },
-  '.cm-selectionBackground': {
+  '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     borderRadius: '0',
     backgroundColor: 'transparent !important',
   },
@@ -832,7 +832,7 @@ export function createBaseEditorExtensions(
   const showFoldGutter = options.foldGutter ?? true
   return [
     history(),
-    drawSelection(),
+    drawSelection({ drawRangeCursor: false }),
     mergedSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),

@@ -23,6 +23,7 @@
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect, refreshLinksEffect } from './livePreview'
+  import { closeActiveTableCell, focusTableCellAtSelection } from './tables/tableWidget'
   import { parseFrontmatter } from './frontmatter'
   import { readModeFacet } from './readModeState'
   import { extractOutlineFromMarkdown } from './markdownOutline'
@@ -161,6 +162,7 @@
   let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
   let prevMediaActive: boolean | undefined
+  let pendingCellRestoreDoc: EditorState['doc'] | null = null
 
   let pendingTransfer = untrack(() => takeInitialTransfer?.())
   const session = new FileSession({
@@ -312,6 +314,14 @@
     const nextIsRich = next !== 'source'
     const nextReadOnly = next === 'read' || editorReadOnly
 
+    // Capture and tear down any active table cell subview before leaving Live mode
+    // so its directional selection syncs to parent Markdown offsets and no subview
+    // survives into Read/Source mode.
+    if (prev === 'live') {
+      const closedCell = closeActiveTableCell(currentView)
+      if (closedCell) pendingCellRestoreDoc = currentView.state.doc
+    }
+
     // Live <-> Read shares the exact same Live Preview surface and scroll container:
     // toggle readOnly + readModeFacet in place with zero layout or scroll change.
     if (prevIsRich && nextIsRich) {
@@ -324,6 +334,10 @@
         ],
       })
       mode = next
+      if (next === 'live' && !nextReadOnly && pendingCellRestoreDoc === currentView.state.doc) {
+        pendingCellRestoreDoc = null
+        focusTableCellAtSelection(currentView)
+      }
       return
     }
 
@@ -343,6 +357,15 @@
     currentView.dispatch({ effects })
     restoreModeAnchor(currentView, anchor)
     mode = next
+    if (next === 'live' && !nextReadOnly && pendingCellRestoreDoc === currentView.state.doc) {
+      const expectedDoc = currentView.state.doc
+      pendingCellRestoreDoc = null
+      requestAnimationFrame(() => {
+        if (!currentView.dom.isConnected || mode !== 'live' || currentView.state.readOnly) return
+        if (currentView.state.doc !== expectedDoc) return
+        focusTableCellAtSelection(currentView)
+      })
+    }
   }
 
   export function jumpToHeading(id: string) {

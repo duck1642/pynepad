@@ -412,7 +412,7 @@ export const pyneEditorTheme = EditorView.theme({
   '.cm-line': {
     padding: '1px 2px',
   },
-  '.cm-cursor, .cm-dropCursor': {
+  '& > .cm-scroller > .cm-cursorLayer .cm-cursor, & > .cm-scroller > .cm-dropCursor': {
     borderLeftColor: 'var(--caret-color, var(--ink))',
     borderLeftWidth: '1.2px',
     marginLeft: '-0.6px',

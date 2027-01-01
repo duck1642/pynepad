@@ -518,6 +518,40 @@ async function savePanel(page, panel, notePath) {
     assert.equal(cellSelStyles.nativeSel, 'rgba(0, 0, 0, 0)', 'Native ::selection inside focused table cell must be transparent');
     console.log(`PASS #17: table cell selection color=${cellSelStyles.cmSelBg}, native=${cellSelStyles.nativeSel}`);
 
+    // #22: Caret at cell left edge (Home, empty cell, after deleting last char) must NOT be clipped by scroller
+    const measureCellCaret = () => selPanel.evaluate((root) => {
+      const editing = root.querySelector('.cm-lp-table-cell-editing');
+      const scroller = editing?.querySelector('.cm-scroller');
+      const cursor = editing?.querySelector('.cm-cursor-primary, .cm-cursor');
+      if (!scroller || !cursor) return null;
+      const sr = scroller.getBoundingClientRect();
+      const cr = cursor.getBoundingClientRect();
+      return {
+        offsetLeft: +(cr.left - sr.left).toFixed(3),
+        offsetRight: +(cr.right - sr.left).toFixed(3),
+        scrollerWidth: +sr.width.toFixed(3),
+        height: +cr.height.toFixed(3),
+        marginLeft: getComputedStyle(cursor).marginLeft,
+      };
+    });
+    await page.keyboard.press('Home');
+    await page.waitForTimeout(40);
+    const homeCaret = await measureCellCaret();
+    assert.ok(homeCaret && homeCaret.offsetLeft >= -0.05, `Home caret clipped left: ${JSON.stringify(homeCaret)}`);
+    assert.ok(homeCaret.offsetRight > 0.5 && homeCaret.height > 10, `Home caret not visible: ${JSON.stringify(homeCaret)}`);
+    // Empty the cell by typing 'a' and deleting it
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(40);
+    const emptyCaret = await measureCellCaret();
+    assert.ok(emptyCaret && emptyCaret.offsetLeft >= -0.05, `Empty cell caret clipped left: ${JSON.stringify(emptyCaret)}`);
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(40);
+    const deletedCaret = await measureCellCaret();
+    assert.ok(deletedCaret && deletedCaret.offsetLeft >= -0.05, `Deleted cell caret clipped left: ${JSON.stringify(deletedCaret)}`);
+    console.log(`PASS #22: cell caret unclipped (home=${homeCaret.offsetLeft}px, empty=${emptyCaret.offsetLeft}px, deleted=${deletedCaret.offsetLeft}px, marginLeft=${homeCaret.marginLeft})`);
+
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`);
   }, { autosave: false });
 

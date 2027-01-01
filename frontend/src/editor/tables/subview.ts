@@ -43,7 +43,7 @@ export const tableSubviewTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': {
     borderLeftColor: 'var(--caret-color, var(--ink))',
     borderLeftWidth: '1.2px',
-    marginLeft: '-0.6px',
+    marginLeft: '0',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     backgroundColor: 'var(--bg-selection)',

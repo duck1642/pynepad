@@ -130,6 +130,18 @@
     isProtectedPath,
   } from './app/menus'
   import {
+    appCloseAllOpenTabs,
+    appCloseNoteTab,
+    appCloseOtherTabs,
+    appCloseTabsInMutation,
+    appCloseTabsToRight,
+    appOpenFile,
+    appPreloadSessionTab,
+    recordFocusedNav,
+    type AppTabOpsDeps,
+    type PreloadedSessionTab,
+  } from './app/appTabOps'
+  import {
     closeAppContextMenu,
     handleAppContextKeydown,
     handleAppGlobalContextMenu,
@@ -932,130 +944,55 @@
     return snapshots
   }
 
-  async function openFile(path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation }) {
-    const requestedWorkspaceId = workspaceId
-    const newTab = Boolean(options?.newTab)
-    const location = options?.location
-    return serializeTabAction(async () => {
-      if (!requestedWorkspaceId || requestedWorkspaceId !== workspaceId || tabsLocked) return
-      const historyIndex = options?.historyDelta === undefined ? undefined : navIndex + options.historyDelta
-      if (historyIndex !== undefined) {
-        const target = navHistory[historyIndex]
-        if (!target) return
-        path = target
-      }
-      unopenableFile = null
-      clearWorkspaceMessage()
-      const markdown = isMarkdownPath(path)
-      if (!markdown && isKnownExternalFile(path)) {
-        if (historyIndex === undefined) await openTreeFile(path)
-        else removeUnavailableHistoryItem(historyIndex)
-        return
-      }
-      const pathKey = notePathKey(path)
-      const existing = noteTabs.find((tab) => notePathKey(tab.path) === pathKey)
-      if (existing) {
-        markTabMounted(existing.key)
-        splitLayout = activateTab(splitLayout, existing.key)
-        if (historyIndex === undefined) recordNavigation(existing.path)
-        else navIndex = historyIndex
-        if (location) {
-          await tick()
-          await editors[existing.key]?.navigateToLocation?.(location.line, location.column)
-        } else if (fragment && existing.kind === 'markdown') {
-          await tick()
-          await editors[existing.key]?.navigateToFragment?.(fragment)
-        }
-        return
-      }
-      const key = `tab-${++nextTabId}`
-      const kind: DocumentKind = markdown ? 'markdown' : 'text'
-      tabsLocked = true
-      try {
-        let initialSnapshot: LoadedFileSnapshot | undefined
-        if (kind === 'text') {
-          const api = window.pywebview?.api
-          if (!api?.read_text_file) {
-            if (historyIndex === undefined) await openTreeFile(path)
-            return
-          }
-          try {
-            const result = await readTextFileResultFast(
-              workspaceFileReadUrl,
-              requestedWorkspaceId,
-              path,
-              () => api.read_text_file!(requestedWorkspaceId, path),
-            )
-            if (requestedWorkspaceId !== workspaceId) return
-            if (!result.ok) {
-              unopenableFile = { path, message: formatUnopenableFileMessage(path, result) }
-              if (historyIndex !== undefined) removeUnavailableHistoryItem(historyIndex)
-              return
-            }
-            initialSnapshot = {
-              path: result.path,
-              content: result.content,
-              version: result.version,
-              has_bom: result.has_bom,
-            }
-          } catch (error) {
-            if (requestedWorkspaceId === workspaceId) setWorkspaceMessage('Could not open the file.')
-            if (requestedWorkspaceId === workspaceId && historyIndex !== undefined) removeUnavailableHistoryItem(historyIndex)
-            console.error(error)
-            return
-          }
-        }
-        // Freeze the current editor before checking whether replacing its tab is safe.
-        await tick()
-        const currentIndex = !newTab && activeTabKey
-          ? noteTabs.findIndex((tab) => tab.key === activeTabKey)
-          : -1
-        const currentTab = currentIndex >= 0 ? noteTabs[currentIndex] : undefined
-        const currentEditor = currentTab ? editors[currentTab.key] : undefined
-        const currentStatus = currentTab ? (currentEditor?.closeStatus() ?? tabStatuses[currentTab.key]) : undefined
-        const canReplace = Boolean(
-          currentTab &&
-          !currentEditor?.hasUnsavedWork() &&
-          !currentStatus?.dirty &&
-          !currentStatus?.saving &&
-          !currentStatus?.conflict,
-        )
-        const newEntry: DocumentTab = { key, path, kind }
-        const next = canReplace && currentTab
-          ? noteTabs.map((tab, index) => (index === currentIndex ? newEntry : tab))
-          : [...noteTabs, newEntry]
-        if (!(await updateOpenNotes(next))) return
-        if (canReplace && currentTab) {
-          pendingInitialSnapshots.delete(currentTab.key)
-          const nextStatuses = { ...tabStatuses }
-          delete documentInfo[currentTab.key]
-          delete nextStatuses[currentTab.key]
-          tabStatuses = nextStatuses
-          const nextOutlines = { ...tabOutlines }
-          delete nextOutlines[currentTab.key]
-          tabOutlines = nextOutlines
-        }
-        if (initialSnapshot) pendingInitialSnapshots.set(key, initialSnapshot)
-        noteTabs = next
-        splitLayout = openTabInFocusedPane(splitLayout, key, canReplace && currentTab ? currentTab.key : null)
-        if (historyIndex === undefined) recordNavigation(path)
-        else navIndex = historyIndex
-      } finally { tabsLocked = false }
-      await checkRegisteredNotes()
-      if (location) {
-        await tick()
-        await editors[key]?.navigateToLocation?.(location.line, location.column)
-      } else if (fragment && kind === 'markdown') {
-        await editors[key]?.navigateToFragment?.(fragment)
-      }
-    })
+  function getTabOpsDeps(): AppTabOpsDeps {
+    return {
+      getWorkspaceId: () => workspaceId,
+      getWorkspaceFileReadUrl: () => workspaceFileReadUrl,
+      getNoteTabs: () => noteTabs,
+      setNoteTabs: (v) => { noteTabs = v },
+      getSplitLayout: () => splitLayout,
+      setSplitLayout: (v) => { splitLayout = v },
+      getActiveTabKey: () => activeTabKey,
+      getGraphTabOpen: () => graphTabOpen,
+      graphTabKey: GRAPH_TAB_KEY,
+      getTabsLocked: () => tabsLocked,
+      setTabsLocked: (v) => { tabsLocked = v },
+      getNavIndex: () => navIndex,
+      setNavIndex: (v) => { navIndex = v },
+      getNavHistory: () => navHistory,
+      getBulkClose: () => bulkClose,
+      setBulkClose: (v) => { bulkClose = v },
+      getBulkCancelRequested: () => bulkCancelRequested,
+      setBulkCancelRequested: (v) => { bulkCancelRequested = v },
+      waitForBulkChoice: () => new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve }),
+      clearBulkChoice: () => { bulkCloseChoice = undefined },
+      getEditors: () => editors,
+      getTabStatuses: () => tabStatuses,
+      setTabStatuses: (v) => { tabStatuses = v },
+      getTabOutlines: () => tabOutlines,
+      setTabOutlines: (v) => { tabOutlines = v },
+      getDocumentInfo: () => documentInfo,
+      pendingInitialSnapshots,
+      allocateTabKey: () => `tab-${++nextTabId}`,
+      markTabMounted,
+      notePathKey,
+      setUnopenableFile: (v) => { unopenableFile = v },
+      setWorkspaceMessage,
+      clearWorkspaceMessage,
+      openTreeFile,
+      closeGraphTab,
+      recordNavigation,
+      removeUnavailableHistoryItem,
+      updateOpenNotes,
+      checkRegisteredNotes,
+      serializeTabAction,
+    }
   }
+  const openFile = (path: string, fragment?: string, options?: { newTab?: boolean; historyDelta?: number; location?: EditorLocation }) =>
+    appOpenFile(getTabOpsDeps(), path, fragment, options)
 
   function recordFocusedTabNavigation(layout: SplitLayoutState = splitLayout) {
-    const focusedKey = activeKeyOfFocusedPane(layout)
-    if (!focusedKey) return
-    const tab = noteTabs.find((item) => item.key === focusedKey)
-    if (tab) recordNavigation(tab.path)
+    recordFocusedNav(getTabOpsDeps(), layout)
   }
 
   function handleFocusPane(pane: PaneId) {
@@ -1147,192 +1084,17 @@
     resolve?.(choice)
   }
 
-  async function closeTabsInMutation(
-    targetKeys: Set<string>,
-    options: { nextActiveKey?: string | null } = {},
-  ): Promise<boolean> {
-    const id = workspaceId
-    const targets = noteTabs.filter((tab) => targetKeys.has(tab.key))
-    const remaining = noteTabs.filter((tab) => !targetKeys.has(tab.key))
-    if (targets.length === 0) {
-      return id && noteTabs.length === 0 ? await updateOpenNotes([], id) : true
-    }
-    if (!id) return true
-    tabsLocked = true
-    bulkCancelRequested = false
-    const inFlight = targets.filter((tab) => editors[tab.key]?.closeStatus().saving)
-    bulkClose = inFlight.length ? { paths: [], error: '', busy: true, cancelable: true } : null
-    let discardedTabs: DocumentTab[] = []
-    try {
-      await Promise.all(inFlight.map((tab) => editors[tab.key]?.waitForSave()))
-      if (bulkCancelRequested) return false
-      await tick()
-      const dirtyTabs = targets.filter((tab) => {
-        const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
-        return status?.dirty || status?.saving
-      })
-      if (dirtyTabs.length) {
-        bulkClose = { paths: dirtyTabs.map((tab) => tab.path), error: '', busy: false, cancelable: true }
-        let choice = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve })
-        while (choice !== 'cancel') {
-          bulkClose = { paths: dirtyTabs.map((tab) => tab.path), error: '', busy: true, cancelable: true }
-          if (choice === 'save') {
-            const results = await Promise.all(targets.map(async (tab) => {
-              const instance = editors[tab.key]
-              const status = instance?.closeStatus() ?? tabStatuses[tab.key]
-              if (!instance || (!status?.dirty && !status?.saving)) return true
-              return instance.save()
-            }))
-            if (bulkCancelRequested) return false
-            await tick()
-            if (bulkCancelRequested) return false
-            const unresolved = targets.filter((tab) => {
-              const status = editors[tab.key]?.closeStatus() ?? tabStatuses[tab.key]
-              return status?.dirty || status?.saving
-            })
-            if (results.every(Boolean) && unresolved.length === 0) break
-            bulkClose = {
-              paths: unresolved.length ? unresolved.map((tab) => tab.path) : dirtyTabs.map((tab) => tab.path),
-              error: 'Some notes could not be saved. Resolve their conflicts or discard all changes to close.',
-              busy: false,
-              cancelable: true,
-            }
-            choice = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve })
-            continue
-          }
-          const results = await Promise.all(dirtyTabs.map((tab) => editors[tab.key]?.discardForClose() ?? false))
-          discardedTabs = dirtyTabs.filter((_, index) => results[index])
-          if (bulkCancelRequested) return false
-          if (results.every(Boolean)) break
-          for (const tab of discardedTabs) editors[tab.key]?.resumeAfterFailedClose()
-          discardedTabs = []
-          bulkClose = {
-            paths: dirtyTabs.map((tab) => tab.path),
-            error: 'Some recovery drafts could not be discarded. Open tabs were kept.',
-            busy: false,
-            cancelable: true,
-          }
-          choice = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => { bulkCloseChoice = resolve })
-        }
-        if (choice === 'cancel') return false
-      } else bulkClose = null
-      if (bulkClose) bulkClose = { ...bulkClose, busy: true, cancelable: false }
-      if (!(await updateOpenNotes(remaining, id))) {
-        setWorkspaceMessage('The open file list could not be cleared. Open tabs are still open.')
-        return false
-      }
-      for (const key of targetKeys) pendingInitialSnapshots.delete(key)
-      noteTabs = remaining
-      const nextStatuses = { ...tabStatuses }
-      const nextOutlines = { ...tabOutlines }
-      for (const key of targetKeys) {
-        delete documentInfo[key]
-        delete nextStatuses[key]
-        delete nextOutlines[key]
-      }
-      tabStatuses = nextStatuses
-      tabOutlines = nextOutlines
-      splitLayout = removeTabs(splitLayout, targetKeys, options.nextActiveKey)
-      discardedTabs = []
-      return true
-    } finally {
-      for (const tab of discardedTabs) editors[tab.key]?.resumeAfterFailedClose()
-      bulkCloseChoice = undefined
-      bulkCancelRequested = false
-      bulkClose = null
-      tabsLocked = false
-    }
-  }
+  const closeTabsInMutation = (targetKeys: Set<string>, options: { nextActiveKey?: string | null } = {}) =>
+    appCloseTabsInMutation(getTabOpsDeps(), targetKeys, options)
 
   async function closeAllTabsInMutation(): Promise<boolean> {
     return closeTabsInMutation(new Set(noteTabs.map((tab) => tab.key)))
   }
 
-  async function closeOtherTabs(keepKey: string) {
-    const requestedWorkspaceId = workspaceId
-    return serializeTabAction(async () => {
-      if (tabsLocked || requestedWorkspaceId !== workspaceId) return
-      const pane = findTabPane(splitLayout, keepKey)
-      const paneKeys = pane ? splitLayout.panes[pane].tabKeys : noteTabs.map((tab) => tab.key)
-      const targetKeys = new Set(paneKeys.filter((key) => key !== keepKey))
-      if (await closeTabsInMutation(targetKeys, { nextActiveKey: keepKey })) {
-        await checkRegisteredNotes()
-      }
-    })
-  }
-
-  async function closeTabsToRight(fromKey: string) {
-    const requestedWorkspaceId = workspaceId
-    return serializeTabAction(async () => {
-      if (tabsLocked || requestedWorkspaceId !== workspaceId) return
-      const pane = findTabPane(splitLayout, fromKey)
-      if (!pane) return
-      const paneKeys = splitLayout.panes[pane].tabKeys
-      const index = paneKeys.indexOf(fromKey)
-      if (index === -1) return
-      const targetKeys = new Set(paneKeys.slice(index + 1))
-      if (await closeTabsInMutation(targetKeys, { nextActiveKey: fromKey })) {
-        await checkRegisteredNotes()
-      }
-    })
-  }
-
-  async function closeAllOpenTabs() {
-    const requestedWorkspaceId = workspaceId
-    return serializeTabAction(async () => {
-      if (tabsLocked || requestedWorkspaceId !== workspaceId) return
-      const targetKeys = new Set(noteTabs.map((tab) => tab.key))
-      if (graphTabOpen) targetKeys.add(GRAPH_TAB_KEY)
-      await closeTabsInMutation(targetKeys, { nextActiveKey: null })
-    })
-  }
-
-  async function closeNoteTab(key: string) {
-    if (key === GRAPH_TAB_KEY) {
-      closeGraphTab()
-      return
-    }
-    const requestedWorkspaceId = workspaceId
-    return serializeTabAction(async () => {
-      if (tabsLocked || requestedWorkspaceId !== workspaceId) return
-      const tab = noteTabs.find((item) => item.key === key)
-      if (!tab) return
-      const instance = editors[key]
-      tabsLocked = true
-      const pane = findTabPane(splitLayout, key)
-      const previousFocusedPane = splitLayout.focusedPane
-      const previousPaneActive = pane ? splitLayout.panes[pane].activeKey : null
-      const needsPrompt = Boolean(instance && (instance.hasUnsavedWork() || tabStatuses[key]?.dirty || tabStatuses[key]?.saving))
-      if (needsPrompt) {
-        splitLayout = activateTab(splitLayout, key)
-        await tick()
-      }
-      try {
-        if (instance && !(await instance.prepareClose())) return
-        const next = noteTabs.filter((item) => item.key !== key)
-        if (!(await updateOpenNotes(next))) { instance?.resumeAfterFailedClose(); return }
-        pendingInitialSnapshots.delete(key)
-        noteTabs = next
-        const nextStatuses = { ...tabStatuses }
-        delete documentInfo[key]
-        delete nextStatuses[key]
-        tabStatuses = nextStatuses
-        const nextOutlines = { ...tabOutlines }
-        delete nextOutlines[key]
-        tabOutlines = nextOutlines
-        const afterRemove = removeTabs(
-          splitLayout,
-          new Set([key]),
-          previousPaneActive && previousPaneActive !== key ? previousPaneActive : null,
-        )
-        splitLayout = afterRemove.splitOpen ? focusPane(afterRemove, previousFocusedPane) : afterRemove
-        await checkRegisteredNotes()
-      } finally {
-        tabsLocked = false
-        recordFocusedTabNavigation()
-      }
-    })
-  }
+  const closeOtherTabs = (keepKey: string) => appCloseOtherTabs(getTabOpsDeps(), keepKey)
+  const closeTabsToRight = (fromKey: string) => appCloseTabsToRight(getTabOpsDeps(), fromKey)
+  const closeAllOpenTabs = () => appCloseAllOpenTabs(getTabOpsDeps())
+  const closeNoteTab = (key: string) => appCloseNoteTab(getTabOpsDeps(), key)
 
   function resolveSettingsInvoker(): HTMLElement | null {
     const active = document.activeElement
@@ -1458,40 +1220,8 @@
   const handleContextKeydown = (event: KeyboardEvent, label: string, buildItems: () => ContextMenuItem[]) =>
     handleAppContextKeydown(getContextMenuDeps(), event, label, buildItems)
 
-  type PreloadedSessionTab = {
-    path: string
-    kind: DocumentKind
-    initialSnapshot: LoadedFileSnapshot
-  }
-
-  async function preloadSessionTab(id: string, path: string): Promise<PreloadedSessionTab | null> {
-    const api = window.pywebview?.api
-    if (!api) return null
-    const kind = fileOpenKind(path)
-    if (kind === 'external') return null
-    const readUrl = workspaceId === id ? workspaceFileReadUrl : ''
-    try {
-      if (kind === 'markdown') {
-        const snapshot = await readNoteFast(readUrl, id, path, () => api.read_note(id, path))
-        return { path, kind, initialSnapshot: snapshot }
-      }
-      if (!api.read_text_file) return null
-      const result = await readTextFileResultFast(readUrl, id, path, () => api.read_text_file!(id, path))
-      if (!result.ok) return null
-      return {
-        path,
-        kind,
-        initialSnapshot: {
-          path: result.path,
-          content: result.content,
-          version: result.version,
-          has_bom: result.has_bom,
-        },
-      }
-    } catch {
-      return null
-    }
-  }
+  const preloadSessionTab = (id: string, path: string): Promise<PreloadedSessionTab | null> =>
+    appPreloadSessionTab(workspaceId, workspaceFileReadUrl, id, path)
 
   async function restoreWorkspaceSession(id: string): Promise<void> {
     const api = window.pywebview?.api

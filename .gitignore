@@ -9,3 +9,4 @@ __pycache__/
 /backend/services/_markdown_links*.so
 /rust/markdown_links/target/
 /frontend/logo_ideas/archive/
+.obsidian/

@@ -161,6 +161,28 @@ export class CodeHeaderWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+const CODE_DRAG_CLEANUP = new WeakMap<HTMLElement, () => void>()
+const DRAG_THRESHOLD_PX = 4
+const AUTOSCROLL_EDGE_PX = 28
+const AUTOSCROLL_MAX_STEP_PX = 18
+
+function isOutsideRect(rect: DOMRect, x: number, y: number): boolean {
+  return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom
+}
+
+function resolveOuterHeadPos(view: EditorView, clientX: number, clientY: number, fallbackPos: number): number {
+  const direct = view.posAtCoords({ x: clientX, y: clientY }, false)
+  if (direct !== null) return direct
+  const rect = view.scrollDOM.getBoundingClientRect()
+  const clampedX = Math.max(rect.left + 1, Math.min(rect.right - 1, clientX))
+  const clampedY = Math.max(rect.top + 1, Math.min(rect.bottom - 1, clientY))
+  const clamped = view.posAtCoords({ x: clampedX, y: clampedY }, false)
+  if (clamped !== null) return clamped
+  if (clientY < rect.top) return 0
+  if (clientY > rect.bottom) return view.state.doc.length
+  return fallbackPos
+}
+
 function caretPointInCode(codeEl: HTMLElement, clientX: number, clientY: number): { node: Node; offset: number } | null {
   const doc = document as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
@@ -282,16 +304,192 @@ export class CodeBlockWidget extends WidgetType {
       this.onHighlightCode(codeEl, this.lang)
     }
 
+    const resolveCodePos = (clientX: number, clientY: number): number => {
+      if (this.bodyLineCount === 0) {
+        const openLine = view.state.doc.lineAt(this.blockFrom)
+        return openLine.to
+      }
+      const clampedStart = Math.max(0, Math.min(view.state.doc.length, this.bodyStart))
+      const clampedEnd = Math.max(clampedStart, Math.min(view.state.doc.length, this.bodyEnd))
+      const point = caretPointInCode(codeEl, clientX, clientY)
+      if (point) {
+        try {
+          const prefix = document.createRange()
+          prefix.setStart(codeEl, 0)
+          prefix.setEnd(point.node, point.offset)
+          const rawLen = prefix.toString().length
+          if (rawLen >= 0 && rawLen <= this.code.length) {
+            return Math.min(clampedEnd, Math.max(clampedStart, clampedStart + rawLen))
+          }
+        } catch {
+          // Fall through to geometric line fallback.
+        }
+      }
+      const rect = codeEl.getBoundingClientRect()
+      const computed = getComputedStyle(pre)
+      const lineHeight = parseFloat(computed.lineHeight) || 22
+      const relY = Math.max(0, clientY - rect.top)
+      const lineOffset = Math.min(
+        Math.max(0, this.bodyLineCount - 1),
+        Math.floor(relY / lineHeight),
+      )
+      const targetLineNumber = Math.min(
+        view.state.doc.lines,
+        Math.max(1, this.bodyLineFrom + lineOffset),
+      )
+      const line = view.state.doc.line(targetLineNumber)
+      const rawPos = clientX > rect.right ? line.to : line.from
+      return Math.min(clampedEnd, Math.max(clampedStart, rawPos))
+    }
+
     pre.addEventListener('mousedown', (event) => {
       if (event.button !== 0) return
       event.stopPropagation()
-      if (view.state.readOnly || isReadMode(view.state)) return
+
+      CODE_DRAG_CLEANUP.get(frame)?.()
+
+      const startReadMode = isReadMode(view.state)
+      const readOnly = view.state.readOnly || startReadMode
       const startX = event.clientX
       const startY = event.clientY
-      const onMouseUp = (upEvent: MouseEvent) => {
-        window.removeEventListener('mouseup', onMouseUp)
-        const moved = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY)
-        if (moved > 4) return
+      let lastX = startX
+      let lastY = startY
+      let dragging = false
+      let handedOff = false
+      let cleanedUp = false
+      let suppressDestroyCleanup = false
+      let lastHeadPos: number | null = null
+      let autoScrollRaf = 0
+
+      // Capture the Markdown anchor offset BEFORE any syntax reveal or handoff.
+      const anchorPos = resolveCodePos(startX, startY)
+
+      const clearNativeSelection = () => {
+        const sel = window.getSelection()
+        if (sel && sel.rangeCount > 0) sel.removeAllRanges()
+      }
+
+      // Clear any pre-existing selection before drag starts so Chromium does not hijack it as dragstart + pointercancel.
+      if (!event.shiftKey) {
+        const existing = window.getSelection()
+        if (existing && !existing.isCollapsed) {
+          existing.removeAllRanges()
+        }
+      }
+
+      const stopAutoScroll = () => {
+        if (autoScrollRaf) {
+          cancelAnimationFrame(autoScrollRaf)
+          autoScrollRaf = 0
+        }
+      }
+
+      const cleanup = () => {
+        if (cleanedUp) return
+        cleanedUp = true
+        stopAutoScroll()
+        window.removeEventListener('pointermove', onPointerMove)
+        window.removeEventListener('pointerup', onPointerUp)
+        window.removeEventListener('mouseup', onPointerUp)
+        window.removeEventListener('pointercancel', cleanup)
+        window.removeEventListener('blur', cleanup)
+        CODE_DRAG_CLEANUP.delete(frame)
+      }
+
+      const applyOuterSelection = (headPos: number) => {
+        if (!handedOff) {
+          handedOff = true
+          lastHeadPos = headPos
+          clearNativeSelection()
+          suppressDestroyCleanup = true
+          try {
+            view.dispatch({ selection: { anchor: anchorPos, head: headPos }, scrollIntoView: false })
+          } finally {
+            suppressDestroyCleanup = false
+          }
+          return
+        }
+        const sel = window.getSelection()
+        if (sel && sel.rangeCount > 0 && !sel.isCollapsed) sel.removeAllRanges()
+        if (headPos !== lastHeadPos) {
+          lastHeadPos = headPos
+          view.dispatch({ selection: { anchor: anchorPos, head: headPos }, scrollIntoView: false })
+        }
+      }
+
+      const stepAutoScroll = () => {
+        autoScrollRaf = 0
+        if (cleanedUp || !handedOff) return
+        if (!view.dom.isConnected || isReadMode(view.state) !== startReadMode) {
+          cleanup()
+          return
+        }
+        const scrollDOM = view.scrollDOM
+        const rect = scrollDOM.getBoundingClientRect()
+        let delta = 0
+        if (lastY < rect.top + AUTOSCROLL_EDGE_PX && scrollDOM.scrollTop > 0) {
+          delta = -Math.min(AUTOSCROLL_MAX_STEP_PX, Math.max(2, Math.ceil((rect.top + AUTOSCROLL_EDGE_PX - lastY) * 0.4)))
+        } else if (
+          lastY > rect.bottom - AUTOSCROLL_EDGE_PX
+          && scrollDOM.scrollTop + scrollDOM.clientHeight < scrollDOM.scrollHeight
+        ) {
+          delta = Math.min(AUTOSCROLL_MAX_STEP_PX, Math.max(2, Math.ceil((lastY - (rect.bottom - AUTOSCROLL_EDGE_PX)) * 0.4)))
+        }
+        if (delta === 0) return
+        scrollDOM.scrollTop += delta
+        const headPos = resolveOuterHeadPos(view, lastX, lastY, lastHeadPos ?? anchorPos)
+        applyOuterSelection(headPos)
+        autoScrollRaf = requestAnimationFrame(stepAutoScroll)
+      }
+
+      const scheduleAutoScroll = () => {
+        if (!handedOff || autoScrollRaf || cleanedUp) return
+        const rect = view.scrollDOM.getBoundingClientRect()
+        if (lastY < rect.top + AUTOSCROLL_EDGE_PX || lastY > rect.bottom - AUTOSCROLL_EDGE_PX) {
+          autoScrollRaf = requestAnimationFrame(stepAutoScroll)
+        }
+      }
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (cleanedUp) return
+        if (!view.dom.isConnected || isReadMode(view.state) !== startReadMode) {
+          cleanup()
+          return
+        }
+        if (moveEvent.buttons === 0) {
+          cleanup()
+          return
+        }
+        lastX = moveEvent.clientX
+        lastY = moveEvent.clientY
+        if (!dragging) {
+          if (Math.hypot(lastX - startX, lastY - startY) <= DRAG_THRESHOLD_PX) return
+          dragging = true
+        }
+        if (!handedOff) {
+          if (!isOutsideRect(frame.getBoundingClientRect(), lastX, lastY)) {
+            return
+          }
+        }
+        moveEvent.preventDefault()
+        const headPos = resolveOuterHeadPos(view, lastX, lastY, lastHeadPos ?? anchorPos)
+        applyOuterSelection(headPos)
+        scheduleAutoScroll()
+      }
+
+      const onPointerUp = (upEvent: PointerEvent | MouseEvent) => {
+        if (cleanedUp) return
+        const wasHandedOff = handedOff
+        const wasDragging = dragging
+        cleanup()
+        if (wasHandedOff) {
+          upEvent.preventDefault()
+          clearNativeSelection()
+          if (!startReadMode && !view.hasFocus) view.focus()
+          return
+        }
+        if (wasDragging) return
+        if (readOnly) return
         const sel = window.getSelection()
         if (sel && sel.toString().length > 0) return
         upEvent.preventDefault()
@@ -313,48 +511,30 @@ export class CodeBlockWidget extends WidgetType {
           return
         }
 
-        const clampedStart = Math.max(0, Math.min(view.state.doc.length, this.bodyStart))
-        const clampedEnd = Math.max(clampedStart, Math.min(view.state.doc.length, this.bodyEnd))
-        let pos: number | null = null
-        const point = caretPointInCode(codeEl, upEvent.clientX, upEvent.clientY)
-        if (point) {
-          try {
-            const prefix = document.createRange()
-            prefix.setStart(codeEl, 0)
-            prefix.setEnd(point.node, point.offset)
-            const rawLen = prefix.toString().length
-            if (rawLen >= 0 && rawLen <= this.code.length) {
-              pos = Math.min(clampedEnd, Math.max(clampedStart, clampedStart + rawLen))
-            }
-          } catch {
-            pos = null
-          }
-        }
-        if (pos === null) {
-          const rect = codeEl.getBoundingClientRect()
-          const computed = getComputedStyle(pre)
-          const lineHeight = parseFloat(computed.lineHeight) || 22
-          const relY = Math.max(0, upEvent.clientY - rect.top)
-          const lineOffset = Math.min(
-            Math.max(0, this.bodyLineCount - 1),
-            Math.floor(relY / lineHeight),
-          )
-          const targetLineNumber = Math.min(
-            view.state.doc.lines,
-            Math.max(1, this.bodyLineFrom + lineOffset),
-          )
-          const line = view.state.doc.line(targetLineNumber)
-          const rawPos = upEvent.clientX > rect.right ? line.to : line.from
-          pos = Math.min(clampedEnd, Math.max(clampedStart, rawPos))
-        }
+        const pos = resolveCodePos(upEvent.clientX, upEvent.clientY)
         view.dispatch({ selection: { anchor: pos }, scrollIntoView: false })
         view.focus()
       }
-      window.addEventListener('mouseup', onMouseUp)
+
+      CODE_DRAG_CLEANUP.set(frame, () => {
+        if (!suppressDestroyCleanup) cleanup()
+      })
+      window.addEventListener('pointermove', onPointerMove)
+      window.addEventListener('pointerup', onPointerUp)
+      window.addEventListener('mouseup', onPointerUp)
+      window.addEventListener('pointercancel', cleanup)
+      window.addEventListener('blur', cleanup)
     })
 
     frame.append(bar, pre)
     return frame
+  }
+
+  override destroy(dom: HTMLElement): void {
+    const stop = CODE_DRAG_CLEANUP.get(dom)
+    if (stop) {
+      stop()
+    }
   }
 
   ignoreEvent(): boolean { return true }

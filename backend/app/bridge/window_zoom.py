@@ -107,9 +107,45 @@ class WindowZoomMixin(_BridgeBase):
     def ping(self) -> str:
         return "Backend is working."
 
+    def _persist_window_state(self) -> None:
+        """Capture and persist current native window geometry without disrupting close."""
+        window = self._window
+        if window is None:
+            return
+        raw: dict[str, object] = {}
+        try:
+            if getattr(window, "minimized", None) is True:
+                return
+            native = getattr(window, "native", None)
+            native_state = getattr(native, "WindowState", None)
+            if native_state is not None and str(native_state).endswith("Minimized"):
+                return
+            for key in ("width", "height", "x", "y"):
+                value = getattr(window, key, None)
+                if type(value) is int:
+                    raw[key] = value
+            fullscreen = getattr(window, "fullscreen", None)
+            if isinstance(fullscreen, bool):
+                raw["fullscreen"] = fullscreen
+            maximized = getattr(window, "maximized", None)
+            if isinstance(maximized, bool):
+                raw["maximized"] = maximized
+            elif native_state is not None:
+                raw["maximized"] = str(native_state).endswith("Maximized")
+        except Exception:
+            return
+        if not raw:
+            return
+        try:
+            self.set_window_state(raw)
+        except Exception:
+            # Never block window closing or throw on unreadable settings/stub windows.
+            pass
+
     def _request_close(self) -> bool:
         """Cancel native closing until the frontend resolves unsaved edits."""
         if self._allow_close:
+            self._persist_window_state()
             return True
         with self._signal_lock:
             self._close_requested = True
@@ -118,6 +154,7 @@ class WindowZoomMixin(_BridgeBase):
 
     def finish_close(self) -> None:
         """Close the window after the editor has approved the request."""
+        self._persist_window_state()
         self._allow_close = True
         if self._window is not None:
             self._window.destroy()

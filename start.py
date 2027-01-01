@@ -1,5 +1,6 @@
 """Open the bundled desktop app or start the frontend development server."""
 
+import inspect
 import socket
 import subprocess
 import sys
@@ -11,11 +12,47 @@ from urllib.request import urlopen
 import webview
 
 from backend.app.bridge import Bridge
+from backend.app.settings import normalize_window_state
 from backend.app.webview_zoom import (
     DEFAULT_WINDOW_BACKGROUND,
     THEME_BACKGROUND_COLORS,
 )
 from backend.services.media import MediaServer
+
+_WINDOW_STATE_KWARGS: tuple[str, ...] = (
+    "width",
+    "height",
+    "x",
+    "y",
+    "fullscreen",
+    "maximized",
+)
+
+
+def _resolve_window_state_kwargs(bridge: Bridge) -> dict[str, object]:
+    """Resolve supported persisted window geometry kwargs without risking startup failure."""
+    try:
+        state = normalize_window_state(bridge.get_window_state())
+    except Exception:
+        return {}
+    if not state:
+        return {}
+    try:
+        parameters = inspect.signature(webview.create_window).parameters
+    except (TypeError, ValueError):
+        parameters = None
+    has_var_kwargs = (
+        parameters is None
+        or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in parameters.values()
+        )
+    )
+    return {
+        key: state[key]
+        for key in _WINDOW_STATE_KWARGS
+        if key in state and (has_var_kwargs or (parameters is not None and key in parameters))
+    }
 
 
 def _resolve_window_background(bridge: Bridge) -> str:
@@ -96,6 +133,7 @@ def run_window(
     bridge._graph_layout_url = media.graph_layout_url
     try:
         background_color = _resolve_window_background(bridge)
+        window_kwargs = _resolve_window_state_kwargs(bridge)
         # PyWebView's create_window signature has incomplete type information.
         window = webview.create_window(  # pyright: ignore[reportUnknownMemberType]
             window_title,
@@ -103,6 +141,7 @@ def run_window(
             js_api=bridge,
             min_size=(480, 360),
             background_color=background_color,
+            **window_kwargs,
         )
         if window is None:
             raise RuntimeError("PyWebView window could not be created")

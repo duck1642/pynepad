@@ -1,8 +1,20 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
-  import { isKnownExternalFile } from '../app/fileActions'
-  import { CommandMetadataController, noteBadges } from '../app/commandMetadata.svelte'
+  import SearchContentControls from './search/SearchContentControls.svelte'
+  import SearchResultsList from './search/SearchResultsList.svelte'
+  import {
+    filterHeadings,
+    filterPaletteCommands,
+    getInputAriaLabel,
+    getInputPlaceholder,
+    getModeLabel,
+    isContextMenuShortcut,
+    keyboardContextCoords,
+    parseExtensionFilter,
+    parseLineNumberQuery,
+  } from './search/searchHelpers'
+  import { CommandMetadataController } from '../app/commandMetadata.svelte'
   import { CommandReplaceController } from '../app/commandReplace.svelte'
   import type { FileIconId } from './fileIcons'
   import type { TreeContextTarget } from './FileTreePanel.svelte'
@@ -16,7 +28,6 @@
   } from '../sharedTypes'
   import {
     DEFAULT_PALETTE_PREFIXES,
-    PALETTE_MODE_DEFINITIONS,
     parsePaletteInput,
     type PaletteCommand,
     type PaletteMode,
@@ -93,14 +104,6 @@
   let parsed = $derived(parsePaletteInput(treeQuery, prefixes))
   let activeMode = $derived<PaletteMode>(!workspaceId ? 'command' : parsed.mode)
 
-  function parseExtensionFilter(): string[] | null {
-    const parsedList = extensionFilter
-      .split(/[\s,]+/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-    return parsedList.length > 0 ? parsedList : null
-  }
-
   const replace = new CommandReplaceController({
     getWorkspaceId: () => workspaceId,
     getActiveMode: () => activeMode,
@@ -108,7 +111,7 @@
     getCaseMode: () => caseMode,
     getRegexMode: () => regexMode,
     getPathFilter: () => pathFilter.trim() || null,
-    getExtensions: parseExtensionFilter,
+    getExtensions: () => parseExtensionFilter(extensionFilter),
     getDirtySnapshots: () => getDirtySnapshots?.() ?? [],
     onFilesReplaced: (paths) => onFilesReplaced?.(paths),
     onAfterApplySearch: () => searchFiles(),
@@ -133,63 +136,12 @@
     return parsed.query
   })
 
-  let filteredCommands = $derived.by(() => {
-    if (activeMode !== 'command') return []
-    const q = commandFilterText.toLowerCase()
-    if (!q) return commands
-    return commands.filter((cmd) => `${cmd.category ?? ''} ${cmd.label}`.toLowerCase().includes(q))
-  })
-
-  let filteredHeadings = $derived.by(() => {
-    if (activeMode !== 'heading' || activeDocumentKind !== 'markdown') return []
-    const q = parsed.query.toLowerCase()
-    if (!q) return activeHeadings
-    return activeHeadings.filter((h) => h.label.toLowerCase().includes(q))
-  })
-
-  let parsedLineNumber = $derived.by<number | null>(() => {
-    if (activeMode !== 'line') return null
-    const trimmed = parsed.query
-    if (!/^\d+$/.test(trimmed)) return null
-    const num = Number(trimmed)
-    if (!Number.isSafeInteger(num) || num < 1) return null
-    if (activeDocumentLines !== null && num > activeDocumentLines) return null
-    return num
-  })
-
-  let modeLabel = $derived.by(() => {
-    if (parsed.escaped) return 'Files (literal)'
-    switch (activeMode) {
-      case 'command': return 'Commands'
-      case 'content': return 'Content'
-      case 'metadata': return 'Metadata'
-      case 'heading': return 'Headings'
-      case 'line': return 'Go to line'
-      default: return 'Files'
-    }
-  })
-
-  let inputAriaLabel = $derived(
-    activeMode === 'content'
-      ? 'Search file content'
-      : activeMode === 'metadata'
-        ? 'Filter notes by metadata'
-        : activeMode === 'command'
-          ? 'Run command'
-          : activeMode === 'heading'
-            ? 'Jump to heading'
-            : activeMode === 'line'
-              ? 'Go to line number'
-              : 'Search files',
-  )
-
-  let inputPlaceholder = $derived(
-    !dropdownOpen
-      ? 'Search'
-      : !workspaceId
-        ? `Type ${prefixes.command} for commands`
-        : `Search files or type ${prefixes.command} for commands`,
-  )
+  let filteredCommands = $derived(filterPaletteCommands(commands, activeMode, commandFilterText))
+  let filteredHeadings = $derived(filterHeadings(activeHeadings, activeMode, activeDocumentKind, parsed.query))
+  let parsedLineNumber = $derived(parseLineNumberQuery(activeMode, parsed.query, activeDocumentLines))
+  let modeLabel = $derived(getModeLabel(activeMode, parsed.escaped))
+  let inputAriaLabel = $derived(getInputAriaLabel(activeMode))
+  let inputPlaceholder = $derived(getInputPlaceholder(dropdownOpen, workspaceId, prefixes.command))
 
   $effect(() => {
     const count = activeMode === 'command'
@@ -432,7 +384,7 @@
     const activeCaseMode = caseMode
     const activeRegexMode = regexMode
     const activePathFilter = pathFilter.trim() || null
-    const activeExtensions = parseExtensionFilter()
+    const activeExtensions = parseExtensionFilter(extensionFilter)
     const query = mode === 'content' ? parsed.rawQuery : parsed.query
     searchResults = []
     contentResults = []
@@ -534,15 +486,6 @@
     } else {
       searchStatus = 'Could not open the folder.'
     }
-  }
-
-  function keyboardContextCoords(el: HTMLElement): { x: number; y: number } {
-    const rect = el.getBoundingClientRect()
-    return { x: Math.round(rect.left + Math.min(rect.width / 2, 48)), y: Math.round(rect.bottom + 2) }
-  }
-
-  function isContextMenuShortcut(event: KeyboardEvent): boolean {
-    return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
   }
 
   function openMouseContext(event: MouseEvent, target: TreeContextTarget) {
@@ -729,445 +672,51 @@
   {#if dropdownOpen && !moving}
     <div class="cmd-search-dropdown" role="region" aria-label="Search results and filters">
       {#if activeMode === 'content'}
-        <div class="cmd-search-header" role="group" aria-label="Search options">
-          <div class="cmd-search-header-actions">
-            <button
-              type="button"
-              class="search-case-button"
-              aria-label="Match case"
-              title="Match case"
-              aria-pressed={caseMode === 'match_case'}
-              onclick={toggleCaseMode}
-            >Aa</button>
-            <button
-              type="button"
-              class="search-case-button"
-              aria-label="Use regular expression"
-              title="Use regular expression"
-              aria-pressed={regexMode}
-              onclick={toggleRegexMode}
-            >.*</button>
-            <button
-              type="button"
-              class="search-case-button"
-              class:has-active-filters={hasActiveContentFilters}
-              aria-label="Filter by path or extension"
-              title="Filter by path or extension"
-              aria-pressed={filtersOpen || hasActiveContentFilters}
-              onclick={toggleFilters}
-            ><Icon name="sort" size={12} /></button>
-            <button
-              type="button"
-              class="search-case-button"
-              aria-label="Find and replace"
-              title="Find and replace"
-              aria-pressed={replace.open}
-              onclick={() => replace.toggle()}
-            ><Icon name="pencil" size={12} /></button>
-          </div>
-        </div>
+        <SearchContentControls
+          {caseMode}
+          {regexMode}
+          {filtersOpen}
+          {hasActiveContentFilters}
+          rawQuery={parsed.rawQuery}
+          {replace}
+          bind:pathFilter
+          bind:extensionFilter
+          onToggleCaseMode={toggleCaseMode}
+          onToggleRegexMode={toggleRegexMode}
+          onToggleFilters={toggleFilters}
+          onContentFilterInput={handleContentFilterInput}
+        />
       {/if}
 
-      {#if activeMode === 'content' && replace.open}
-        <div class="cmd-search-replace-bar" role="group" aria-label="Workspace replace">
-          <input
-            type="text"
-            class="cmd-search-filter-input"
-            aria-label="Replace with"
-            placeholder="Replace with..."
-            bind:value={replace.query}
-            oninput={() => replace.clearPreview()}
-            onkeydown={(event) => {
-              if (event.key === 'Enter' && parsed.rawQuery && !replace.loading && !replace.applying) {
-                event.preventDefault()
-                void replace.runPreview()
-              }
-            }}
-          />
-          <button
-            type="button"
-            class="cmd-replace-btn"
-            disabled={!parsed.rawQuery || replace.loading || replace.applying}
-            onclick={() => void replace.runPreview()}
-          >{replace.loading ? 'Previewing...' : 'Preview'}</button>
-        </div>
-      {/if}
-
-      {#if activeMode === 'content' && (filtersOpen || hasActiveContentFilters)}
-        <div class="cmd-search-filters" role="group" aria-label="Content search filters">
-          <input
-            type="text"
-            class="cmd-search-filter-input"
-            aria-label="Filter by path"
-            placeholder="Path (e.g. docs/)"
-            bind:value={pathFilter}
-            oninput={handleContentFilterInput}
-          />
-          <input
-            type="text"
-            class="cmd-search-filter-input"
-            aria-label="Filter by extensions"
-            placeholder="Ext (e.g. .md, .py)"
-            bind:value={extensionFilter}
-            oninput={handleContentFilterInput}
-          />
-        </div>
-      {/if}
-
-      <div class="cmd-search-body search-results">
-        {#if activeMode === 'command'}
-          {#if filteredCommands.length === 0}
-            <p class="cmd-search-status" role="status">No matching commands.</p>
-          {:else}
-            <div class="cmd-palette-list" role="listbox" aria-label="Commands">
-              {#each filteredCommands as cmd, idx (cmd.id)}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeItemIndex}
-                  class="cmd-palette-item"
-                  class:active={idx === activeItemIndex}
-                  disabled={cmd.disabled}
-                  onpointerenter={() => { activeItemIndex = idx }}
-                  onfocus={() => { activeItemIndex = idx }}
-                  onclick={() => void runCommand(cmd)}
-                >
-                  <span class="cmd-palette-text">
-                    {#if cmd.category}<span class="cmd-palette-cat">{cmd.category}:</span>{/if}
-                    <span class="cmd-palette-label">{cmd.label}</span>
-                  </span>
-                  {#if cmd.shortcut}<kbd class="cmd-palette-shortcut">{cmd.shortcut}</kbd>{/if}
-                </button>
-              {/each}
-            </div>
-          {/if}
-        {:else if activeMode === 'heading'}
-          {#if activeDocumentKind !== 'markdown'}
-            <p class="cmd-search-status" role="status">Heading search is only available for Markdown notes.</p>
-          {:else if filteredHeadings.length === 0}
-            <p class="cmd-search-status" role="status">No matching headings.</p>
-          {:else}
-            <div class="cmd-palette-list" role="listbox" aria-label="Headings">
-              {#each filteredHeadings as heading, idx (heading.id)}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeItemIndex}
-                  class="cmd-palette-item"
-                  class:active={idx === activeItemIndex}
-                  onpointerenter={() => { activeItemIndex = idx }}
-                  onfocus={() => { activeItemIndex = idx }}
-                  onclick={() => jumpToHeadingItem(heading.id)}
-                >
-                  <span class="cmd-palette-text">
-                    <span class="cmd-palette-label">{heading.label}</span>
-                  </span>
-                  <kbd class="cmd-palette-shortcut">H{heading.level}</kbd>
-                </button>
-              {/each}
-            </div>
-          {/if}
-        {:else if activeMode === 'line'}
-          {#if !activeDocumentKind}
-            <p class="cmd-search-status" role="status">Open a file to jump to a line.</p>
-          {:else if parsed.query === ''}
-            <p class="cmd-search-status" role="status">
-              {activeDocumentLines !== null ? `Enter a line number (1–${activeDocumentLines}).` : 'Enter a line number.'}
-            </p>
-          {:else if parsedLineNumber === null}
-            <p class="cmd-search-status" role="status">
-              {activeDocumentLines !== null ? `Enter a valid line between 1 and ${activeDocumentLines}.` : 'Enter a valid positive line number.'}
-            </p>
-          {:else}
-            <button
-              type="button"
-              class="cmd-palette-item active"
-              onclick={() => jumpToLineItem(parsedLineNumber)}
-            >
-              <span class="cmd-palette-text">
-                <span class="cmd-palette-label">Go to line {parsedLineNumber}</span>
-              </span>
-              <kbd class="cmd-palette-shortcut">Enter</kbd>
-            </button>
-          {/if}
-        {:else if activeMode === 'content' && replace.open && (replace.preview || replace.status)}
-          <div class="cmd-replace-panel">
-            {#if replace.status}
-              <p class={replace.error ? 'cmd-search-alert' : 'cmd-search-status'} role={replace.error ? 'alert' : 'status'}>{replace.status}</p>
-            {/if}
-            {#if replace.failures.length > 0}
-              <div class="cmd-replace-files" role="region" aria-label="Files that failed to replace" style="max-height: min(28vh, 220px); overflow-y: auto;">
-                <div role="list" aria-label="Replace failures" style="display: flex; flex-direction: column; gap: 6px;">
-                  {#each replace.failures as failure, index (`${failure.path}:${index}`)}
-                    <div class="cmd-replace-file" role="listitem" style="flex: none;">
-                      <div class="cmd-replace-file-header" style="cursor: default;">
-                        <Icon name={fileIconFor(failure.path)} size={13} class={`file-icon-${fileIconFor(failure.path)}`} />
-                        <span class="cmd-replace-file-path" title={failure.path} style="white-space: normal; overflow-wrap: anywhere;">{failure.path}</span>
-                      </div>
-                      <div class="cmd-replace-diff" style="overflow-wrap: anywhere;">{failure.error}</div>
-                    </div>
-                  {/each}
-                </div>
-              </div>
-            {/if}
-            {#if replace.preview && !replace.preview.error}
-              {#if replace.preview.skipped_dirty.length > 0}
-                <p class="cmd-replace-warning" role="note">
-                  Skipped unsaved file(s): {replace.preview.skipped_dirty.join(', ')}
-                </p>
-              {/if}
-              {#if replace.preview.files.length > 0}
-                <div class="cmd-replace-summary">
-                  <span>{replace.selectedMatchCount} {replace.selectedMatchCount === 1 ? 'match' : 'matches'} in {replace.selectedTargets.length} {replace.selectedTargets.length === 1 ? 'file' : 'files'}</span>
-                  <div class="cmd-replace-actions">
-                    <button
-                      type="button"
-                      class="cmd-replace-btn cmd-replace-btn-primary"
-                      disabled={replace.selectedTargets.length === 0 || replace.applying}
-                      onclick={() => void replace.applyPreview()}
-                    >{replace.applying ? 'Replacing...' : 'Replace all'}</button>
-                    <button
-                      type="button"
-                      class="cmd-replace-btn"
-                      disabled={replace.applying}
-                      onclick={() => replace.reset()}
-                    >Cancel</button>
-                  </div>
-                </div>
-                <div class="cmd-replace-files">
-                  {#each replace.preview.files as file (file.path)}
-                    <div class="cmd-replace-file">
-                      <label class="cmd-replace-file-header">
-                        <input type="checkbox" bind:checked={replace.selected[file.path]} disabled={replace.applying} />
-                        <Icon name={fileIconFor(file.path)} size={13} class={`file-icon-${fileIconFor(file.path)}`} />
-                        <span class="cmd-replace-file-path">{file.path}</span>
-                        <span class="cmd-replace-file-count">{file.match_count}</span>
-                      </label>
-                      {#if file.previews.length > 0}
-                        <div class="cmd-replace-diff">
-                          {#each file.previews as preview (`${file.path}:${preview.line}`)}
-                            <div class="cmd-replace-line">
-                              <span class="cmd-replace-line-num">L{preview.line}</span>
-                              <div class="cmd-replace-line-changes">
-                                <div class="cmd-replace-before">- {preview.before}</div>
-                                <div class="cmd-replace-after">+ {preview.after}</div>
-                              </div>
-                            </div>
-                          {/each}
-                        </div>
-                      {/if}
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-            {/if}
-          </div>
-        {:else if activeMode === 'metadata'}
-          {#if parsed.query === ''}
-            {#if metadata.error}
-              <p class="cmd-search-alert" role="alert">{metadata.error}</p>
-            {:else if !metadata.ready || (metadata.loading && !metadata.loaded && indexState === 'scanning')}
-              <p class="cmd-search-status" role="status">Indexing workspace...</p>
-            {:else if metadata.loading && !metadata.loaded}
-              <p class="cmd-search-status" role="status">Loading metadata...</p>
-            {:else if metadata.facets.tags.length === 0 && metadata.facets.property_keys.length === 0 && metadata.malformed.length === 0}
-              <p class="cmd-search-status" role="status">No tags or frontmatter properties indexed yet.</p>
-            {:else}
-              {#if metadata.facets.tags.length > 0 || metadata.facets.property_keys.length > 0}
-                <div class="metadata-facets">
-                  {#if metadata.facets.tags.length > 0}
-                    <div class="metadata-facet-group">
-                      <h3 class="metadata-facet-title">Tags</h3>
-                      <div class="metadata-facet-list">
-                        {#each metadata.facets.tags as item (item.tag)}
-                          <button
-                            type="button"
-                            class="metadata-chip"
-                            title={`Filter by #${item.tag}`}
-                            onclick={() => metadata.applyTagFacet(item.tag)}
-                          >
-                            <span class="metadata-chip-label">#{item.tag}</span>
-                            <span class="metadata-chip-count">{item.count}</span>
-                          </button>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
-                  {#if metadata.facets.property_keys.length > 0}
-                    <div class="metadata-facet-group">
-                      <h3 class="metadata-facet-title">Properties</h3>
-                      <div class="metadata-facet-list">
-                        {#each metadata.facets.property_keys as item (item.key)}
-                          <button
-                            type="button"
-                            class="metadata-chip"
-                            title={`Filter by ${item.key}=`}
-                            onclick={() => metadata.applyPropertyFacet(item.key)}
-                          >
-                            <span class="metadata-chip-label">{item.key}=</span>
-                            <span class="metadata-chip-count">{item.count}</span>
-                          </button>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-              {#if metadata.malformed.length > 0}
-                <section class="metadata-malformed" aria-label="Malformed frontmatter">
-                  <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
-                  {#each metadata.malformed as item (item.path)}
-                    <button
-                      type="button"
-                      class="metadata-malformed-item"
-                      title={item.error}
-                      onclick={(event) => openSearchResult(item.path, false, event.ctrlKey || event.metaKey)}
-                      onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) event.preventDefault() }}
-                      onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) { event.preventDefault(); void openSearchResult(item.path, false, true) } }}
-                      oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: item.path })}
-                      onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: item.path })}
-                    >
-                      <Icon name={fileIconFor(item.path)} size={14} class={`file-icon-${fileIconFor(item.path)}`} />
-                      <span>{item.path}</span>
-                    </button>
-                  {/each}
-                </section>
-              {/if}
-            {/if}
-          {:else}
-            {#if metadata.error}
-              <p class="cmd-search-alert" role="alert">{metadata.error}</p>
-            {:else if !metadata.ready}
-              <p class="cmd-search-status" role="status">Indexing workspace...</p>
-            {:else if metadata.awaitingValue}
-              <p class="cmd-search-status" role="status">Type a value to filter notes.</p>
-            {:else if metadata.loading && (!metadata.queryLoaded || metadata.results.length === 0)}
-              <p class="cmd-search-status" role="status">{indexState === 'scanning' ? 'Indexing workspace...' : 'Searching...'}</p>
-            {:else if metadata.results.length === 0}
-              <p class="cmd-search-status" role="status">No matching notes.</p>
-            {:else}
-              <p class="cmd-search-status" role="status">
-                {metadata.truncated
-                  ? `${metadata.total} matches (showing first ${metadata.results.length})`
-                  : `${metadata.total} ${metadata.total === 1 ? 'match' : 'matches'}`}
-              </p>
-              {#each metadata.results as match (match.path)}
-                {@const badges = noteBadges(match)}
-                <button
-                  type="button"
-                  class="search-result search-content-result search-metadata-result"
-                  title={match.path}
-                  onclick={(event) => openSearchResult(match.path, false, event.ctrlKey || event.metaKey)}
-                  onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(match.path)) event.preventDefault() }}
-                  onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(match.path)) { event.preventDefault(); void openSearchResult(match.path, false, true) } }}
-                  oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: match.path })}
-                  onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: match.path })}
-                >
-                  <span class="search-result-header">
-                    <Icon name={fileIconFor(match.path)} class={`file-icon-${fileIconFor(match.path)}`} />
-                    <span class="search-result-path">{match.path}</span>
-                  </span>
-                  {#if badges.props.length > 0 || badges.tags.length > 0}
-                    <span class="metadata-result-meta">
-                      {#each badges.props as prop, index (`${index}:${prop.key}\0${prop.value}`)}
-                        <span class="metadata-badge" title={`${prop.key}=${prop.value}`}>{prop.key}={prop.value}</span>
-                      {/each}
-                      {#each badges.tags as tag, index (`${index}:${tag}`)}
-                        <span class="metadata-badge metadata-badge-tag" title={`#${tag}`}>#{tag}</span>
-                      {/each}
-                      {#if badges.overflow > 0}
-                        <span class="metadata-badge metadata-badge-more">+{badges.overflow}</span>
-                      {/if}
-                    </span>
-                  {/if}
-                </button>
-              {/each}
-            {/if}
-            {#if metadata.ready && metadata.malformed.length > 0}
-              <section class="metadata-malformed" aria-label="Malformed frontmatter">
-                <h3 class="metadata-malformed-title">Malformed frontmatter</h3>
-                {#each metadata.malformed as item (item.path)}
-                  <button
-                    type="button"
-                    class="metadata-malformed-item"
-                    title={item.error}
-                    onclick={(event) => openSearchResult(item.path, false, event.ctrlKey || event.metaKey)}
-                    onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) event.preventDefault() }}
-                    onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(item.path)) { event.preventDefault(); void openSearchResult(item.path, false, true) } }}
-                    oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: item.path })}
-                    onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: item.path })}
-                  >
-                    <Icon name={fileIconFor(item.path)} size={14} class={`file-icon-${fileIconFor(item.path)}`} />
-                    <span>{item.path}</span>
-                  </button>
-                {/each}
-              </section>
-            {/if}
-          {/if}
-        {:else if activeMode === 'content' ? parsed.rawQuery.length > 0 : parsed.query.length > 0}
-          {#if searchStatus}
-            <p class={searchError ? 'cmd-search-alert' : 'cmd-search-status'} role={searchError ? 'alert' : 'status'}>{searchStatus}</p>
-          {/if}
-          {#if activeMode === 'file'}
-            {#each searchResults as result (result.path)}
-              <button
-                type="button"
-                class="search-result"
-                title={result.path}
-                onclick={(event) => openSearchResult(result.path, result.is_directory, event.ctrlKey || event.metaKey)}
-                onmousedown={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) event.preventDefault() }}
-                onauxclick={(event) => { if (event.button === 1 && !result.is_directory && !isKnownExternalFile(result.path)) { event.preventDefault(); void openSearchResult(result.path, false, true) } }}
-                oncontextmenu={(event) => openMouseContext(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
-                onkeydown={(event) => handleEntryShortcut(event, result.is_directory ? { kind: 'folder', path: result.path } : { kind: 'file', path: result.path })}
-              ><Icon name={result.is_directory ? 'chevron-right' : fileIconFor(result.path)} class={result.is_directory ? '' : `file-icon-${fileIconFor(result.path)}`} /><span>{result.path}</span></button>
-            {/each}
-          {:else}
-            {#each contentResults as hit (`${hit.path}:${hit.line}:${hit.column}`)}
-              <button
-                type="button"
-                class="search-result search-content-result"
-                title={`${hit.path}:${hit.line}:${hit.column}`}
-                onclick={(event) => openSearchResult(hit.path, false, event.ctrlKey || event.metaKey, { line: hit.line, column: hit.column })}
-                onmousedown={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) event.preventDefault() }}
-                onauxclick={(event) => { if (event.button === 1 && !isKnownExternalFile(hit.path)) { event.preventDefault(); void openSearchResult(hit.path, false, true, { line: hit.line, column: hit.column }) } }}
-                oncontextmenu={(event) => openMouseContext(event, { kind: 'file', path: hit.path })}
-                onkeydown={(event) => handleEntryShortcut(event, { kind: 'file', path: hit.path })}
-              >
-                <span class="search-result-header">
-                  <Icon name={fileIconFor(hit.path)} class={`file-icon-${fileIconFor(hit.path)}`} />
-                  <span class="search-result-path">{hit.path}</span>
-                  <span class="search-result-line">:{hit.line}</span>
-                </span>
-                <span class="search-result-excerpt">{hit.excerpt}</span>
-              </button>
-            {/each}
-          {/if}
-        {:else if activeMode === 'file' && treeQuery === ''}
-          <div class="cmd-mode-hints" aria-label="Search modes">
-            {#each PALETTE_MODE_DEFINITIONS as def (def.id)}
-              <button
-                type="button"
-                class="cmd-mode-hint-row"
-                onclick={() => selectModeHint(def.id)}
-              >
-                <span class="cmd-mode-hint-left">
-                  <kbd class="cmd-mode-prefix-badge">{prefixes[def.id]}</kbd>
-                  <span class="cmd-mode-hint-label">{def.label}</span>
-                  <span class="cmd-mode-hint-desc">{def.description}</span>
-                </span>
-                {#if modeShortcuts[def.id]}
-                  <kbd class="cmd-palette-shortcut">{modeShortcuts[def.id]}</kbd>
-                {/if}
-              </button>
-            {/each}
-            <p class="cmd-search-status">Start with <code>\</code> to search filenames beginning with a prefix character.</p>
-          </div>
-        {:else}
-          <p class="cmd-search-status" role="status">
-            {activeMode === 'content' ? 'Type to search text across files.' : 'Type to search file and folder names.'}
-          </p>
-        {/if}
-      </div>
+      <SearchResultsList
+        {activeMode}
+        {treeQuery}
+        parsedQuery={parsed.query}
+        parsedRawQuery={parsed.rawQuery}
+        {filteredCommands}
+        {filteredHeadings}
+        bind:activeItemIndex
+        {activeDocumentKind}
+        {activeDocumentLines}
+        {parsedLineNumber}
+        {prefixes}
+        {modeShortcuts}
+        {searchResults}
+        {contentResults}
+        {searchStatus}
+        {searchError}
+        {indexState}
+        {fileIconFor}
+        {replace}
+        {metadata}
+        onRunCommand={runCommand}
+        onJumpHeading={jumpToHeadingItem}
+        onJumpLine={jumpToLineItem}
+        onOpenResult={openSearchResult}
+        onMouseContext={openMouseContext}
+        onEntryShortcut={handleEntryShortcut}
+        onSelectModeHint={selectModeHint}
+      />
     </div>
   {/if}
 </div>

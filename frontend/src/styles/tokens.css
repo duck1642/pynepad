@@ -1,7 +1,8 @@
 /* Shared theme-independent tokens and derived color relationships. */
 :root {
-  /* Derived chip surface. */
+  /* Derived chip and content block surfaces. */
   --bg-chip: color-mix(in srgb, var(--ink) 8%, var(--bg-panel));
+  --bg-block: color-mix(in srgb, var(--ink) 3%, var(--bg-paper));
 
   /* 3 clean border tiers + neutral input focus border. */
   --border: color-mix(in srgb, var(--ink) 10%, var(--bg-panel));

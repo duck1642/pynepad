@@ -56,9 +56,9 @@
 }
 .cm-lp-code-wrap.active,
 .read-code-wrap.active {
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  color: var(--ink);
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .cm-lp-code-copy.copied,
 .read-code-copy.copied { color: var(--accent); }
@@ -102,7 +102,7 @@
   padding: 0.08em 0.34em;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   color: var(--md-inline-code-color, var(--ink));
   font-family: var(--font-mono);
   font-size: calc(var(--font-size-mono, 14px) * 0.92);

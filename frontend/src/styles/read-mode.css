@@ -71,13 +71,13 @@
   padding-left: 1.85em;
   margin-left: 0.12em;
 }
-.note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); font-family: var(--font-mono); line-height: 1.62; }
+.note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-block); font-family: var(--font-mono); line-height: 1.62; }
 .note-read pre code { padding: 0; border: 0; background: transparent; color: inherit; font-family: inherit; font-size: var(--font-size-mono, 14px); font-weight: var(--font-weight-mono, 400); box-decoration-break: slice; -webkit-box-decoration-break: slice; overflow-wrap: normal; }
 .read-code-block {
   margin: 1.15em 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   overflow: hidden;
 }
 .read-code-header {
@@ -115,7 +115,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   color: var(--link);
   font: inherit;
   text-decoration: none;
@@ -131,7 +131,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
 }
 .note-read .read-text-embed-header {
   display: flex;
@@ -192,7 +192,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-paper);
 }
 .note-read .read-note-embed-header {
   display: flex;
@@ -202,6 +202,7 @@
   min-height: 34px;
   padding: 6px 10px 4px 14px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-block);
   font-family: var(--font-ui);
   font-size: 0.9231rem;
   color: var(--ink-muted);
@@ -280,7 +281,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
+  background: var(--bg-block);
   font-family: var(--font-mono);
   overflow: hidden;
   cursor: default;
@@ -292,7 +293,7 @@
   margin: 0 0 18px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
+  background: var(--bg-block);
   overflow: hidden;
 }
 .read-fm-header {

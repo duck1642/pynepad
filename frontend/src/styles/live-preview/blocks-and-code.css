@@ -35,11 +35,11 @@
   pointer-events: none;
 }
 .note-content.live-preview .cm-lp-backdrop-fm {
-  background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
+  background: var(--bg-block);
   border-radius: 0 0 8px 8px;
 }
 .note-content.live-preview .cm-lp-backdrop-code {
-  background: var(--bg-panel);
+  background: var(--bg-block);
   border-radius: 8px;
 }
 .note-content.live-preview .cm-lp-codeblock {
@@ -59,7 +59,7 @@
 .note-content.live-preview .cm-lp-codeblock-frame {
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   overflow: hidden;
   margin: 4px 0;
 }
@@ -241,7 +241,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   color: var(--link);
   font: inherit;
   text-decoration: none;
@@ -259,7 +259,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
 }
 .note-content.live-preview .cm-lp-text-embed-header {
   display: flex;
@@ -347,7 +347,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-paper);
 }
 .note-content.live-preview .cm-lp-note-embed-header {
   display: flex;
@@ -357,6 +357,7 @@
   min-height: 34px;
   padding: 6px 10px 4px 14px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-block);
   font-family: var(--font-ui);
   font-size: 0.9231rem;
   color: var(--ink-muted);

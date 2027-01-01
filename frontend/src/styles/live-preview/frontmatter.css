@@ -1,7 +1,7 @@
 .note-content.live-preview .cm-lp-fm-frame {
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   overflow: hidden;
   margin: 0;
 }
@@ -9,7 +9,7 @@
   border: 1px solid var(--border);
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
-  background: var(--bg-panel);
+  background: var(--bg-block);
   overflow: hidden;
 }
 .note-content.live-preview .cm-lp-fm-header-shell.cm-lp-fm-header-folded {
@@ -215,7 +215,7 @@
   font-family: var(--font-mono);
   font-weight: var(--font-weight-mono, 400);
   line-height: 1.58;
-  background: color-mix(in srgb, var(--bg-panel) 65%, transparent);
+  background: color-mix(in srgb, var(--bg-block) 65%, transparent);
 }
 .cm-lp-fm-invalid-banner,
 .read-fm-invalid-banner {

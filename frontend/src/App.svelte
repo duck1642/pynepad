@@ -130,6 +130,11 @@
     isProtectedPath,
   } from './app/menus'
   import {
+    appRestoreWorkspaceSession,
+    appSelectWorkspace,
+    type AppSessionOpsDeps,
+  } from './app/appSessionOps'
+  import {
     appCloseAllOpenTabs,
     appCloseNoteTab,
     appCloseOtherTabs,
@@ -1223,179 +1228,60 @@
   const preloadSessionTab = (id: string, path: string): Promise<PreloadedSessionTab | null> =>
     appPreloadSessionTab(workspaceId, workspaceFileReadUrl, id, path)
 
-  async function restoreWorkspaceSession(id: string): Promise<void> {
-    const api = window.pywebview?.api
-    if (!api?.get_session) return
-    try {
-      const session = await api.get_session(id)
-      sessionReadyWorkspaceId = id
-      if (!session) return
-
-      const paths = [...session.panes.left.paths, ...session.panes.right.paths]
-      const requested = [...new Map(paths.map((path) => [notePathKey(path), path])).values()]
-      const tabs: DocumentTab[] = []
-      const snapshots: { key: string; snapshot: LoadedFileSnapshot }[] = []
-      const initialMountedKeys = new Set<string>()
-
-      if (api.check_session_paths) {
-        const [existingList, draftList] = await Promise.all([
-          api.check_session_paths(id, requested),
-          api.list_draft_paths?.(id).catch(() => [] as string[]) ?? Promise.resolve([] as string[]),
-        ])
-        const existingSet = new Set(existingList.map((p) => notePathKey(p)))
-        const draftSet = new Set(draftList.map((p) => notePathKey(p)))
-        const validPaths = requested.filter(
-          (path) => existingSet.has(notePathKey(path)) && fileOpenKind(path) !== 'external',
-        )
-        const visibleKeys = new Set<string>()
-        const leftValid = session.panes.left.paths.filter(
-          (p) => existingSet.has(notePathKey(p)) && fileOpenKind(p) !== 'external',
-        )
-        const leftClaimed = new Set(leftValid.map((p) => notePathKey(p)))
-        const leftActive = session.panes.left.activePath && leftClaimed.has(notePathKey(session.panes.left.activePath))
-          ? session.panes.left.activePath
-          : leftValid[leftValid.length - 1]
-        if (leftActive) visibleKeys.add(notePathKey(leftActive))
-        if (session.splitOpen) {
-          const rightValid = session.panes.right.paths.filter(
-            (p) => existingSet.has(notePathKey(p)) && fileOpenKind(p) !== 'external' && !leftClaimed.has(notePathKey(p)),
-          )
-          const rightClaimed = new Set(rightValid.map((p) => notePathKey(p)))
-          const rightActive = session.panes.right.activePath && rightClaimed.has(notePathKey(session.panes.right.activePath))
-            ? session.panes.right.activePath
-            : rightValid[rightValid.length - 1]
-          if (rightActive) visibleKeys.add(notePathKey(rightActive))
-        }
-        const eagerSet = new Set<string>()
-        const eagerPaths = validPaths.filter((path) => {
-          const key = notePathKey(path)
-          const eager = visibleKeys.has(key) || draftSet.has(key)
-          if (eager) eagerSet.add(key)
-          return eager
-        })
-        const preloadedMap = new Map<string, PreloadedSessionTab>()
-        for (let start = 0; start < eagerPaths.length; start += 4) {
-          const batch = eagerPaths.slice(start, start + 4)
-          const results = await Promise.all(batch.map((path) => preloadSessionTab(id, path)))
-          for (const item of results) {
-            if (item) preloadedMap.set(notePathKey(item.path), item)
-          }
-        }
-        for (const path of validPaths) {
-          const kind = fileOpenKind(path) as DocumentKind
-          const normKey = notePathKey(path)
-          const preloaded = preloadedMap.get(normKey)
-          if (eagerSet.has(normKey) && !preloaded) continue
-          const key = `tab-${++nextTabId}`
-          tabs.push({ key, path, kind })
-          if (preloaded) {
-            snapshots.push({ key, snapshot: preloaded.initialSnapshot })
-            if (draftSet.has(normKey)) initialMountedKeys.add(key)
-          }
-        }
-      } else {
-        const loaded: (PreloadedSessionTab | null)[] = []
-        for (let start = 0; start < requested.length; start += 4) {
-          const batch = requested.slice(start, start + 4)
-          loaded.push(...await Promise.all(batch.map((path) => preloadSessionTab(id, path))))
-        }
-        for (const item of loaded) {
-          if (!item) continue
-          const key = `tab-${++nextTabId}`
-          tabs.push({ key, path: item.path, kind: item.kind })
-          snapshots.push({ key, snapshot: item.initialSnapshot })
-        }
-      }
-
-      if (tabs.length > 0 && !(await updateOpenNotes(tabs, id))) {
-        sessionReadyWorkspaceId = null
-        return
-      }
-      for (const { key, snapshot } of snapshots) pendingInitialSnapshots.set(key, snapshot)
-      mountedTabKeys = initialMountedKeys
-      noteTabs = tabs
-      splitLayout = layoutFromSession(session, tabs, notePathKey)
-      if (typeof session.splitRatio === 'number' && Number.isFinite(session.splitRatio)) {
-        splitRatio = clampSplitRatio(session.splitRatio)
-      }
-    } catch (error) {
-      sessionReadyWorkspaceId = null
-      setWorkspaceMessage('Could not restore the workspace session layout.', 'warning')
-      console.error(error)
+  function getSessionOpsDeps(): AppSessionOpsDeps {
+    return {
+      getWorkspaceId: () => workspaceId,
+      setWorkspaceId: (v) => { workspaceId = v },
+      setSelectedWorkspace: (v) => { selectedWorkspace = v },
+      setWorkspaceMediaUrl: (v) => { workspaceMediaUrl = v },
+      setWorkspaceFileReadUrl: (v) => { workspaceFileReadUrl = v },
+      setLoadingWorkspace: (v) => { loadingWorkspace = v },
+      setSessionReadyWorkspaceId: (v) => { sessionReadyWorkspaceId = v },
+      setSessionPersistencePaused: (v) => { sessionPersistencePaused = v },
+      getNoteTabs: () => noteTabs,
+      setNoteTabs: (v) => { noteTabs = v },
+      getSplitLayout: () => splitLayout,
+      setSplitLayout: (v) => { splitLayout = v },
+      getSplitRatio: () => splitRatio,
+      setSplitRatio: (v) => { splitRatio = v },
+      setMountedTabKeys: (v) => { mountedTabKeys = v },
+      pendingInitialSnapshots,
+      allocateTabKey: () => `tab-${++nextTabId}`,
+      preloadSessionTab,
+      updateOpenNotes,
+      closeAllTabsInMutation,
+      writeSessionSnapshot,
+      closeWorkspacePicker: () => { if (workspacePicker) workspacePicker.open = false },
+      clearWorkspaceMessage,
+      setWorkspaceMessage,
+      resetTransientWorkspaceState: () => {
+        unopenableFile = null
+        settingsMessage = ''
+        selectedWorkspace = null
+        workspaceId = null
+        indexRevision = 0
+        links.resetAll()
+        navHistory = []
+        navIndex = -1
+        latestRevision = -1
+        directories = {}
+        expandedFolders = []
+        inlineCreate = null
+        wsSettings.reset()
+        templates.reset()
+        sortMode = 'alphabetic'
+        splitRatio = 0.5
+      },
+      isBlockedForWorkspaceSwitch: () => Boolean(wsSettings.appearanceSaving || wsSettings.deletionModeSaving || wsSettings.defaultNoteModeSaving || moving),
+      applyLoadedPreferences: (prefs) => wsSettings.applyLoadedPreferences(prefs as Parameters<typeof wsSettings.applyLoadedPreferences>[0]),
+      applySnapshot,
+      syncTree,
+      openFile,
+      notePathKey,
+      serializeTabAction,
     }
   }
-
-  async function selectWorkspace(path: string) {
-    return serializeTabAction(async () => {
-      const api = window.pywebview?.api
-      if (!api || wsSettings.appearanceSaving || wsSettings.deletionModeSaving || wsSettings.defaultNoteModeSaving || moving) return
-      const previousId = workspaceId
-      const previousSession = previousId
-        ? sessionLayoutFromTabs(noteTabs, splitLayout, splitRatio)
-        : null
-      sessionPersistencePaused = true
-      const closed = await closeAllTabsInMutation()
-      if (!closed) {
-        sessionPersistencePaused = false
-        return
-      }
-      if (previousId && previousSession) await writeSessionSnapshot(previousId, previousSession)
-      if (workspacePicker) workspacePicker.open = false
-      loadingWorkspace = true
-      sessionReadyWorkspaceId = null
-      clearWorkspaceMessage()
-      unopenableFile = null
-      settingsMessage = ''
-      selectedWorkspace = null
-      workspaceId = null
-      indexRevision = 0
-      links.resetAll()
-      navHistory = []
-      navIndex = -1
-      latestRevision = -1
-      directories = {}
-      expandedFolders = []
-      inlineCreate = null
-      wsSettings.reset()
-      templates.reset()
-      sortMode = 'alphabetic'
-      splitRatio = 0.5
-      try {
-        const preferences = await api.get_workspace_settings(path)
-        const snapshot = await api.open_workspace(path)
-        workspaceId = snapshot.workspace_id
-        workspaceMediaUrl = ''
-        workspaceFileReadUrl = ''
-        void Promise.all([
-          api.media_url?.(snapshot.workspace_id).catch(() => '') ?? Promise.resolve(''),
-          api.file_read_url?.(snapshot.workspace_id).catch(() => '') ?? Promise.resolve(''),
-        ]).then(([mUrl, fUrl]) => {
-          if (workspaceId !== snapshot.workspace_id) return
-          workspaceMediaUrl = mUrl
-          workspaceFileReadUrl = fUrl
-        })
-        selectedWorkspace = path
-        wsSettings.applyLoadedPreferences(preferences)
-        applySnapshot(snapshot)
-        await syncTree()
-        await restoreWorkspaceSession(snapshot.workspace_id)
-        const homepage = typeof preferences.homepage === 'string' ? preferences.homepage.trim() : ''
-        if (homepage && noteTabs.length === 0 && workspaceId === snapshot.workspace_id) {
-          await openFile(homepage)
-        }
-        if (snapshot.warnings?.length) {
-          setWorkspaceMessage(snapshot.warnings.join(' '), 'warning')
-        }
-      } catch (error) {
-        sessionReadyWorkspaceId = null
-        setWorkspaceMessage(`Could not open workspace: ${path}. Check .pynepad/settings.json and the folder. Restore a settings backup if needed, then try again. ${String(error)}`)
-        console.error(error)
-      } finally {
-        loadingWorkspace = false
-        sessionPersistencePaused = false
-      }
-    })
-  }
+  const selectWorkspace = (path: string) => appSelectWorkspace(getSessionOpsDeps(), path)
   function toggleFilePanel() {
     filePanelOpen = !showFiles
     revealPanel = filePanelOpen ? { side: 'left', width: layoutWidth } : undefined

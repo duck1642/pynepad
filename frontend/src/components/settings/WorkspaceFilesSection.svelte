@@ -416,7 +416,7 @@
 {/if}
 
 {#if showExclusionsGroup}
-  <section class="settings-group" data-settings-group="exclusions">
+  <section class="settings-group" data-settings-group="exclusions" style="opacity: 0.58;">
     <div class="settings-group-header">
       <h2>Exclusions</h2>
       {#if searching}<span class="settings-group-scope">Workspace</span>{/if}

@@ -323,6 +323,21 @@ export function renderMarkdownHtml(
   return template.innerHTML
 }
 
+function makeNoteEmbedIcon(name: keyof typeof icons): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '15')
+  svg.setAttribute('height', '15')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.8')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.innerHTML = icons[name]
+  return svg
+}
+
 export function createMarkdownNoteEmbedView(
   data: MarkdownNoteEmbedData,
   mode: 'live' | 'read',
@@ -334,17 +349,30 @@ export function createMarkdownNoteEmbedView(
   if (data.path) wrapper.dataset.notePath = data.path
   const header = document.createElement('header')
   header.className = `${prefix}-note-embed-header`
+  const heading = document.createElement('div')
+  heading.className = `${prefix}-note-embed-heading`
   const title = document.createElement('span')
   title.className = `${prefix}-note-embed-title`
-  title.textContent = data.label || data.path?.replace(/\\/g, '/').split('/').pop() || 'Note preview'
-  header.appendChild(title)
+  const fileName = data.path?.replace(/\\/g, '/').split('/').pop()
+  title.textContent = data.label || fileName || 'Note preview'
+  heading.appendChild(title)
+  if (data.path && data.path !== title.textContent) {
+    const pathEl = document.createElement('span')
+    pathEl.className = `${prefix}-note-embed-path`
+    pathEl.textContent = data.path
+    pathEl.title = data.path
+    heading.appendChild(pathEl)
+  }
+  header.appendChild(heading)
   if (data.path) {
+    const actions = document.createElement('span')
+    actions.className = `${prefix}-note-embed-actions`
     const open = document.createElement('button')
     open.type = 'button'
-    open.className = `${prefix}-note-embed-open`
-    open.textContent = 'Open note'
-    open.title = `Open ${data.path}`
-    open.setAttribute('aria-label', `Open embedded note ${data.path}`)
+    open.className = `${prefix}-note-embed-open cm-lp-code-copy`
+    open.title = 'Open note'
+    open.setAttribute('aria-label', 'Open note')
+    open.appendChild(makeNoteEmbedIcon('external-link'))
     open.addEventListener('mousedown', (event) => event.preventDefault())
     open.addEventListener('click', (event) => {
       event.preventDefault()
@@ -354,7 +382,8 @@ export function createMarkdownNoteEmbedView(
         if (status) status.textContent = 'Could not open this note.'
       })
     })
-    header.appendChild(open)
+    actions.appendChild(open)
+    header.appendChild(actions)
   }
   wrapper.appendChild(header)
 

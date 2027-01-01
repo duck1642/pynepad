@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RecoveryDraft } from '../sharedTypes'
+  import { requestConfirm } from '../app/confirmPrompt.svelte'
 
   let { workspaceId, openPaths, normalizePath, listPaths, getDraft, discard }: {
     workspaceId: string
@@ -60,7 +61,14 @@
   }
 
   async function discardDraft() {
-    if (!draft || !window.confirm('Discard this specific draft? It may belong to another open window.')) return
+    if (!draft) return
+    const ok = await requestConfirm({
+      title: 'Discard draft?',
+      message: 'Discard this specific draft? It may belong to another open window.',
+      confirmLabel: 'Discard draft',
+      danger: true,
+    })
+    if (!ok) return
     const { path, revision } = draft
     busy = true
     message = ''

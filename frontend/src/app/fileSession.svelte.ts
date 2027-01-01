@@ -2,6 +2,7 @@ import type { DocumentLoadReason } from '../editor/editorCore'
 import type { EditorTransferState } from './bridgeTypes'
 import type { EditorPreferences, EditorStatus, LoadedFileSnapshot, RecoveryDraft } from '../sharedTypes'
 import { parseHistoryError, type ParsedHistoryError } from './historyError'
+import { requestConfirm } from './confirmPrompt.svelte'
 
 const draftDebounceMs = 600
 const draftFlushIntervalMs = 2000
@@ -583,8 +584,26 @@ export class FileSession {
 
   loadDisk() {
     if (this.draftRecoveryPending || this.saving || this.prompt || this.options.getFreezeEditors()) return
-    if (this.dirty && !window.confirm('Discard unsaved changes and load the version on disk?')) return
+    if (this.dirty) {
+      void this.confirmAndLoadDisk()
+      return
+    }
+    this.applyLoadDisk()
+  }
+
+  private async confirmAndLoadDisk() {
+    const ok = await requestConfirm({
+      title: 'Discard unsaved changes?',
+      message: 'Discard unsaved changes and load the version on disk?',
+      confirmLabel: 'Load disk version',
+      danger: true,
+    })
+    if (!ok) return
     if (this.draftRecoveryPending || this.saving || this.prompt || this.options.getFreezeEditors()) return
+    this.applyLoadDisk()
+  }
+
+  private applyLoadDisk() {
     this.operation += 1
     clearTimeout(this.saveTimer)
     const recoveryBeforeReload = this.draftRecovery

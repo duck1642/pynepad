@@ -50,6 +50,7 @@
   import OutlinePanel from './components/OutlinePanel.svelte'
   import SettingsView from './components/SettingsView.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
+  import { getConfirmPrompt, resolveConfirm } from './app/confirmPrompt.svelte'
   import InputPrompt, { type InputPromptSpec } from './components/InputPrompt.svelte'
   import TopBar, { type TopBarMenuActions } from './components/TopBar.svelte'
   import StatusBar from './components/StatusBar.svelte'
@@ -2888,6 +2889,19 @@
     onConfirm={() => { void confirmRemoveWorkspace() }}
     onCancel={() => { pendingRemoveWorkspace = null }}
   />
+  {#if getConfirmPrompt()}
+    {@const activeConfirm = getConfirmPrompt()!}
+    <ConfirmDialog
+      open={true}
+      title={activeConfirm.title}
+      message={activeConfirm.message}
+      confirmLabel={activeConfirm.confirmLabel ?? 'Confirm'}
+      cancelLabel={activeConfirm.cancelLabel ?? 'Cancel'}
+      danger={activeConfirm.danger ?? false}
+      onConfirm={() => resolveConfirm(true)}
+      onCancel={() => resolveConfirm(false)}
+    />
+  {/if}
   <ContextMenu
     open={Boolean(contextMenu)}
     x={contextMenu?.x ?? 0}

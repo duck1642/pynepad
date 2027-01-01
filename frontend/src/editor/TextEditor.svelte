@@ -5,6 +5,7 @@
   import { EditorView } from '@codemirror/view'
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
+  import { requestConfirm } from '../app/confirmPrompt.svelte'
   import {
     captureEditorHistoryJson,
     createBaseEditorExtensions,
@@ -394,7 +395,7 @@
           <span>{session.message || (session.missing ? 'The file is missing or cannot be read.' : 'The file changed outside pynepad.')}</span>
           {#if !session.missing}
             <button disabled={session.saving || freezeEditors || session.prompt} onclick={() => session.loadDisk()}>Load disk version</button>
-            {#if session.dirty}<button disabled={session.saving || freezeEditors || session.prompt} onclick={() => { if (window.confirm('Replace the disk version with the editor content?')) void session.save(session.diskVersion) }}>Overwrite with editor version</button>{/if}
+            {#if session.dirty}<button disabled={session.saving || freezeEditors || session.prompt} onclick={async () => { if (await requestConfirm({ title: 'Overwrite file on disk?', message: 'Replace the disk version with the editor content?', confirmLabel: 'Overwrite', danger: true })) void session.save(session.diskVersion) }}>Overwrite with editor version</button>{/if}
           {/if}
           <button disabled={session.saving || freezeEditors || session.prompt} onclick={() => void session.checkExternal()}>Check again</button>
         </div>

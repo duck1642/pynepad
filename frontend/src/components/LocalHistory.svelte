@@ -8,6 +8,7 @@
     LocalHistoryUsage,
   } from '../app/bridgeTypes'
   import type { LoadedFileSnapshot } from '../sharedTypes'
+  import { requestConfirm } from '../app/confirmPrompt.svelte'
 
   let {
     open = false,
@@ -246,9 +247,13 @@
 
   async function restoreSelected() {
     if (!selected || !restoreAllowed || busy) return
-    if (!window.confirm(
-      `Restore this saved version of ${path}? The current saved version will be kept in Local History before replacement.`,
-    )) return
+    const ok = await requestConfirm({
+      title: 'Restore version?',
+      message: `Restore this saved version of ${path}? The current saved version will be kept in Local History before replacement.`,
+      confirmLabel: 'Restore',
+      danger: true,
+    })
+    if (!ok) return
     const api = window.pywebview?.api
     if (!api?.restore_local_history_snapshot) {
       message = 'Local History restore is unavailable in this app session.'

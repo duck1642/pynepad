@@ -5,6 +5,7 @@
   import { Marked } from 'marked'
   import { createHighlightMarked, DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from './highlightSyntax'
   import { findHeadingPosition } from './noteHeadingJump'
+  import { requestConfirm } from '../app/confirmPrompt.svelte'
   import {
     buildUnresolvedDestinationSet,
     isHrefUnresolved as checkHrefUnresolved,
@@ -857,7 +858,7 @@
           <span>{session.message || (session.missing ? 'The note is missing or cannot be read.' : 'The note changed outside pynepad.')}</span>
           {#if !session.missing}
             <button disabled={session.saving || freezeEditors || session.prompt} onclick={() => session.loadDisk()}>Load disk version</button>
-            {#if session.dirty}<button disabled={session.saving || freezeEditors || session.prompt} onclick={() => { if (window.confirm('Replace the disk version with the editor content?')) void session.save(session.diskVersion) }}>Overwrite with editor version</button>{/if}
+            {#if session.dirty}<button disabled={session.saving || freezeEditors || session.prompt} onclick={async () => { if (await requestConfirm({ title: 'Overwrite file on disk?', message: 'Replace the disk version with the editor content?', confirmLabel: 'Overwrite', danger: true })) void session.save(session.diskVersion) }}>Overwrite with editor version</button>{/if}
           {/if}
           <button disabled={session.saving || freezeEditors || session.prompt} onclick={() => void session.checkExternal()}>Check again</button>
         </div>

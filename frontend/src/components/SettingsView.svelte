@@ -77,6 +77,9 @@
     creationFolderInput = $bindable(),
     attachmentFolderInput = $bindable(),
     folderSettingsMessage,
+    homepage = null,
+    homepageSaving = false,
+    homepageMessage = '',
     attachmentFolder = '.attachments',
     attachmentFolderSaving = false,
     attachmentFolderMessage = '',
@@ -108,6 +111,7 @@
     onSetSelectionToolbar,
     onSetHighlightColors,
     onSaveCreationFolder,
+    onSaveHomepage,
     onSaveAttachmentFolder,
     onSetDefaultNoteMode,
     onSaveTemplateSettings,
@@ -161,6 +165,9 @@
     creationFolderInput: string
     attachmentFolderInput: string
     folderSettingsMessage: string
+    homepage?: string | null
+    homepageSaving?: boolean
+    homepageMessage?: string
     attachmentFolder?: string
     attachmentFolderSaving?: boolean
     attachmentFolderMessage?: string
@@ -192,6 +199,7 @@
     onSetSelectionToolbar?: (value: { mode: 'off' | 'auto' | 'context'; delay: number }) => void | Promise<void>
     onSetHighlightColors?: (colors: HighlightColor[]) => void | Promise<void>
     onSaveCreationFolder: () => void | Promise<void>
+    onSaveHomepage?: (homepage: string | null) => void | Promise<void>
     onSaveAttachmentFolder?: (folder?: string) => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSaveTemplateSettings?: (folder: string, dateFormat: string, timeFormat: string) => void | Promise<void>
@@ -239,16 +247,18 @@
   let showAppearanceGroup = $derived((searching || scope === 'workspace') && showTheme)
 
   let showNewItemsFolder = $derived(matches('new items folder', 'workspace files', 'default folder', 'create', 'root'))
+  let showHomepageNote = $derived(matches('homepage note', 'homepage', 'home note', 'startup note', 'landing', 'workspace files'))
   let showAttachmentFolder = $derived(matches('attachment folder', 'attachments', 'images', 'paste image', 'workspace files'))
   let showTemplateSettings = $derived(matches('templates', 'template folder', 'template files', 'date format', 'time format', 'workspace files'))
   let showDeletionMode = $derived(matches('deletion mode', 'delete', 'recycle bin', 'trash', 'permanent', 'workspace files'))
   let showDefaultNoteMode = $derived(matches('default markdown note mode', 'live preview', 'source', 'read mode', 'workspace files'))
   let showAutomaticLinkUpdate = $derived(matches('automatic link update', 'markdown links', 'rename', 'move', 'rewrite', 'workspace files'))
   let showLinkUpdateScope = $derived(matches('link update scope', 'hidden notes', 'skip hidden', 'include hidden', 'markdown links', 'workspace files'))
-  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showAttachmentFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
+  let showWorkspaceFilesGroup = $derived((searching || scope === 'workspace') && (showNewItemsFolder || showHomepageNote || showAttachmentFolder || showTemplateSettings || showDeletionMode || showDefaultNoteMode || showAutomaticLinkUpdate || showLinkUpdateScope))
 
   let showUiFont = $derived(matches('interface font', 'ui font', 'typography', 'font', 'size', 'weight', 'sans'))
-  let showInterfaceGroup = $derived((searching || scope === 'application') && showUiFont)
+  let showStartup = $derived(matches('startup', 'startup mode', 'workspace picker', 'last workspace', 'launch', 'interface'))
+  let showInterfaceGroup = $derived((searching || scope === 'application') && (showUiFont || showStartup))
   let showBodyFont = $derived(matches('reading font', 'body font', 'typography', 'font', 'size', 'weight', 'serif', 'palatino', 'georgia'))
   let showMonoFont = $derived(matches('editor font', 'code font', 'monospace', 'typography', 'font', 'size', 'weight', 'cascadia', 'jetbrains'))
   let showTypographyGroup = $derived((searching || scope === 'workspace') && (showBodyFont || showMonoFont))
@@ -332,9 +342,9 @@
       { id: 'typography', label: 'Typography', scope: 'workspace', count: (showBodyFont ? 1 : 0) + (showMonoFont ? 1 : 0), visible: showTypographyGroup, level: 1 },
       { id: 'markdown-styles', label: 'Markdown styles', scope: 'workspace', count: showMarkdownStyles ? 6 : 0, visible: showMarkdownStylesGroup, level: 1 },
       { id: 'theme-colors', label: 'Theme colors', scope: 'workspace', count: showThemeColors ? 1 : 0, visible: showThemeColorsGroup, level: 1 },
-      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showAttachmentFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
+      { id: 'workspace-files', label: 'Workspace files', scope: 'workspace', count: (showNewItemsFolder ? 1 : 0) + (showHomepageNote ? 1 : 0) + (showAttachmentFolder ? 1 : 0) + (showTemplateSettings ? 1 : 0) + (showDefaultNoteMode ? 1 : 0) + (showDeletionMode ? 1 : 0) + (showAutomaticLinkUpdate ? 1 : 0) + (showLinkUpdateScope ? 1 : 0), visible: showWorkspaceFilesGroup, level: 0 },
       { id: 'exclusions', label: 'Exclusions', scope: 'workspace', count: showExclusions ? 1 : 0, visible: showExclusionsGroup, level: 1 },
-      { id: 'interface', label: 'Interface', scope: 'application', count: 1, visible: showInterfaceGroup, level: 0 },
+      { id: 'interface', label: 'Interface', scope: 'application', count: (showUiFont ? 1 : 0) + (showStartup ? 1 : 0), visible: showInterfaceGroup, level: 0 },
       { id: 'workspaces', label: 'Workspaces', scope: 'application', count: showWorkspaces ? 1 : 0, visible: showWorkspaces, level: 0 },
       { id: 'editor', label: 'Editor', scope: 'application', count: (showAutosave ? 1 : 0) + (showAutoReload ? 1 : 0) + (showReloadNotice ? 1 : 0) + (showFindReplace ? 1 : 0) + (showSelectionToolbar ? 1 : 0) + (showHighlightColors ? 1 : 0) + (showTabSize ? 1 : 0), visible: showEditorGroup, level: 0 },
       { id: 'graph', label: 'Graph', scope: 'application', count: showGraphFps ? 1 : 0, visible: showGraphGroup, level: 0 },
@@ -578,8 +588,11 @@
 
         <WorkspaceFilesSection
           {workspaceId}
+          {selectedWorkspace}
           {searching}
           {showWorkspaceFilesGroup}
+          {showNewItemsFolder}
+          {showHomepageNote}
           {showAttachmentFolder}
           {showTemplateSettings}
           {showDefaultNoteMode}
@@ -590,6 +603,9 @@
           bind:creationFolderInput
           bind:attachmentFolderInput
           {folderSettingsMessage}
+          {homepage}
+          {homepageSaving}
+          {homepageMessage}
           {attachmentFolder}
           {attachmentFolderSaving}
           {attachmentFolderMessage}
@@ -610,6 +626,7 @@
           {linkUpdateScopeSaving}
           {linkUpdateMessage}
           {onSaveCreationFolder}
+          {onSaveHomepage}
           {onSaveAttachmentFolder}
           {onSetDefaultNoteMode}
           {onSaveTemplateSettings}
@@ -623,6 +640,8 @@
             {interfaceFont}
             {interfaceDisabled}
             {searching}
+            {showUiFont}
+            {showStartup}
             {onSetInterfaceFont}
           />
         {/if}

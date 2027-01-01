@@ -2,6 +2,7 @@
 
 export type ThemeId = 'warm-charcoal' | 'warm-paper' | 'sage-dark' | 'sage-light'
 export type NoteMode = 'live' | 'source' | 'read'
+export type StartupMode = 'picker' | 'last'
 export type PageWidthPreset = '74ch' | '96ch' | '100%'
 export type SupportedDeletionMode = 'recycle_bin' | 'permanent'
 export type DeletionMode = SupportedDeletionMode | 'custom_folder'

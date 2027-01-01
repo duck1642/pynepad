@@ -11,8 +11,11 @@
 
   let {
     workspaceId,
+    selectedWorkspace = null,
     searching,
     showWorkspaceFilesGroup,
+    showNewItemsFolder = true,
+    showHomepageNote = true,
     showAttachmentFolder,
     showTemplateSettings,
     showDefaultNoteMode,
@@ -23,6 +26,9 @@
     creationFolderInput = $bindable(),
     attachmentFolderInput = $bindable(),
     folderSettingsMessage,
+    homepage = null,
+    homepageSaving = false,
+    homepageMessage = '',
     attachmentFolder = '.attachments',
     attachmentFolderSaving = false,
     attachmentFolderMessage = '',
@@ -43,6 +49,7 @@
     linkUpdateScopeSaving = false,
     linkUpdateMessage = '',
     onSaveCreationFolder,
+    onSaveHomepage,
     onSaveAttachmentFolder,
     onSetDefaultNoteMode,
     onSaveTemplateSettings,
@@ -51,8 +58,11 @@
     onSetLinkUpdateScope,
   }: {
     workspaceId: string | null
+    selectedWorkspace?: string | null
     searching: boolean
     showWorkspaceFilesGroup: boolean
+    showNewItemsFolder?: boolean
+    showHomepageNote?: boolean
     showAttachmentFolder: boolean
     showTemplateSettings: boolean
     showDefaultNoteMode: boolean
@@ -63,6 +73,9 @@
     creationFolderInput: string
     attachmentFolderInput: string
     folderSettingsMessage: string
+    homepage?: string | null
+    homepageSaving?: boolean
+    homepageMessage?: string
     attachmentFolder?: string
     attachmentFolderSaving?: boolean
     attachmentFolderMessage?: string
@@ -83,6 +96,7 @@
     linkUpdateScopeSaving?: boolean
     linkUpdateMessage?: string
     onSaveCreationFolder: () => void | Promise<void>
+    onSaveHomepage?: (homepage: string | null) => void | Promise<void>
     onSaveAttachmentFolder?: (folder?: string) => void | Promise<void>
     onSetDefaultNoteMode: (mode: NoteMode) => void | Promise<void>
     onSaveTemplateSettings?: (folder: string, dateFormat: string, timeFormat: string) => void | Promise<void>
@@ -95,13 +109,78 @@
   let templateDateFormatDraft = $state(untrack(() => templateDateFormat))
   let templateTimeFormatDraft = $state(untrack(() => templateTimeFormat))
   let templateDraftWorkspaceId = $state(untrack(() => workspaceId))
+  let homepageDraft = $state(untrack(() => homepage ?? ''))
+  let savedHomepage = $state(untrack(() => homepage ?? ''))
+  let localHomepageSaving = $state(false)
+  let localHomepageMessage = $state('')
+  let homepageLoadToken = 0
+  let effectiveHomepageSaving = $derived(onSaveHomepage ? homepageSaving : localHomepageSaving)
+  let effectiveHomepageMessage = $derived(onSaveHomepage ? homepageMessage : localHomepageMessage)
+  let modHomepage = $derived(savedHomepage.trim() !== '')
+
   $effect(() => {
-    if (templateDraftWorkspaceId === workspaceId) return
-    templateDraftWorkspaceId = workspaceId
-    templateFolderDraft = templatesFolder ?? ''
-    templateDateFormatDraft = templateDateFormat
-    templateTimeFormatDraft = templateTimeFormat
+    const nextPropHomepage = homepage
+    if (onSaveHomepage) {
+      homepageDraft = nextPropHomepage ?? ''
+      savedHomepage = nextPropHomepage ?? ''
+    }
   })
+
+  $effect(() => {
+    const currentId = workspaceId
+    const currentPath = selectedWorkspace
+    if (templateDraftWorkspaceId !== currentId) {
+      templateDraftWorkspaceId = currentId
+      templateFolderDraft = templatesFolder ?? ''
+      templateDateFormatDraft = templateDateFormat
+      templateTimeFormatDraft = templateTimeFormat
+      if (!onSaveHomepage) {
+        homepageDraft = homepage ?? ''
+        savedHomepage = homepage ?? ''
+        localHomepageMessage = ''
+      }
+    }
+    if (onSaveHomepage || !currentId || !currentPath) return
+    const api = window.pywebview?.api
+    if (!api || typeof api.get_workspace_settings !== 'function') return
+    const token = ++homepageLoadToken
+    void api.get_workspace_settings(currentPath).then((settings) => {
+      if (token !== homepageLoadToken || workspaceId !== currentId) return
+      const loaded = typeof settings.homepage === 'string' ? settings.homepage : ''
+      homepageDraft = loaded
+      savedHomepage = loaded
+    }).catch(() => {
+      // Ignore load failure here; save will surface any backend error.
+    })
+  })
+
+  async function handleSaveHomepage() {
+    if (!workspaceId || effectiveHomepageSaving) return
+    const trimmed = homepageDraft.trim()
+    const next = trimmed === '' ? null : trimmed
+    if (onSaveHomepage) {
+      await onSaveHomepage(next)
+      return
+    }
+    const api = window.pywebview?.api
+    if (!api || typeof api.set_workspace_homepage !== 'function') {
+      localHomepageMessage = 'Homepage setting is unavailable.'
+      return
+    }
+    localHomepageSaving = true
+    localHomepageMessage = ''
+    try {
+      const result = await api.set_workspace_homepage(workspaceId, next)
+      const saved = typeof result === 'string' ? result : (next ?? '')
+      homepageDraft = saved
+      savedHomepage = saved
+      localHomepageMessage = saved ? 'Homepage note saved.' : 'Homepage note cleared.'
+    } catch (error) {
+      localHomepageMessage = error instanceof Error ? error.message : 'Could not save homepage note.'
+    } finally {
+      localHomepageSaving = false
+    }
+  }
 
   const deletionModeOptions: { value: SupportedDeletionMode; label: string }[] = [
     { value: 'recycle_bin', label: 'System recycle bin' },
@@ -141,24 +220,47 @@
       {#if searching}<span class="settings-group-scope">Workspace</span>{/if}
     </div>
     <div class="settings-group-items">
-      <div class="setting-row" class:is-modified={modCreationFolder}>
-        <div class="setting-info">
-          <div class="setting-title"><span class="setting-cat">Files:</span><label class="setting-label" for="settings-new-items-folder">New items folder</label></div>
-          <span class="setting-desc">Default folder for new notes and folders, relative to the workspace. Use . for the workspace root.</span>
-          {#if folderSettingsMessage}<span role="status" class="setting-feedback">{folderSettingsMessage}</span>{/if}
+      {#if showNewItemsFolder}
+        <div class="setting-row" class:is-modified={modCreationFolder}>
+          <div class="setting-info">
+            <div class="setting-title"><span class="setting-cat">Files:</span><label class="setting-label" for="settings-new-items-folder">New items folder</label></div>
+            <span class="setting-desc">Default folder for new notes and folders, relative to the workspace. Use . for the workspace root.</span>
+            {#if folderSettingsMessage}<span role="status" class="setting-feedback">{folderSettingsMessage}</span>{/if}
+          </div>
+          <div class="setting-control">
+            <input
+              id="settings-new-items-folder"
+              class="setting-input"
+              aria-label="New items folder"
+              type="text"
+              bind:value={creationFolderInput}
+              disabled={!workspaceId}
+            />
+            <button class="text-button" onclick={onSaveCreationFolder} disabled={!workspaceId}>Save folder</button>
+          </div>
         </div>
-        <div class="setting-control">
-          <input
-            id="settings-new-items-folder"
-            class="setting-input"
-            aria-label="New items folder"
-            type="text"
-            bind:value={creationFolderInput}
-            disabled={!workspaceId}
-          />
-          <button class="text-button" onclick={onSaveCreationFolder} disabled={!workspaceId}>Save folder</button>
+      {/if}
+      {#if showHomepageNote}
+        <div class="setting-row" class:is-modified={modHomepage}>
+          <div class="setting-info">
+            <div class="setting-title"><span class="setting-cat">Files:</span><label class="setting-label" for="settings-homepage-note">Homepage note</label></div>
+            <span class="setting-desc">Optional workspace-relative note path to open when the workspace launches. Leave blank and save to clear.</span>
+            {#if effectiveHomepageMessage}<span role="status" class="setting-feedback">{effectiveHomepageMessage}</span>{/if}
+          </div>
+          <div class="setting-control">
+            <input
+              id="settings-homepage-note"
+              class="setting-input"
+              aria-label="Homepage note"
+              type="text"
+              placeholder="Home.md"
+              bind:value={homepageDraft}
+              disabled={!workspaceId || effectiveHomepageSaving}
+            />
+            <button class="text-button" type="button" onclick={() => void handleSaveHomepage()} disabled={!workspaceId || effectiveHomepageSaving}>{effectiveHomepageSaving ? 'Saving…' : 'Save'}</button>
+          </div>
         </div>
-      </div>
+      {/if}
       {#if showAttachmentFolder}
         <div class="setting-row" class:is-modified={attachmentFolderInput.trim() !== attachmentFolder}>
           <div class="setting-info">

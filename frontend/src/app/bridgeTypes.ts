@@ -21,6 +21,7 @@ import type {
   ReplacePreviewResponse,
   ReplaceTarget,
   SearchSnapshot,
+  StartupMode,
   SupportedDeletionMode,
   TextFileReadResult,
   ThemeOverrides,
@@ -166,6 +167,10 @@ export type TreeApi = {
     editor: EditorPreferences
   }>
   set_debug: (enabled: boolean) => Promise<void>
+  get_startup_mode: () => Promise<StartupMode>
+  set_startup_mode: (mode: StartupMode) => Promise<StartupMode>
+  get_window_state?: () => Promise<Record<string, unknown> | null>
+  set_window_state?: (state: Record<string, unknown> | null) => Promise<Record<string, unknown> | null>
   set_shortcuts?: (shortcuts: Record<string, string>) => Promise<Record<string, string>>
   set_palette_prefixes?: (prefixes: Record<string, string>) => Promise<Record<string, string>>
   set_interface_font?: (font: InterfaceFont) => Promise<void>
@@ -200,7 +205,9 @@ export type TreeApi = {
     template_time_format: string
     default_note_mode: NoteMode
     deletion_mode?: DeletionMode
+    homepage?: string | null
   }>
+  set_workspace_homepage: (workspaceId: string, homepage: string | null) => Promise<string>
   set_new_items_folder: (id: string, folder: string) => Promise<void>
   set_attachment_folder: (id: string, folder: string | null) => Promise<string>
   set_template_settings: (id: string, folder: string | null, dateFormat: string, timeFormat: string) => Promise<{

@@ -24,15 +24,27 @@ class PackageIconTests(unittest.TestCase):
             (root / 'frontend' / 'logo_ideas' / 'pynepad-256.png').write_bytes(b'png')
             (root / 'licenses' / 'cosmos-gl').mkdir(parents=True)
             (root / 'licenses' / 'cosmos-gl' / 'LICENSE').write_text('mit')
+            (root / 'pyproject.toml').write_text('[project]\nname = "pynepad"\nversion = "0.2.3"\n', encoding='utf-8')
+            captured_version_text = {}
+
+            def fake_run(cmd, **_kwargs):
+                vf = Path(cmd[cmd.index('--version-file') + 1])
+                captured_version_text['text'] = vf.read_text(encoding='utf-8')
+
             with patch.object(package_windows, 'ROOT', root), \
                  patch.object(package_windows.sys, 'platform', 'win32'), \
                  patch.object(package_windows.platform, 'machine', return_value='AMD64'), \
                  patch.object(package_windows, 'download_ripgrep', return_value=root / 'rg.exe'), \
                  patch.object(package_windows, 'build_markdown_extension', return_value=root / 'extension.pyd'), \
-                 patch.object(package_windows.subprocess, 'run') as run:
+                 patch.object(package_windows.subprocess, 'run', side_effect=fake_run) as run:
                 package_windows.main([])
             args = run.call_args.args[0]
             self.assertEqual(args[args.index('--icon') + 1], str(root / 'frontend' / 'logo_ideas' / 'pynepad.ico'))
+            self.assertIn('--version-file', args)
+            self.assertIn("StringStruct('FileDescription', 'pynepad')", captured_version_text['text'])
+            self.assertIn("StringStruct('ProductName', 'pynepad')", captured_version_text['text'])
+            self.assertIn("StringStruct('OriginalFilename', 'pynepad.exe')", captured_version_text['text'])
+            self.assertIn("StringStruct('FileVersion', '0.2.3.0')", captured_version_text['text'])
             self.assertIn(f"{root / 'frontend' / 'logo_ideas' / 'pynepad.ico'};frontend/logo_ideas", args)
             self.assertIn(f"{root / 'frontend' / 'logo_ideas' / 'pynepad-256.png'};frontend/logo_ideas", args)
 

@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
@@ -67,6 +68,66 @@ def build_markdown_extension(destination: Path) -> Path:
     return path
 
 
+def read_app_version() -> tuple[int, int, int, int]:
+    """Read the project version from pyproject.toml as a 4-part Windows tuple."""
+    pyproject = ROOT / "pyproject.toml"
+    raw = "0.1.0"
+    if pyproject.is_file():
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        project = data.get("project")
+        if isinstance(project, dict) and isinstance(project.get("version"), str):
+            raw = project["version"]
+    parts: list[int] = []
+    for piece in raw.split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+        if len(parts) == 4:
+            break
+    while len(parts) < 4:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
+def write_version_file(destination: Path, version: tuple[int, int, int, int]) -> Path:
+    """Write a PyInstaller Windows VERSIONINFO resource file."""
+    version_str = ".".join(str(part) for part in version)
+    version_file = destination / "pynepad-version-info.txt"
+    version_file.write_text(
+        f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={version},
+    prodvers={version},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '040904B0',
+        [
+          StringStruct('CompanyName', 'pynepad'),
+          StringStruct('FileDescription', 'pynepad'),
+          StringStruct('FileVersion', '{version_str}'),
+          StringStruct('InternalName', 'pynepad'),
+          StringStruct('OriginalFilename', 'pynepad.exe'),
+          StringStruct('ProductName', 'pynepad'),
+          StringStruct('ProductVersion', '{version_str}'),
+        ],
+      ),
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)
+""",
+        encoding="utf-8",
+    )
+    return version_file
+
+
 def check_frontend_freshness(frontend_dist: Path) -> None:
     index_html = frontend_dist / "index.html"
     if not index_html.is_file():
@@ -120,6 +181,7 @@ def main(argv: list[str] | None = None) -> None:
         staging = Path(directory)
         ripgrep = download_ripgrep(staging, *RG_TARGETS[machine])
         extension = build_markdown_extension(staging)
+        version_file = write_version_file(staging, read_app_version())
         args = [
             sys.executable,
             "-m",
@@ -132,6 +194,8 @@ def main(argv: list[str] | None = None) -> None:
             "cryptography",
             "--icon",
             str(ROOT / "frontend" / "logo_ideas" / "pynepad.ico"),
+            "--version-file",
+            str(version_file),
             "--name",
             "pynepad",
             "--distpath",

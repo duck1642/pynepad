@@ -10,3 +10,4 @@ __pycache__/
 /rust/markdown_links/target/
 /frontend/logo_ideas/archive/
 .obsidian/
+/tests/example_workspace/

@@ -105,5 +105,10 @@ const { withLivePreviewPage } = require('./helpers/livePreviewFixture.cjs');
     await link.click({button: 'middle'});
     await page.locator('.note-panel[data-note-path="target.md"]:not(.inactive)').waitFor();
   });
+  await withLivePreviewPage(async ({ page, panel }) => {
+    await panel.locator('.cm-lp-link', {hasText: 'Target Note'}).click({button: 'middle'});
+    await page.locator('.note-panel[data-note-path="target.md"]:not(.inactive)').waitFor();
+    assert.ok(await page.getByRole('button', {name: 'live.md', exact: true}).count(), 'middle click opens a new tab');
+  });
   console.log('Live Preview interaction checks passed');
 })().catch((error) => { console.error(error); process.exit(1); });

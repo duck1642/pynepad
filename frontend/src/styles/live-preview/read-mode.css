@@ -1,0 +1,38 @@
+/* Unified Read mode: same Live Preview surface, read-only interaction styling. */
+.note-content.live-preview.read-mode .cm-cursorLayer {
+  display: none;
+}
+.note-content.live-preview.read-mode .cm-activeLine {
+  background: transparent;
+}
+.note-content.live-preview.read-mode .cm-editor,
+.note-content.live-preview.read-mode .cm-content,
+.note-content.live-preview.read-mode .cm-scroller {
+  cursor: default;
+}
+.note-content.live-preview.read-mode .cm-line {
+  cursor: text;
+}
+.note-content.live-preview.read-mode .cm-lp-link,
+.note-content.live-preview.read-mode .cm-lp-fm-frame [data-lp-href],
+.note-content.live-preview.read-mode .cm-lp-fm-line [data-lp-href] {
+  cursor: pointer;
+}
+.note-content.live-preview.read-mode .cm-lp-checkbox {
+  cursor: default;
+}
+.note-content.live-preview.read-mode .cm-lp-table-add-col-zone,
+.note-content.live-preview.read-mode .cm-lp-table-add-row-zone {
+  visibility: hidden;
+  pointer-events: none;
+}
+.note-content.live-preview.read-mode .cm-lp-table th:hover,
+.note-content.live-preview.read-mode .cm-lp-table td:hover {
+  background: transparent;
+}
+.note-content.live-preview .cm-lp-table-add-col:hover,
+.note-content.live-preview .cm-lp-table-add-row:hover {
+  border-color: transparent;
+  background: var(--bg-hover-strong);
+  color: var(--ink);
+}

@@ -1,0 +1,170 @@
+.note-read table,
+.note-content.live-preview .cm-lp-table {
+  width: max-content;
+  min-width: 0;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--md-table-border-color, var(--border));
+  border-radius: 8px;
+  font-size: 0.94em;
+  line-height: 1.5;
+}
+.note-read table thead tr:first-child th:first-child,
+.note-content.live-preview .cm-lp-table thead tr:first-child th:first-child {
+  border-top-left-radius: 7px;
+}
+.note-read table thead tr:first-child th:last-child,
+.note-content.live-preview .cm-lp-table thead tr:first-child th:last-child {
+  border-top-right-radius: 7px;
+}
+.note-read table tbody tr:last-child td:first-child,
+.note-content.live-preview .cm-lp-table tbody tr:last-child td:first-child {
+  border-bottom-left-radius: 7px;
+}
+.note-read table tbody tr:last-child td:last-child,
+.note-content.live-preview .cm-lp-table tbody tr:last-child td:last-child {
+  border-bottom-right-radius: 7px;
+}
+.note-read table th,
+.note-read table td,
+.note-content.live-preview .cm-lp-table th,
+.note-content.live-preview .cm-lp-table td {
+  padding: 7px 12px;
+  min-width: 84px;
+  max-width: 320px;
+  border-right: 1px solid var(--md-table-border-color, var(--border));
+  border-bottom: 1px solid var(--md-table-border-color, var(--border));
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.note-read table tr > :last-child,
+.note-content.live-preview .cm-lp-table tr > :last-child {
+  border-right: 0;
+}
+.note-read table tbody tr:last-child td,
+.note-content.live-preview .cm-lp-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.note-read table thead th,
+.note-content.live-preview .cm-lp-table thead th {
+  background: color-mix(in srgb, var(--ink) 7%, var(--bg-paper));
+  color: var(--ink);
+  font-weight: 650;
+}
+.note-read table tbody tr:nth-child(even) td,
+.note-content.live-preview .cm-lp-table tbody tr:nth-child(even) td {
+  background: var(--md-table-stripe-bg, transparent);
+}
+.note-content.live-preview .cm-lp-table-block {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+  font-family: var(--font-body);
+  cursor: default;
+}
+/* Prevent CodeMirror from drawing a block-height caret at the boundary of replaced tables/embeds. */
+.note-content.live-preview .cm-cursor {
+  max-height: calc(var(--live-h1-height, 2.41) * 1em + 2px);
+}
+.note-content.live-preview .cm-lp-table-fit {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.note-content.live-preview .cm-lp-table-row-wrap {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+}
+.note-content.live-preview .cm-lp-table-scroll {
+  overflow-x: auto;
+  max-width: calc(100% - 30px);
+  padding-right: 2px;
+  flex: 0 1 auto;
+}
+.note-content.live-preview .cm-lp-table th,
+.note-content.live-preview .cm-lp-table td {
+  cursor: text;
+}
+.note-content.live-preview .cm-lp-table th:hover,
+.note-content.live-preview .cm-lp-table td:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.note-content.live-preview .cm-lp-table th.cm-lp-table-cell-editing,
+.note-content.live-preview .cm-lp-table td.cm-lp-table-cell-editing {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -2px;
+}
+.note-content.live-preview .cm-lp-table-cell-editing .cm-editor {
+  height: auto;
+  min-height: 0;
+  max-width: none;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+}
+.note-content.live-preview .cm-lp-table-cell-editing .cm-scroller {
+  overflow: hidden;
+  padding: 0;
+}
+.note-content.live-preview .cm-lp-table-cell-editing .cm-content {
+  min-height: 1.5em;
+  padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note-content.live-preview .cm-lp-table-cell-editing .cm-line {
+  padding: 0;
+}
+.note-content.live-preview .cm-lp-table-add-col-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding-left: 6px;
+  flex: 0 0 30px;
+  cursor: default;
+}
+.note-content.live-preview .cm-lp-table-add-row-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - 30px);
+  min-width: 60px;
+  height: 30px;
+  padding-top: 6px;
+  cursor: default;
+}
+.note-content.live-preview .cm-lp-table-add-col,
+.note-content.live-preview .cm-lp-table-add-row {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+.note-content.live-preview .cm-lp-table-add-col svg,
+.note-content.live-preview .cm-lp-table-add-row svg {
+  display: block;
+}
+.note-content.live-preview .cm-lp-table-add-col-zone:hover .cm-lp-table-add-col,
+.note-content.live-preview .cm-lp-table-add-row-zone:hover .cm-lp-table-add-row,
+.note-content.live-preview .cm-lp-table-add-col:focus-visible,
+.note-content.live-preview .cm-lp-table-add-row:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+

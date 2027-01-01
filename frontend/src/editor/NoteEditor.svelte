@@ -3,8 +3,17 @@
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { Marked } from 'marked'
-  import DOMPurify from 'dompurify'
   import { createHighlightMarked, DEFAULT_HIGHLIGHT_COLORS, type HighlightColor } from './highlightSyntax'
+  import { findHeadingPosition } from './noteHeadingJump'
+  import {
+    buildUnresolvedDestinationSet,
+    isHrefUnresolved as checkHrefUnresolved,
+    missingLinkQuery,
+    normalizeLinkKey,
+    resolveNoteMediaSrc,
+    type MissingLinkTarget,
+  } from './noteLinkResolution'
+  import { captureModeAnchor, restoreModeAnchor } from './noteModeAnchor'
   import { selectionToolbarExtension, type SelectionToolbarOptions } from './selectionToolbar'
   import Icon from '../components/Icon.svelte'
   import PopupMenu from '../components/PopupMenu.svelte'
@@ -289,64 +298,6 @@
     currentView.dispatch({ effects: tabSizeCompartment.reconfigure(tabSizeExtension(size)) })
   })
 
-  function* modeTables(editor: EditorView) {
-    for (const block of editor.contentDOM.querySelectorAll<HTMLElement>(':scope > .cm-lp-table-block')) {
-      const table = block.querySelector('table')
-      if (!table) continue
-      const pos = editor.posAtDOM(block)
-      if (!Number.isInteger(pos) || pos < 0 || pos > editor.state.doc.length) continue
-      yield { table, header: editor.state.doc.lineAt(pos).number }
-    }
-  }
-
-  // The Markdown delimiter line has no rendered row. Map it to the header.
-  function renderedRow(editor: EditorView, pos: number) {
-    const line = editor.state.doc.lineAt(pos).number
-    for (const { table, header } of modeTables(editor)) {
-      if (line < header) break
-      const row = table.rows[Math.max(0, line - header - 1)]
-      if (row) return row
-    }
-  }
-
-  // Capture the current layout before switching between Source and Live/Read.
-  // Keep the visible caret line pinned at its exact viewport Y offset; if the
-  // caret is offscreen, preserve the top visible line at its current Y offset.
-  function captureModeAnchor(editor: EditorView): { pos: number; top: number } | undefined {
-    const scroll = editor.scrollDOM
-    const origin = scroll.getBoundingClientRect().top
-    const caretPos = editor.state.selection.main.head
-    const caretLine = editor.state.doc.lineAt(caretPos)
-    const start = editor.documentTop - origin
-    const caretBlock = editor.lineBlockAt(caretLine.from)
-    const top = caretBlock.top + start
-    const bottom = caretBlock.bottom + start
-    if (top >= 0 && bottom <= scroll.clientHeight) {
-      const row = renderedRow(editor, caretLine.from)
-      const pinnedTop = row ? row.getBoundingClientRect().top - origin : top
-      return { pos: caretLine.from, top: pinnedTop }
-    }
-    if (!scroll.scrollTop) return
-    for (const { table, header } of modeTables(editor)) {
-      const bounds = table.getBoundingClientRect()
-      if (bounds.top > origin || bounds.bottom <= origin) continue
-      for (const row of table.rows) {
-        const rect = row.getBoundingClientRect()
-        if (rect.top < origin && rect.bottom <= origin + scroll.clientHeight) continue
-        const line = header + row.rowIndex + (row.rowIndex ? 1 : 0)
-        if (line > editor.state.doc.lines) break
-        return { pos: editor.state.doc.line(line).from, top: rect.top - origin }
-      }
-    }
-    const doc = editor.state.doc
-    const block = editor.lineBlockAtHeight(-start)
-    let line = doc.lineAt(block.from)
-    if (block.top + start < 0 && block.bottom + start < scroll.clientHeight && line.number < doc.lines)
-      line = doc.line(line.number + 1)
-    while (!line.text.trim() && line.number < doc.lines) line = doc.line(line.number + 1)
-    return { pos: line.from, top: editor.lineBlockAt(line.from).top + start }
-  }
-
   function switchToMode(next: NoteMode) {
     if (next !== 'read') lastEditMode = next
     if (next === mode) return
@@ -389,48 +340,13 @@
       EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 }),
     ]
     currentView.dispatch({ effects })
-    const scroll = currentView.scrollDOM
-    if (anchor) {
-      const alignAnchor = () => {
-        currentView.coordsAtPos(pos)
-        const row = renderedRow(currentView, pos)
-        const block = currentView.lineBlockAt(pos)
-        const top = row?.getBoundingClientRect().top ?? currentView.documentTop + block.top
-        const delta = top - scroll.getBoundingClientRect().top - anchor.top
-        if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
-      }
-      alignAnchor()
-      alignAnchor()
-    } else {
-      currentView.coordsAtPos(0)
-      scroll.scrollTop = 0
-    }
+    restoreModeAnchor(currentView, anchor)
     mode = next
   }
 
   export function jumpToHeading(id: string) {
-    const heading = outline.find((item) => item.id === id)
-    if (!heading || !view) return
-    const positions: number[] = []
-    // CodeMirror positions count normalized line breaks as one character.
-    const docText = view.state.doc.toString()
-    const fm = parseFrontmatter(docText)
-    const body = fm.kind === 'none' ? docText : docText.slice(fm.bodyStart)
-    const tokens = markdownParser.lexer(body)
-    let offset = fm.kind === 'none' ? 0 : fm.bodyStart
-    for (const token of tokens) {
-      if (token.type === 'heading') {
-        const template = document.createElement('template')
-        template.innerHTML = DOMPurify.sanitize(markdownParser.parser([token]))
-        const parsed = template.content.querySelector('h1,h2,h3,h4,h5,h6')
-        if (parsed?.textContent?.trim() === heading.label && Number(parsed.tagName.slice(1)) === heading.level) positions.push(offset)
-      }
-      offset += token.raw.length
-    }
-    const matches = outline.filter((item) => item.label === heading.label && item.level === heading.level)
-    // Avoid jumping to the wrong heading if raw HTML produced an indistinguishable entry.
-    if (matches.length !== positions.length) return
-    const position = positions[matches.findIndex((item) => item.id === id)]
+    if (!view) return
+    const position = findHeadingPosition(view.state.doc.toString(), outline, id, markdownParser)
     if (position === undefined) return
     view.dispatch({
       selection: mode === 'read' ? undefined : { anchor: position },
@@ -505,11 +421,7 @@
   }
 
   function resolveMediaSrc(src: string, note: string | null = session.path, endpoint: string = effectiveMediaUrl): string | null {
-    if (!src) return null
-    if (/^https?:\/\//i.test(src)) return src
-    if (!note || !endpoint || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)) return null
-    const params = new URLSearchParams({ workspace: workspaceId, note, src })
-    return `${endpoint}?${params}`
+    return resolveNoteMediaSrc(src, workspaceId, note, endpoint)
   }
 
   function renderMarkdown(
@@ -542,23 +454,13 @@
     onOpenFile: (path: string) => onOpenFile(path),
   }
 
-  let missingLinkTarget = $state<{ path: string; fragment: string; canCreate: boolean; parentExists: boolean } | null>(null)
+  let missingLinkTarget = $state<MissingLinkTarget | null>(null)
   let creatingMissingFile = $state(false)
   let unresolvedDestinations = new Set<string>()
   let unresolvedRefreshToken = 0
 
-  function normalizeLinkKey(raw: string): string {
-    const base = raw.split('#', 1)[0].trim().replace(/\\/g, '/')
-    try {
-      return decodeURIComponent(base).replace(/^\.\//, '').toLowerCase()
-    } catch {
-      return base.replace(/^\.\//, '').toLowerCase()
-    }
-  }
-
   function isHrefUnresolved(href: string): boolean {
-    if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href)) return false
-    return unresolvedDestinations.has(normalizeLinkKey(href))
+    return checkHrefUnresolved(href, unresolvedDestinations)
   }
 
   function notifyUnresolvedLinksChanged() {
@@ -575,12 +477,7 @@
     try {
       const items = await api.get_unresolved_links(workspaceId, path)
       if (session.isDisposed || token !== unresolvedRefreshToken || session.path !== path) return
-      const next = new Set<string>()
-      for (const item of items) {
-        if (item.destination) next.add(normalizeLinkKey(item.destination))
-        if (item.target) next.add(normalizeLinkKey(item.target))
-      }
-      unresolvedDestinations = next
+      unresolvedDestinations = buildUnresolvedDestinationSet(items)
       notifyUnresolvedLinksChanged()
     } catch {
       // Unresolved styling is best-effort; click-time resolution remains authoritative.
@@ -622,10 +519,7 @@
 
   function findMissingFile() {
     if (!missingLinkTarget) return
-    const leaf = missingLinkTarget.path.split('/').pop() ?? missingLinkTarget.path
-    const dot = leaf.lastIndexOf('.')
-    const query = dot > 0 ? leaf.slice(0, dot) : leaf
-    onFindMissingFile?.(query)
+    onFindMissingFile?.(missingLinkQuery(missingLinkTarget.path))
   }
 
   async function createMissingFile() {

@@ -163,6 +163,10 @@
 .note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(.cm-lp-codeblock-end):not(:has(.cm-lp-code-header)) .cm-lp-syntax {
   font-family: var(--font-mono);
   font-size: var(--font-size-mono, 14px);
+  line-height: 1.62;
+}
+.note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(.cm-lp-codeblock-end):not(:has(.cm-lp-code-header)) {
+  padding: 6px 14px 2px;
 }
 .note-content.live-preview .cm-line.cm-lp-codeblock.cm-lp-codeblock-start:not(:has(.cm-lp-code-header))::before {
   content: '';

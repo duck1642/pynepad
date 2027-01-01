@@ -1,6 +1,6 @@
 import { defaultKeymap, redo, undo } from '@codemirror/commands'
 import { EditorState, Transaction, type Range } from '@codemirror/state'
-import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, keymap, WidgetType, type DecorationSet, type Rect } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { makeIconSvg } from './livePreviewWidgets'
 
@@ -107,6 +107,114 @@ const tableWidgetStates = new WeakMap<HTMLElement, TableWidgetState>()
 const activeTableMenus = new WeakMap<HTMLElement, () => void>()
 let dismissActiveTableMenu: (() => void) | null = null
 
+const TABLE_HEIGHT_CACHE = new (class {
+  private readonly cache = new Map<string, number>()
+  private readonly maxSize = 100
+
+  get(key: string): number | undefined {
+    const value = this.cache.get(key)
+    if (value !== undefined) {
+      this.cache.delete(key)
+      this.cache.set(key, value)
+    }
+    return value
+  }
+
+  set(key: string, value: number): void {
+    if (this.cache.has(key)) {
+      this.cache.delete(key)
+    } else if (this.cache.size === this.maxSize) {
+      const first = this.cache.keys().next().value
+      if (first !== undefined) this.cache.delete(first)
+    }
+    this.cache.set(key, value)
+  }
+})()
+
+const tableSubviewTheme = EditorView.theme({
+  '&': {
+    backgroundColor: 'transparent',
+    font: 'inherit',
+    lineHeight: 'inherit',
+    color: 'inherit',
+    height: 'auto',
+    minHeight: '0',
+    maxWidth: 'none',
+  },
+  '&.cm-focused': {
+    outline: 'none',
+  },
+  '.cm-scroller': {
+    display: 'block',
+    justifyContent: 'flex-start',
+    overflow: 'hidden',
+    padding: '0',
+    maxWidth: '100%',
+    fontFamily: 'inherit',
+    fontWeight: 'inherit',
+    lineHeight: 'inherit',
+  },
+  '.cm-content': {
+    flex: 'none',
+    width: '100%',
+    minWidth: '0',
+    maxWidth: '100%',
+    boxSizing: 'border-box',
+    minHeight: '1.5em',
+    padding: '0',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    caretColor: 'var(--caret-color, var(--ink))',
+  },
+  '.cm-line': {
+    padding: '0',
+  },
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'var(--caret-color, var(--ink))',
+    borderLeftWidth: '1.2px',
+    marginLeft: '-0.6px',
+  },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: 'var(--bg-selection)',
+  },
+})
+
+function computeCellSpan(raw: string, rIdx: number, cIdx: number): { from: number; to: number } {
+  const lineIdx = rIdx === 0 ? 0 : rIdx + 1
+  const rawLines = raw.split(/\r?\n/)
+  const line = rawLines[lineIdx] ?? ''
+  let lineStart = 0
+  for (let index = 0; index < lineIdx; index++) {
+    const lineBreak = raw.indexOf('\n', lineStart)
+    if (lineBreak < 0) return { from: 0, to: 0 }
+    lineStart = lineBreak + 1
+  }
+  let cursor = line.indexOf('|')
+  if (cursor < 0) return { from: lineStart, to: lineStart }
+  cursor++
+  for (let cellIndex = 0; cellIndex <= cIdx; cellIndex++) {
+    while (cursor < line.length && /[ \t]/.test(line[cursor])) cursor++
+    const contentStart = cursor
+    while (cursor < line.length) {
+      if (line[cursor] === '\\' && line[cursor + 1] === '|') {
+        cursor += 2
+        continue
+      }
+      if (line[cursor] === '|') break
+      cursor++
+    }
+    if (cellIndex === cIdx) {
+      let contentEnd = cursor
+      while (contentEnd > contentStart && /[ \t]/.test(line[contentEnd - 1])) contentEnd--
+      return { from: lineStart + contentStart, to: lineStart + contentEnd }
+    }
+    cursor++
+  }
+  return { from: lineStart, to: lineStart }
+}
+
+const DEFAULT_MEAN_ROW_HEIGHT = 60
+
 export class TableBlockWidget extends WidgetType {
   constructor(
     readonly raw: string,
@@ -116,11 +224,23 @@ export class TableBlockWidget extends WidgetType {
     super()
   }
 
+  private get cacheKey(): string {
+    return String(this.from)
+  }
+
+  get estimatedHeight(): number {
+    const cached = TABLE_HEIGHT_CACHE.get(this.cacheKey)
+    if (cached !== undefined && cached > 0) return cached
+    const lineCount = this.raw.split(/\r?\n/).filter((line) => line.trim().length > 0).length
+    const visualRows = Math.max(1, lineCount - 1)
+    return visualRows * DEFAULT_MEAN_ROW_HEIGHT
+  }
+
   eq(other: TableBlockWidget): boolean {
     return other.raw === this.raw && other.from === this.from && other.to === this.to
   }
 
-  updateDOM(dom: HTMLElement): boolean {
+  updateDOM(dom: HTMLElement, view: EditorView): boolean {
     const state = tableWidgetStates.get(dom)
     if (!state) return false
     if (state.needsRebuild) return false
@@ -128,7 +248,48 @@ export class TableBlockWidget extends WidgetType {
     if (this.raw !== state.raw) state.raw = this.raw
     state.from = this.from
     state.to = this.to
+    const cacheKey = this.cacheKey
+    const prevHeight = TABLE_HEIGHT_CACHE.get(cacheKey) ?? 0
+    const nextHeight = dom.getBoundingClientRect().height
+    if (nextHeight > 0 && prevHeight !== nextHeight) {
+      view.requestMeasure({
+        read() {
+          if (!dom.isConnected) return
+          const measured = dom.getBoundingClientRect().height
+          if (measured > 0) TABLE_HEIGHT_CACHE.set(cacheKey, measured)
+        },
+        key: cacheKey,
+      })
+    }
     return true
+  }
+
+  coordsAt(dom: HTMLElement, pos: number, _side: number): Rect | null {
+    const cells = dom.querySelectorAll<HTMLElement>('th, td')
+    for (const cell of cells) {
+      const from = Number(cell.dataset.cellFrom)
+      const to = Number(cell.dataset.cellTo)
+      if (!Number.isFinite(from) || !Number.isFinite(to)) continue
+      if ((from <= pos && pos <= to) || pos < from) {
+        const subviewEl = cell.querySelector<HTMLElement>('.cm-editor')
+        const subview = subviewEl ? EditorView.findFromDOM(subviewEl) : null
+        if (subview && from <= pos && pos <= to) {
+          const innerPos = Math.max(0, Math.min(subview.state.doc.length, pos - from))
+          const subCoords = subview.coordsAtPos(innerPos)
+          if (subCoords) return subCoords
+        }
+        const rect = cell.getBoundingClientRect()
+        const style = getComputedStyle(cell)
+        const padLeft = parseFloat(style.paddingLeft) || 0
+        const padTop = parseFloat(style.paddingTop) || 0
+        const padBottom = parseFloat(style.paddingBottom) || 0
+        const left = rect.left + padLeft
+        const top = rect.top + padTop
+        const bottom = Math.max(top, rect.bottom - padBottom)
+        return { left, right: left, top, bottom }
+      }
+    }
+    return dom.getBoundingClientRect()
   }
 
   destroy(dom: HTMLElement): void {
@@ -194,6 +355,7 @@ export class TableBlockWidget extends WidgetType {
       widgetState.raw = nextRaw
       widgetState.to = prevFrom + nextRaw.length
       widgetState.needsRebuild = rebuild
+      if (!rebuild) updateCellOffsets()
       view.dispatch({
         changes: {
           from: prevFrom + prefix,
@@ -226,32 +388,18 @@ export class TableBlockWidget extends WidgetType {
     }
 
     const sourceCellStart = (rIdx: number, cIdx: number) => {
-      const lineIdx = rIdx === 0 ? 0 : rIdx + 1
-      const rawLines = widgetState.raw.split(/\r?\n/)
-      const line = rawLines[lineIdx] ?? ''
-      let lineStart = 0
-      for (let index = 0; index < lineIdx; index++) {
-        const lineBreak = widgetState.raw.indexOf('\n', lineStart)
-        if (lineBreak < 0) return widgetState.from
-        lineStart = lineBreak + 1
-      }
-      let cursor = line.indexOf('|')
-      if (cursor < 0) return widgetState.from + lineStart
-      cursor++
-      for (let cellIndex = 0; cellIndex <= cIdx; cellIndex++) {
-        while (/\s/.test(line[cursor] ?? '') && cursor < line.length) cursor++
-        if (cellIndex === cIdx) return widgetState.from + lineStart + cursor
-        while (cursor < line.length) {
-          if (line[cursor] === '\\' && line[cursor + 1] === '|') {
-            cursor += 2
-            continue
-          }
-          if (line[cursor] === '|') break
-          cursor++
+      return widgetState.from + computeCellSpan(widgetState.raw, rIdx, cIdx).from
+    }
+
+    const updateCellOffsets = () => {
+      for (let rIdx = 0; rIdx < cellElements.length; rIdx++) {
+        for (let cIdx = 0; cIdx < cellElements[rIdx].length; cIdx++) {
+          const span = computeCellSpan(widgetState.raw, rIdx, cIdx)
+          const cell = cellElements[rIdx][cIdx]
+          cell.dataset.cellFrom = String(span.from)
+          cell.dataset.cellTo = String(span.to)
         }
-        cursor++
       }
-      return widgetState.from + lineStart
     }
 
     const focusCell = (rIdx: number, cIdx: number, toEnd = true) => {
@@ -279,6 +427,8 @@ export class TableBlockWidget extends WidgetType {
         state: EditorState.create({
           doc: cellValue(rIdx, cIdx),
           extensions: [
+            tableSubviewTheme,
+            drawSelection({ drawRangeCursor: false, cursorBlinkRate: 1000 }),
             EditorView.lineWrapping,
             keymap.of([
               { key: 'Mod-z', run: () => undo({ state: view.state, dispatch: (tr) => view.dispatch(tr) }) },
@@ -355,6 +505,7 @@ export class TableBlockWidget extends WidgetType {
       activeCell = { element: target, view: subview, rowIdx: rIdx, colIdx: cIdx }
       subview.dispatch({ selection: { anchor: toEnd ? subview.state.doc.length : 0 } })
       subview.focus()
+      subview.requestMeasure()
     }
 
     const focusRebuiltCell = (bodyRow: number, colIdx: number, toEnd = false) => {
@@ -396,7 +547,10 @@ export class TableBlockWidget extends WidgetType {
       }
       for (let rIdx = 0; rIdx < cellElements.length; rIdx++) {
         for (let cIdx = 0; cIdx < cellElements[rIdx].length; cIdx++) {
+          const span = computeCellSpan(nextRaw, rIdx, cIdx)
           const cell = cellElements[rIdx][cIdx]
+          cell.dataset.cellFrom = String(span.from)
+          cell.dataset.cellTo = String(span.to)
           cell.style.textAlign = alignments[cIdx] ?? ''
           if (activeCell?.element === cell) {
             const nextValue = cellValue(rIdx, cIdx)
@@ -673,6 +827,16 @@ export class TableBlockWidget extends WidgetType {
 
     fit.append(rowWrap, addRowZone)
     block.appendChild(fit)
+    updateCellOffsets()
+    const cacheKey = this.cacheKey
+    view.requestMeasure({
+      read() {
+        if (!block.isConnected) return
+        const measured = block.getBoundingClientRect().height
+        if (measured > 0) TABLE_HEIGHT_CACHE.set(cacheKey, measured)
+      },
+      key: cacheKey,
+    })
     return block
   }
 

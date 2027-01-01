@@ -31,6 +31,7 @@ export interface MarkdownNoteEmbedViewDeps {
   onOpenFile: (path: string, fragment?: string, options?: { newTab?: boolean }) => void | Promise<void>
   onOpenLink: (href: string, newTab: boolean, baseNotePath?: string | null) => void | Promise<void>
   onCodeAction: (event: MouseEvent) => void | Promise<void>
+  mountBody?: (body: HTMLElement, data: Extract<MarkdownNoteEmbedData, { ok: true }>) => (() => void)
 }
 
 export interface ReadTextEmbedDeps {
@@ -397,7 +398,13 @@ export function createMarkdownNoteEmbedView(
   }
 
   const body = document.createElement('div')
-  body.className = `${prefix}-note-embed-body note-read`
+  body.className = `${prefix}-note-embed-body${deps.mountBody ? '' : ' note-read'}`
+  if (deps.mountBody) {
+    const cleanup = deps.mountBody(body, data)
+    wrapper.appendChild(body)
+    ;(wrapper as HTMLElement & { __pyneEmbedCleanup?: () => void }).__pyneEmbedCleanup = cleanup
+    return wrapper
+  }
   body.innerHTML = deps.renderHtml(data.content, data.path, deps.getMediaUrl(), {
     showFrontmatter: false,
     embeddedNote: true,

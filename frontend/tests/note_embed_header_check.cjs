@@ -97,7 +97,7 @@ async function run() {
       root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top
     })
     const noteEmbed = panel.locator('.cm-lp-note-embed').filter({ hasText: 'Embedded note' })
-    await noteEmbed.locator('.cm-lp-note-embed-body h1', { hasText: 'Embedded child note' }).waitFor()
+    await noteEmbed.locator('.cm-lp-note-embed-body .cm-lp-h1', { hasText: 'Embedded child note' }).waitFor()
 
     // Check wide & narrow viewports
     for (const viewport of [
@@ -178,7 +178,7 @@ async function run() {
     await page.getByRole('button', { name: 'live.md', exact: true }).click()
     await panel.waitFor({ state: 'visible', timeout: 4000 })
     await panel.getByRole('button', { name: 'Read', exact: true }).click()
-    await panel.locator('.note-content.read-mode').waitFor({ state: 'visible', timeout: 4000 })
+    await panel.locator('.note-content.read-mode').first().waitFor({ state: 'visible', timeout: 4000 })
     await panel.evaluate((root) => {
       const content = root.querySelector('.cm-content')
       let tile = content?.cmTile || null
@@ -189,7 +189,7 @@ async function run() {
       root.querySelector('.cm-scroller').scrollTop = view.lineBlockAt(pos).top
     })
     const readEmbed = panel.locator('.note-content.read-mode .cm-lp-note-embed').filter({ hasText: 'Embedded note' })
-    await readEmbed.locator('.cm-lp-note-embed-body h1', { hasText: 'Embedded child note' }).waitFor({ timeout: 5000 })
+    await readEmbed.locator('.cm-lp-note-embed-body .cm-lp-h1', { hasText: 'Embedded child note' }).waitFor({ timeout: 5000 })
     const rm = await measureHeader(readEmbed, 'cm-lp')
     assert.equal(rm.btnWidth, '26px', 'read: Open note button width must be 26px')
     assert.equal(rm.btnHeight, '26px', 'read: Open note button height must be 26px')

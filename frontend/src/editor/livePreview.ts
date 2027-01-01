@@ -53,6 +53,7 @@ export type LivePreviewOptions = {
   getHighlightColors?: () => HighlightColor[]
   isLinkUnresolved?: (href: string) => boolean
   onHighlightCode?: (codeEl: HTMLElement, lang: string) => void
+  nestedNoteEmbed?: boolean
 }
 
 const TREE_TICK_BUDGET_MS = 30

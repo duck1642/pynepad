@@ -23,6 +23,7 @@
   import HistoryErrorNotice from '../components/HistoryErrorNotice.svelte'
   import { FileSession, type SaveSource } from '../app/fileSession.svelte'
   import { createLivePreviewExtensions, extractFrontmatterPrefix, refreshHighlightsEffect, refreshImagesEffect, refreshLinksEffect } from './livePreview'
+  import { mountNoteEmbedEditor } from './noteEmbedEditor'
   import { closeActiveTableCell, focusTableCellAtSelection } from './tables/tableWidget'
   import { parseFrontmatter } from './frontmatter'
   import { readModeFacet } from './readModeState'
@@ -470,6 +471,18 @@
       onOpenFile: (path: string) => onOpenFile(path, undefined, { newTab: true }),
       onOpenLink: openNoteOrExternalLink,
       onCodeAction: handleEmbedCodeAction,
+      mountBody: (body, okData) => mountNoteEmbedEditor(body, {
+        content: okData.content,
+        notePath: okData.path ?? (session.path ?? notePath),
+        resolveImageSrc: (src, baseNotePath) => resolveMediaSrc(src, baseNotePath),
+        getMediaUrl: () => effectiveMediaUrl,
+        getHighlightColors: () => highlightColors,
+        isLinkUnresolved: (href) => isHrefUnresolved(href),
+        onHighlightCode: (codeEl, lang) => { void highlightCodeElement(codeEl, lang).catch(() => {}) },
+        onOpenLink: (href, newTab, baseNotePath) => { void openNoteOrExternalLink(href, newTab, baseNotePath) },
+        loadTextEmbed: embedLoaders.loadTextEmbedInFlight,
+        onOpenTextFile: (path) => onOpenFile(path, undefined, { newTab: true }),
+      }),
     })
   }
 
@@ -665,6 +678,8 @@
       loadMarkdownNoteEmbed: embedLoaders.loadMarkdownNoteEmbedInFlight,
       renderMarkdownNoteEmbed: (data) => makeMarkdownNoteEmbedView(data, 'live'),
       onMarkdownNoteEmbedMounted: (node) => {
+        const embedCleanup = (node as HTMLElement & { __pyneEmbedCleanup?: () => void }).__pyneEmbedCleanup
+        if (embedCleanup) return embedCleanup
         startReadMedia(node)
         startReadTextEmbeds(node, readEmbedDeps)
         const codeObserver = observeReadCodeBlocks(node)

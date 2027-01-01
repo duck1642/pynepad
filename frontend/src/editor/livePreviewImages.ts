@@ -36,15 +36,19 @@ export function buildImageBlocks(state: EditorView['state'], options: LivePrevie
       const mediaKind = localMediaKind(parsed.src)
       let widget: ImageWidget | MediaWidget | TextEmbedWidget | MarkdownNoteEmbedWidget | AttachmentLinkWidget
       if (isMarkdownNoteEmbedPath(parsed.src)) {
-        widget = new MarkdownNoteEmbedWidget(
-          parsed.src,
-          parsed.alt,
-          options.notePath,
-          () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
-          options.renderMarkdownNoteEmbed,
-          options.onMarkdownNoteEmbedMounted,
-          options.getMediaUrl?.() ?? '',
-        )
+        if (options.nestedNoteEmbed) {
+          widget = new AttachmentLinkWidget(parsed.src, parsed.alt, (source) => options.onOpenLink(source, { newTab: false }))
+        } else {
+          widget = new MarkdownNoteEmbedWidget(
+            parsed.src,
+            parsed.alt,
+            options.notePath,
+            () => options.loadMarkdownNoteEmbed(parsed.src, parsed.alt, options.notePath),
+            options.renderMarkdownNoteEmbed,
+            options.onMarkdownNoteEmbedMounted,
+            options.getMediaUrl?.() ?? '',
+          )
+        }
       } else if (isSupportedTextEmbedPath(parsed.src)) {
         widget = new TextEmbedWidget(
           parsed.src,

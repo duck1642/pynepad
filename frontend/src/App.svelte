@@ -669,12 +669,25 @@
     try { message = await window.pywebview?.api?.ping() ?? message }
     catch (error) { message = 'Could not connect to the backend.'; console.error(error) }
   }
+  let startupAutoOpenDone = false
   async function loadWorkspaces() {
-    if (!window.pywebview?.api) return
+    const api = window.pywebview?.api
+    if (!api) return
     try {
       const loaded = await appSettings.loadAppSettings()
       if (loaded) workspaces = loaded
       workspacesLoaded = true
+      if (!startupAutoOpenDone && !selectedWorkspace && !loadingWorkspace && workspaces.length > 0 && api.get_startup_mode) {
+        startupAutoOpenDone = true
+        try {
+          const mode = await api.get_startup_mode()
+          if (mode === 'last' && !selectedWorkspace && !loadingWorkspace && workspaces.length > 0) {
+            void selectWorkspace(workspaces[workspaces.length - 1])
+          }
+        } catch (error) {
+          console.error(error)
+        }
+      }
     }
     catch (error) {
       setWorkspaceMessage(`Could not load application settings. Check the settings file and restore a backup if needed, then restart. ${String(error)}`)
@@ -1664,6 +1677,10 @@
         applySnapshot(snapshot)
         await syncTree()
         await restoreWorkspaceSession(snapshot.workspace_id)
+        const homepage = typeof preferences.homepage === 'string' ? preferences.homepage.trim() : ''
+        if (homepage && noteTabs.length === 0 && workspaceId === snapshot.workspace_id) {
+          await openFile(homepage)
+        }
         if (snapshot.warnings?.length) {
           setWorkspaceMessage(snapshot.warnings.join(' '), 'warning')
         }

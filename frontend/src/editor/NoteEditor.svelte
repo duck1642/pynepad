@@ -60,6 +60,7 @@
     SearchSnapshot,
   } from '../sharedTypes'
   import type { EditorTransferState } from '../app/bridgeTypes'
+  import type { EditorDiagnosticsHandle } from './editorDiagnostics'
 
   const markdownParser = new Marked(createHighlightMarked(() => highlightColors))
 
@@ -163,6 +164,7 @@
   let prevMediaMode: NoteMode | undefined
   let prevMediaActive: boolean | undefined
   let pendingCellRestoreDoc: EditorState['doc'] | null = null
+  let editorDiagnostics: EditorDiagnosticsHandle | null = null
 
   let pendingTransfer = untrack(() => takeInitialTransfer?.())
   const session = new FileSession({
@@ -703,6 +705,7 @@
         if (update.docChanged) {
           session.onEditorTextChange(noteText(update.state))
         }
+        if (import.meta.env.DEV) editorDiagnostics?.onUpdate(update)
       }),
     ])
   }
@@ -723,9 +726,19 @@
     prevHighlightKey = highlightPaletteKey(highlightColors)
     view = new EditorView({ state: EditorState.create({ extensions: extensions() }), parent: host })
     cursor = editorCursor(view.state)
+    if (import.meta.env.DEV && ((window as { __PYNEPAD_EDITOR_DIAGNOSTICS__?: { enabled?: boolean } }).__PYNEPAD_EDITOR_DIAGNOSTICS__?.enabled === true || import.meta.env.VITE_EDITOR_DIAGNOSTICS === '1')) {
+      void import('./editorDiagnostics').then((mod) => {
+        if (session.isDisposed) return
+        editorDiagnostics = mod.attachEditorDiagnostics(view, {
+          getMode: () => mode,
+          getSurface: () => (mode === 'source' ? 'source' : 'live-preview'),
+        })
+      }).catch(() => {})
+    }
     session.start()
     return () => {
       if (outlineTimer !== undefined) clearTimeout(outlineTimer)
+      if (import.meta.env.DEV) { editorDiagnostics?.destroy(); editorDiagnostics = null }
       panel?.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media.pause())
       embedLoaders.clearEmbedCaches()
       session.dispose()

@@ -466,7 +466,7 @@ async function savePanel(page, panel, notePath) {
       await nextFrame();
       const filledCount = root.querySelectorAll('.note-content > .cm-editor > .cm-scroller > .cm-cursorLayer .cm-cursor').length;
 
-      // Main editor selection layer stays transparent (uses mergedSelection)
+      // Main editor selection layer uses native rectangular drawSelection
       const mainSelBgEl = root.querySelector('.note-content > .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground');
       const mainSelBg = mainSelBgEl ? getComputedStyle(mainSelBgEl).backgroundColor : null;
 
@@ -474,7 +474,7 @@ async function savePanel(page, panel, notePath) {
     });
     assert.equal(caretCounts.emptyCount, 1, 'Empty selection draws 1 caret');
     assert.equal(caretCounts.filledCount, 0, 'Non-empty selection draws 0 carets (drawRangeCursor: false)');
-    assert.equal(caretCounts.mainSelBg, 'rgba(0, 0, 0, 0)', 'Main editor selectionBackground stays transparent');
+    assert.notEqual(caretCounts.mainSelBg, 'rgba(0, 0, 0, 0)', 'Main editor selectionBackground renders native theme selection');
 
     // Multi-cursor: 1 empty + 1 filled range
     const multiCount = await selPanel.evaluate(async (root) => {

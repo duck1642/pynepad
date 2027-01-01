@@ -43,7 +43,6 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { icons } from '../components/icons'
-import { mergedSelection } from './mergedSelection'
 
 const inNoteReplaceFacet = Facet.define<boolean, boolean>({
   combine: (values) => values.length ? values[values.length - 1] : true,
@@ -419,26 +418,12 @@ export const pyneEditorTheme = EditorView.theme({
     borderLeftWidth: '1.2px',
     marginLeft: '-0.6px',
   },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-content ::selection': {
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     backgroundColor: 'var(--bg-selection)',
-  },
-  '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     borderRadius: '0',
-    backgroundColor: 'transparent !important',
   },
-  '.cm-merged-selection-layer': {
-    position: 'absolute',
-    inset: '0',
-    overflow: 'visible',
-    pointerEvents: 'none',
-  },
-  '.cm-merged-selection-shape': {
-    position: 'absolute',
-    top: '0',
-    left: '0',
-    backgroundColor: 'var(--bg-selection)',
-    clipPath: 'none',
-    pointerEvents: 'none',
+  '& > .cm-scroller > .cm-content ::selection': {
+    backgroundColor: 'transparent',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--ink) 3.5%, transparent)',
@@ -835,7 +820,6 @@ export function createBaseEditorExtensions(
   return [
     history(),
     drawSelection({ drawRangeCursor: false }),
-    mergedSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
     EditorView.clickAddsSelectionRange.of(

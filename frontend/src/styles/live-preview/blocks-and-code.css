@@ -23,9 +23,6 @@
   z-index: 0;
   pointer-events: none;
 }
-.note-content.live-preview .cm-merged-selection-layer {
-  z-index: 1;
-}
 .note-content.live-preview .cm-content {
   position: relative;
   z-index: 2;
@@ -81,7 +78,7 @@
 }
 .note-content.live-preview .cm-lp-codeblock-scroll::selection,
 .note-content.live-preview .cm-lp-codeblock-scroll *::selection,
-.note-content.live-preview :is(.cm-lp-text-embed-shell, .cm-lp-note-embed-shell):not([data-cm-outer-selection="true"]) ::selection {
+.note-content.live-preview :is(.cm-lp-text-embed-shell, .cm-lp-note-embed-shell) ::selection {
   background-color: var(--bg-selection) !important;
   color: inherit !important;
 }

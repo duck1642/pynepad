@@ -1,4 +1,5 @@
-.note-content.live-preview .cm-lp-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.note-content.live-preview .cm-lp-highlight,
+.note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .selection-format-toolbar { position: fixed; z-index: var(--z-context); display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; padding: 5px; border: 1px solid var(--border-mid); border-radius: var(--radius-control); background: var(--bg-panel); box-shadow: var(--shadow-pop); }
 .selection-format-toolbar button { min-width: 30px; height: 30px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
 .selection-format-toolbar button:hover, .selection-format-toolbar button:focus-visible { background: var(--bg-hover-strong); }
@@ -23,13 +24,16 @@
 .selection-highlight-colors button.selection-highlight-clear { width: 30px; height: 30px; color: var(--ink-muted); border: 0; }
 .selection-highlight-colors button.selection-highlight-clear:hover, .selection-highlight-colors button.selection-highlight-clear:focus-visible { color: var(--ink); background: transparent; }
 
-.cm-lp-code-actions {
+.cm-lp-code-actions,
+.read-code-actions {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 .cm-lp-code-wrap,
-.cm-lp-code-copy {
+.cm-lp-code-copy,
+.read-code-wrap,
+.read-code-copy {
   width: 26px;
   height: 26px;
   padding: 0;
@@ -43,17 +47,21 @@
   cursor: pointer;
 }
 .cm-lp-code-wrap:hover,
-.cm-lp-code-copy:hover {
+.cm-lp-code-copy:hover,
+.read-code-wrap:hover,
+.read-code-copy:hover {
   border-color: var(--border);
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
-.cm-lp-code-wrap.active {
+.cm-lp-code-wrap.active,
+.read-code-wrap.active {
   border-color: var(--border-strong);
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
 }
-.cm-lp-code-copy.copied { color: var(--accent); }
+.cm-lp-code-copy.copied,
+.read-code-copy.copied { color: var(--accent); }
 
 /* Live Preview V1 (Obsidian-style inline & block decorations) */
 .note-content.live-preview .cm-editor {
@@ -80,7 +88,6 @@
   text-decoration: none;
 }
 .note-content.live-preview .cm-lp-syntax.cm-lp-highlight-syntax {
-  font-size: 0.92em;
   color: var(--ink-muted);
 }
 .note-content.live-preview .cm-lp-heading span:not(.cm-lp-inline-code):not(.cm-lp-syntax) {
@@ -90,17 +97,26 @@
 .note-content.live-preview .cm-lp-strong { font-weight: 700; color: var(--md-bold-color, inherit); }
 .note-content.live-preview .cm-lp-em { font-style: italic; color: var(--md-italic-color, inherit); }
 .note-content.live-preview .cm-lp-strike { color: var(--ink-muted); text-decoration: line-through; }
+.note-read :not(pre) > code,
 .note-content.live-preview .cm-lp-inline-code {
-  font-family: var(--font-mono);
-  font-size: calc(var(--font-size-mono, 14px) * 0.92);
   padding: 0.08em 0.34em;
   border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
   border-radius: 4px;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--md-inline-code-color, var(--warn));
+  font-family: var(--font-mono);
+  font-size: calc(var(--font-size-mono, 14px) * 0.92);
+  font-weight: var(--font-weight-mono, 400);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   overflow-wrap: anywhere;
+}
+.note-content.live-preview .cm-lp-inline-code span {
+  color: inherit;
+}
+.note-content.live-preview .cm-lp-inline-code.cm-lp-inline-code-selected {
+  border-color: transparent;
+  background: transparent;
 }
 .note-content.live-preview .cm-lp-link {
   color: var(--link);
@@ -136,7 +152,7 @@
 }
 .note-content.live-preview .cm-lp-ordered-mark,
 .note-content.live-preview .cm-lp-ordered-mark span {
-  color: var(--ink) !important;
+  color: var(--ink);
 }
 .note-content .cm-list-indent,
 .note-content .cm-list-guide::before {
@@ -161,8 +177,8 @@
 }
 .note-content.live-preview .cm-line.cm-lp-task-typing .cm-matchingBracket,
 .note-content.live-preview .cm-line.cm-lp-task-typing .cm-nonmatchingBracket {
-  background-color: transparent !important;
-  outline: none !important;
+  background-color: transparent;
+  outline: none;
 }
 .note-content .cm-list-guide {
   position: relative;
@@ -260,15 +276,8 @@
   margin: 4px 0;
 }
 .note-content.live-preview .cm-lp-codeblock-frame .cm-lp-code-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   box-sizing: border-box;
-  width: 100%;
   padding: 8px 10px 4px 14px;
-  background: transparent;
-  font-family: var(--font-ui) !important;
-  cursor: default;
 }
 .note-content.live-preview .cm-lp-codeblock-scroll {
   margin: 0;
@@ -290,11 +299,23 @@
   padding: 0;
   border: 0;
 }
+.note-read pre code .tok-keyword,
+.note-read pre code .tok-operator,
+.note-read pre code .tok-tagName,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-keyword,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-operator,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-tagName { color: var(--warn); }
+.note-read pre code .tok-string,
+.note-read pre code .tok-string2,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-string,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-string2 { color: var(--accent); }
+.note-read pre code .tok-number,
+.note-read pre code .tok-bool,
+.note-read pre code .tok-atom,
+.note-read pre code .tok-typeName,
+.note-read pre code .tok-className,
+.note-read pre code .tok-propertyName,
+.note-read pre code .tok-attributeName,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-number,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-bool,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-atom,
@@ -302,9 +323,13 @@
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-className,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-propertyName,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-attributeName { color: var(--link); }
+.note-read pre code .tok-comment,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-comment { color: var(--ink-faint); font-style: italic; }
+.note-read pre code .tok-punctuation,
+.note-read pre code .tok-meta,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-punctuation,
 .note-content.live-preview .cm-lp-codeblock-scroll code .tok-meta { color: var(--ink-faint); }
+.note-read pre code .tok-invalid { color: var(--error); }
 .note-content.live-preview .cm-lp-codeblock-start {
   border-top: 1px solid var(--border);
   border-radius: 8px 8px 0 0;
@@ -343,12 +368,12 @@
   width: 100%;
   padding: 8px 10px 2px 14px;
   background: transparent;
-  font-family: var(--font-ui) !important;
+  font-family: var(--font-ui);
   cursor: default;
 }
 .note-content.live-preview .cm-lp-code-lang {
   color: var(--ink-muted);
-  font-family: var(--font-ui) !important;
+  font-family: var(--font-ui);
   font-size: 0.9231rem;
   font-weight: 500;
 }
@@ -544,7 +569,7 @@
   box-sizing: border-box;
   padding: 8px 10px 4px 14px;
   background: transparent;
-  font-family: var(--font-ui) !important;
+  font-family: var(--font-ui);
   cursor: default;
 }
 .note-content.live-preview .cm-lp-fm-scroll {
@@ -585,6 +610,8 @@
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header:not(.cm-lp-fm-wrapped) {
   white-space: pre;
   overflow-wrap: normal;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-with-header.cm-lp-fm-bottom {
   border-radius: 0 0 8px 8px;
@@ -603,11 +630,11 @@
   overflow-wrap: anywhere;
 }
 .note-content.live-preview .cm-lp-fm-line span {
-  font-size: inherit !important;
-  font-weight: inherit !important;
-  line-height: inherit !important;
-  font-style: normal !important;
-  color: inherit !important;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  font-style: normal;
+  color: inherit;
   text-decoration: none;
 }
 .note-content.live-preview .cm-lp-fm-line.cm-activeLine {
@@ -642,37 +669,37 @@
   background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-panel);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-key {
-  color: var(--ink-muted) !important;
+  color: var(--ink-muted);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-punct {
-  color: var(--ink-faint) !important;
+  color: var(--ink-faint);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-bool {
-  color: var(--accent) !important;
+  color: var(--accent);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-number {
-  color: var(--warn) !important;
+  color: var(--warn);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-tag {
-  color: var(--link) !important;
+  color: var(--link);
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-comment,
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-comment span {
-  color: var(--ink-faint) !important;
-  font-style: italic !important;
+  color: var(--ink-faint);
+  font-style: italic;
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-link {
-  color: var(--link) !important;
+  color: var(--link);
   text-decoration: var(--md-link-decoration, underline);
   text-decoration-thickness: 1px;
   text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-syntax {
-  color: color-mix(in srgb, var(--accent) 60%, var(--ink-muted)) !important;
+  color: color-mix(in srgb, var(--accent) 60%, var(--ink-muted));
 }
 .note-content.live-preview .cm-lp-fm-line .cm-lp-fm-dest {
-  color: color-mix(in srgb, var(--warn) 45%, var(--ink)) !important;
+  color: color-mix(in srgb, var(--warn) 45%, var(--ink));
 }
 .note-content.live-preview .cm-lp-fm-line.cm-lp-fm-raw-line {
   font-family: var(--font-mono);
@@ -680,12 +707,8 @@
   line-height: 1.58;
   background: color-mix(in srgb, var(--bg-panel) 65%, transparent);
 }
-.note-content.live-preview .cm-lp-fm-line.cm-lp-fm-raw-line span {
-  font-size: inherit !important;
-  font-weight: inherit !important;
-  line-height: inherit !important;
-}
-.cm-lp-fm-invalid-banner {
+.cm-lp-fm-invalid-banner,
+.read-fm-invalid-banner {
   display: inline-block;
   margin: 0 0 6px;
   padding: 3px 9px;
@@ -698,6 +721,7 @@
   font-weight: 600;
 }
 
+.note-read table,
 .note-content.live-preview .cm-lp-table {
   width: max-content;
   min-width: 0;
@@ -709,18 +733,24 @@
   font-size: 0.94em;
   line-height: 1.5;
 }
+.note-read table thead tr:first-child th:first-child,
 .note-content.live-preview .cm-lp-table thead tr:first-child th:first-child {
   border-top-left-radius: 7px;
 }
+.note-read table thead tr:first-child th:last-child,
 .note-content.live-preview .cm-lp-table thead tr:first-child th:last-child {
   border-top-right-radius: 7px;
 }
+.note-read table tbody tr:last-child td:first-child,
 .note-content.live-preview .cm-lp-table tbody tr:last-child td:first-child {
   border-bottom-left-radius: 7px;
 }
+.note-read table tbody tr:last-child td:last-child,
 .note-content.live-preview .cm-lp-table tbody tr:last-child td:last-child {
   border-bottom-right-radius: 7px;
 }
+.note-read table th,
+.note-read table td,
 .note-content.live-preview .cm-lp-table th,
 .note-content.live-preview .cm-lp-table td {
   padding: 7px 12px;
@@ -733,17 +763,21 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.note-read table tr > :last-child,
 .note-content.live-preview .cm-lp-table tr > :last-child {
   border-right: 0;
 }
+.note-read table tbody tr:last-child td,
 .note-content.live-preview .cm-lp-table tbody tr:last-child td {
   border-bottom: 0;
 }
+.note-read table thead th,
 .note-content.live-preview .cm-lp-table thead th {
   background: color-mix(in srgb, var(--ink) 7%, var(--bg-paper));
   color: var(--ink);
   font-weight: 650;
 }
+.note-read table tbody tr:nth-child(even) td,
 .note-content.live-preview .cm-lp-table tbody tr:nth-child(even) td {
   background: var(--md-table-stripe-bg, transparent);
 }

@@ -456,30 +456,30 @@
   box-shadow: none;
   overflow: hidden;
 }
-.note-content:not(.note-read) .cm-editor { height: 100%; }
-.note-content:not(.note-read) .cm-scroller { overflow: auto; padding: 0; }
+.note-content:not(.note-read) > .cm-editor { height: 100%; }
+.note-content:not(.note-read) > .cm-editor > .cm-scroller { overflow: auto; padding: 0; }
 .note-content:not(.note-read) .cm-panels:not(:has(.pyne-find-panel)) { margin: 8px 12px 0; }
-.note-content:not(.note-read) .cm-scroller:has(.cm-lineWrapping) {
+.note-content:not(.note-read) > .cm-editor > .cm-scroller:has(> .cm-content.cm-lineWrapping) {
   justify-content: center;
   padding-right: var(--note-right);
 }
-.note-content:not(.note-read) .cm-scroller:has(.cm-lineWrapping) .cm-gutters {
+.note-content:not(.note-read) > .cm-editor > .cm-scroller:has(> .cm-content.cm-lineWrapping) > .cm-gutters {
   padding-left: 12px;
 }
-.note-content:not(.note-read) .cm-content.cm-lineWrapping {
+.note-content:not(.note-read) > .cm-editor > .cm-scroller > .cm-content.cm-lineWrapping {
   flex: 0 1 var(--note-measure);
   min-width: 0;
   max-width: var(--note-measure);
   padding: var(--note-top) 0 72px;
 }
-.note-content:not(.note-read) .cm-scroller:not(:has(.cm-lineWrapping)) .cm-gutters {
+.note-content:not(.note-read) > .cm-editor > .cm-scroller:not(:has(> .cm-content.cm-lineWrapping)) > .cm-gutters {
   padding-left: 6px;
 }
-.note-content:not(.note-read) .cm-scroller:not(:has(.cm-lineWrapping)) .cm-content {
+.note-content:not(.note-read) > .cm-editor > .cm-scroller:not(:has(> .cm-content.cm-lineWrapping)) > .cm-content {
   padding: 16px 28px 72px 2px;
 }
 /* Source keeps its monospace font, but shares the Markdown row rhythm. */
-.note-content:not(.live-preview) .cm-content.cm-lineWrapping .cm-line {
+.note-content:not(.live-preview) > .cm-editor > .cm-scroller > .cm-content.cm-lineWrapping .cm-line {
   line-height: max(1.7em, calc(var(--font-size-body) * var(--note-leading)));
 }
 /* Reserve the rendered heading height without changing the Source typeface. */

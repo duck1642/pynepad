@@ -158,7 +158,7 @@
   let prevWordWrap: boolean | undefined
   let prevMode: NoteMode | undefined
   let prevEditMode: 'live' | 'source' | undefined
-  let modeAnchor: { pos: number; top: number } | undefined
+  let modeAnchor: { pos: number; top: number; center?: boolean } | undefined
   let prevMediaUrl: string | undefined
   let prevHighlightKey: string | undefined
   let prevMediaMode: NoteMode | undefined
@@ -316,10 +316,39 @@
   const readAnchors = ':scope > [data-note-pos]:not(ul,ol), :scope > :is(ul,ol) > li[data-note-pos]'
 
   // Capture the old layout before Svelte hides the editor or removes the article.
-  function captureModeAnchor(editor: EditorView, article?: HTMLElement) {
+  // Hybrid anchor (C): if the caret line is visible in the viewport, center it
+  // vertically in the target mode; otherwise preserve the top visible line.
+  function captureModeAnchor(editor: EditorView, article?: HTMLElement): { pos: number; top: number; center?: boolean } | undefined {
     const scroll = article?.closest('.note-scroll') ?? editor.scrollDOM
-    if (!scroll.scrollTop) return
     const origin = scroll.getBoundingClientRect().top
+    const caretPos = editor.state.selection.main.head
+    const caretLine = editor.state.doc.lineAt(caretPos)
+    if (article) {
+      let caretTarget: HTMLElement | undefined = renderedRow(editor, caretPos, article)
+      if (!caretTarget) {
+        for (const block of article.querySelectorAll<HTMLElement>(readAnchors)) {
+          if (Number(block.dataset.notePos) > caretPos) break
+          caretTarget = block
+        }
+      }
+      if (caretTarget) {
+        const fmEnd = Number(caretTarget.dataset.notePosEnd)
+        const isTallFm = Number.isInteger(fmEnd) && fmEnd > 0 && caretTarget.getBoundingClientRect().height > scroll.clientHeight
+        const rect = caretTarget.getBoundingClientRect()
+        if (!isTallFm && rect.bottom > origin && rect.top < origin + scroll.clientHeight) {
+          return { pos: caretLine.from, top: scroll.clientHeight / 2, center: true }
+        }
+      }
+    } else {
+      const start = editor.documentTop - origin
+      const caretBlock = editor.lineBlockAt(caretLine.from)
+      const top = caretBlock.top + start
+      const bottom = caretBlock.bottom + start
+      if (bottom > 0 && top < scroll.clientHeight) {
+        return { pos: caretLine.from, top: Math.max(0, (scroll.clientHeight - caretBlock.height) / 2), center: true }
+      }
+    }
+    if (!scroll.scrollTop) return
     for (const { table, header } of modeTables(editor, article)) {
       const bounds = table.getBoundingClientRect()
       if (bounds.top > origin || bounds.bottom <= origin) continue
@@ -403,9 +432,11 @@
         const scrollRect = scroll.getBoundingClientRect()
         const baseTop = scroll.scrollTop + (targetRect.top - scrollRect.top)
         const fmEnd = Number(target.dataset.notePosEnd)
-        if (Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
+        if (!anchor.center && Number.isInteger(fmEnd) && fmEnd > 0 && anchor.pos > 0 && anchor.pos < fmEnd) {
           const ratio = Math.min(1, Math.max(0, anchor.pos / fmEnd))
           scroll.scrollTop = Math.max(0, baseTop + ratio * targetRect.height)
+        } else if (anchor.center) {
+          scroll.scrollTop = Math.max(0, baseTop - Math.max(0, (scroll.clientHeight - targetRect.height) / 2))
         } else {
           scroll.scrollTop = Math.max(0, baseTop - anchor.top)
         }
@@ -415,7 +446,11 @@
       return
     }
     const pos = anchor?.pos ?? 0
-    const effects = [EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 })]
+    const effects = [
+      anchor?.center
+        ? EditorView.scrollIntoView(pos, { y: 'center' })
+        : EditorView.scrollIntoView(pos, { y: 'start', yMargin: anchor?.top ?? 0 }),
+    ]
     if (prevEditMode !== currentMode) {
       prevEditMode = currentMode
       effects.unshift(livePreviewCompartment.reconfigure(currentMode === 'live' ? livePreviewExtensions() : []))
@@ -431,8 +466,11 @@
       const alignAnchor = () => {
         currentView.lineBlockAtHeight(0)
         const row = renderedRow(currentView, pos)
-        const top = row?.getBoundingClientRect().top ?? currentView.documentTop + currentView.lineBlockAt(pos).top
-        const delta = top - scroll.getBoundingClientRect().top - anchor.top
+        const block = currentView.lineBlockAt(pos)
+        const top = row?.getBoundingClientRect().top ?? currentView.documentTop + block.top
+        const height = row?.getBoundingClientRect().height ?? block.height
+        const targetTop = anchor.center ? Math.max(0, (scroll.clientHeight - height) / 2) : anchor.top
+        const delta = top - scroll.getBoundingClientRect().top - targetTop
         if (Math.abs(delta) > 0.5) scroll.scrollTop += delta
       }
       alignAnchor()

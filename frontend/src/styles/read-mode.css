@@ -43,7 +43,6 @@
 .note-sheet > .note-read > :is(ul,ol) > li { margin-block: 0; }
 .note-sheet > .note-read > :is(ul,ol) > li + li { margin-top: 5px; }
 .note-read strong { color: var(--md-bold-color, inherit); }
-.note-read mark.note-highlight { background: color-mix(in srgb, var(--hl-color, #e2c968) 46%, transparent); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .note-read em { color: var(--md-italic-color, inherit); }
 .note-read p { margin: 0 0 0.95em; }
 .note-read hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }
@@ -72,25 +71,8 @@
   padding-left: 1.85em;
   margin-left: 0.12em;
 }
-.note-read code { padding: 0.08em 0.34em; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, var(--bg-paper)); color: var(--md-inline-code-color, var(--warn)); font-family: var(--font-mono); font-size: calc(var(--font-size-mono, 14px) * 0.92); font-weight: var(--font-weight-mono, 400); box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; }
 .note-read pre { overflow: auto; margin: 1.1em 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); line-height: 1.62; }
 .note-read pre code { padding: 0; border: 0; background: transparent; color: inherit; font-size: var(--font-size-mono, 14px); font-weight: var(--font-weight-mono, 400); box-decoration-break: slice; -webkit-box-decoration-break: slice; overflow-wrap: normal; }
-.note-read pre code .tok-keyword,
-.note-read pre code .tok-operator,
-.note-read pre code .tok-tagName { color: var(--warn); }
-.note-read pre code .tok-string,
-.note-read pre code .tok-string2 { color: var(--accent); }
-.note-read pre code .tok-number,
-.note-read pre code .tok-bool,
-.note-read pre code .tok-atom,
-.note-read pre code .tok-typeName,
-.note-read pre code .tok-className,
-.note-read pre code .tok-propertyName,
-.note-read pre code .tok-attributeName { color: var(--link); }
-.note-read pre code .tok-comment { color: var(--ink-faint); font-style: italic; }
-.note-read pre code .tok-punctuation,
-.note-read pre code .tok-meta { color: var(--ink-faint); }
-.note-read pre code .tok-invalid { color: var(--error); }
 .read-code-block {
   margin: 1.15em 0;
   border: 1px solid var(--border);
@@ -105,45 +87,14 @@
   gap: 8px;
   padding: 8px 10px 0 14px;
   background: transparent;
-  font-family: var(--font-ui) !important;
+  font-family: var(--font-ui);
 }
 .read-code-lang {
   color: var(--ink-muted);
-  font-family: var(--font-ui) !important;
+  font-family: var(--font-ui);
   font-size: 0.9231rem;
   font-weight: 500;
 }
-.read-code-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.read-code-wrap,
-.read-code-copy {
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-.read-code-wrap:hover,
-.read-code-copy:hover {
-  border-color: var(--border);
-  color: var(--ink);
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-.read-code-wrap.active {
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  color: var(--ink);
-}
-.read-code-copy.copied { color: var(--accent); }
 .read-code-block pre { margin: 0; padding: 6px 14px 12px; border: 0; border-radius: 0; background: transparent; }
 .read-code-block.wrapped pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .read-code-block.wrapped pre code { white-space: inherit; }
@@ -410,82 +361,35 @@
   color: var(--accent);
   text-decoration-color: var(--accent);
 }
-.read-fm-invalid-banner {
-  display: inline-block;
-  margin: 0 0 6px;
-  padding: 3px 9px;
-  border: 1px solid var(--warn-border);
-  border-radius: 5px;
-  background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 78%, var(--ink));
-  font-family: var(--font-ui);
-  font-size: 0.8462rem;
-  font-weight: 600;
-}
 .note-read .read-fm-raw {
   margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-panel) 78%, var(--bg-paper));
+  padding: 10px 14px 12px;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  color: var(--ink);
   font-family: var(--font-mono);
-  font-size: inherit;
-  line-height: 1.5;
-  white-space: pre-wrap;
+  font-size: var(--font-size-mono, 14px);
+  font-weight: var(--font-weight-mono, 400);
+  line-height: 1.58;
+  white-space: pre;
+  overflow-x: auto;
 }
+.note-read .read-fm-card.wrapped .read-fm-raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.note-read .read-fm-raw .cm-lp-fm-key { color: var(--ink-muted); }
+.note-read .read-fm-raw .cm-lp-fm-punct { color: var(--ink-faint); }
+.note-read .read-fm-raw .cm-lp-fm-bool { color: var(--accent); }
+.note-read .read-fm-raw .cm-lp-fm-number { color: var(--warn); }
+.note-read .read-fm-raw .cm-lp-fm-tag { color: var(--link); }
+.note-read .read-fm-raw .cm-lp-fm-comment { color: var(--ink-faint); font-style: italic; }
 
 .read-table-wrap {
   max-width: 100%;
   margin: 1.2em 0;
   padding-right: 2px;
   overflow-x: auto;
-}
-.note-read table {
-  width: max-content;
-  min-width: 0;
-  margin: 0;
-  border-collapse: separate;
-  border-spacing: 0;
-  border: 1px solid var(--md-table-border-color, var(--border));
-  border-radius: 8px;
-  font-size: 0.94em;
-  line-height: 1.5;
-}
-.note-read table thead tr:first-child th:first-child {
-  border-top-left-radius: 7px;
-}
-.note-read table thead tr:first-child th:last-child {
-  border-top-right-radius: 7px;
-}
-.note-read table tbody tr:last-child td:first-child {
-  border-bottom-left-radius: 7px;
-}
-.note-read table tbody tr:last-child td:last-child {
-  border-bottom-right-radius: 7px;
-}
-.note-read table th,
-.note-read table td {
-  padding: 7px 12px;
-  min-width: 84px;
-  max-width: 320px;
-  border-right: 1px solid var(--md-table-border-color, var(--border));
-  border-bottom: 1px solid var(--md-table-border-color, var(--border));
-  text-align: left;
-  vertical-align: top;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.note-read table tr > :last-child {
-  border-right: 0;
-}
-.note-read table tbody tr:last-child td {
-  border-bottom: 0;
-}
-.note-read table thead th {
-  background: color-mix(in srgb, var(--ink) 7%, var(--bg-paper));
-  color: var(--ink);
-  font-weight: 650;
-}
-.note-read table tbody tr:nth-child(even) td {
-  background: var(--md-table-stripe-bg, transparent);
 }

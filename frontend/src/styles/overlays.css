@@ -147,17 +147,23 @@
 .bulk-close-dialog .bulk-close-error { color: var(--error); }
 
 .workspace-message {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 36px;
+  z-index: var(--z-overlay);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px 10px;
-  margin: 0;
+  width: fit-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
   min-height: 32px;
   padding: 4px 14px;
   border: 1px solid var(--info-border);
   border-radius: var(--radius-control);
   background: var(--info-bg);
-  box-shadow: var(--shadow-sheet);
+  box-shadow: var(--shadow-pop);
   color: var(--ink-muted);
   font-size: var(--text-md);
   line-height: 1.4;
@@ -168,15 +174,22 @@
 .workspace-message-dismiss { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: auto; border: 0; border-radius: var(--radius-row); padding: 0; background: transparent; color: inherit; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
 .workspace-message-dismiss:hover { background: var(--bg-hover); color: var(--ink); }
 .workspace-notice-banner {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 36px;
+  z-index: var(--z-overlay);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  width: fit-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
   padding: 6px 14px;
   border: 1px solid var(--warn-border);
   border-radius: var(--radius-control);
   background: var(--warn-bg);
-  box-shadow: var(--shadow-sheet);
+  box-shadow: var(--shadow-pop);
   color: var(--ink);
   font-size: var(--text-md);
   animation: pyne-toast-in var(--dur-med) var(--ease-emphasized-decel);
